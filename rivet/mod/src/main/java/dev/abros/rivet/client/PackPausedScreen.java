@@ -5,7 +5,7 @@ import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.Screen;
 
 /** A paused transfer can resume only after the old worker has released its files. */
-final class PackPausedScreen extends Screen {
+final class PackPausedScreen extends Screen implements RivetUiScreen {
  private final Screen parent;private final java.util.function.BooleanSupplier idle;private final Runnable resume;
  private UiDialog layout;private Button continueButton;
  PackPausedScreen(Screen parent,java.util.function.BooleanSupplier idle,Runnable resume){super(Client.tr("builder.paused"));this.parent=parent;this.idle=idle;this.resume=resume;}

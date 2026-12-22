@@ -3,13 +3,15 @@
 HTTP API предназначен для backend доверенного приложения. Включается отдельно
 в `[api.http]`; для внешнего доступа используйте HTTPS через reverse proxy.
 API не предоставляет веб-интерфейс. Полный перечень методов, полей и ошибок —
-[OpenAPI 3.1](../../rivet/core/src/main/resources/rivet/api/openapi.json), доступный
+[OpenAPI 3.1](openapi.json), доступный
 также через `GET /api/v1/openapi.json`. Проверяйте `GET /api/v1/capabilities`.
+
+[Запустить готовый пример без сервера](quickstart.md) · [Коды ошибок](rest-requests.md)
 
 ## Первый запрос
 
 Попросите владельца [включить HTTP API и выдать ключ](../server/api.md).
-Из backend приложения проверьте доступные возможности:
+Для чтения возможностей и статуса требуется `server.status.read` при доступе по ключу. Из backend приложения проверьте доступные возможности:
 
 ```bash
 curl --fail-with-body \

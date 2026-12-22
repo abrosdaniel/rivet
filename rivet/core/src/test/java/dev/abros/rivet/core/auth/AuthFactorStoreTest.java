@@ -11,7 +11,7 @@ class AuthFactorStoreTest {
  @TempDir Path root;
  static final String ID="00000000-0000-0000-0000-000000000001";
  static char[] password(){return "a sufficiently long password".toCharArray();}
- AuthStore store()throws Exception{return new AuthStore(TestDatabase.database(root),6,AuthFactorVault.open(root));}
+ AuthStore store()throws Exception{var database=TestDatabase.database(root);return new AuthStore(database,6,AuthFactorVault.open(root,database));}
  @Test void enrollmentReplayBackupAndReopen()throws Exception{
   String secret;List<String> backup;
   try(var auth=store()){

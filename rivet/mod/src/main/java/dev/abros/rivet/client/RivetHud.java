@@ -29,7 +29,7 @@ final class RivetHud {
  static void install(IEventBus bus){bus.addListener((net.neoforged.neoforge.client.event.RegisterKeyMappingsEvent e)->e.register(INTERACT));
   NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.client.event.RenderGuiEvent.Post e)->{if(Minecraft.getInstance().screen==null)render(e.getGuiGraphics());});
   NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.client.event.ScreenEvent.Render.Post e)->{if(!(e.getScreen() instanceof HudInteractionScreen))render(e.getGuiGraphics());});
-  NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.client.event.ScreenEvent.MouseButtonPressed.Pre e)->{if(e.getButton()==0&&HudRenderer.click(e.getMouseX(),e.getMouseY(),false))e.setCanceled(true);});
+  NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.client.event.ScreenEvent.MouseButtonPressed.Pre e)->{if(!(e.getScreen() instanceof HudInteractionScreen)&&e.getButton()==0&&HudRenderer.click(e.getMouseX(),e.getMouseY(),false))e.setCanceled(true);});
  }
  static void tick(){var mc=Minecraft.getInstance();Object current=mc.getConnection();if(current!=connection){if(mc.screen instanceof HudInteractionScreen cursor&&cursor.tabVisible())mc.setScreen(null);connection=current;snapshot=new JsonObject();QUEUE.clear();sequence=-1;pending="";nextPoll=0;actionRequests.clear();readRequests.clear();readIds.clear();acknowledgement=null;restartCountdown.clear();restartWarning=0;lastSoundTick=-1000;}
   if(!ServerMenuClient.available()||mc.player==null)return;long now=net.minecraft.Util.getMillis();

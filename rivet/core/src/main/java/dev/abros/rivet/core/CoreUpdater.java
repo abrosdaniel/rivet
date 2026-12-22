@@ -7,6 +7,8 @@ import java.util.*;
 import java.util.concurrent.atomic.AtomicBoolean;
 /** Updates come only from published releases of the official GitHub repository. */
 public final class CoreUpdater {
+    private static final System.Logger LOG=System.getLogger(CoreUpdater.class.getName());
+    private static final java.util.concurrent.atomic.AtomicLong LEGACY_LOG_AFTER=new java.util.concurrent.atomic.AtomicLong();
     public static final String REPOSITORY="https://github.com/abrosdaniel/rivet";
     public static final String RELEASES="https://api.github.com/repos/abrosdaniel/rivet/releases?per_page=100";
     public record Update(String version,Cache.Artifact artifact,boolean preservesProtocols,JsonObject protocols,JsonObject proof){
@@ -38,9 +40,11 @@ public final class CoreUpdater {
     public List<Update> releases(String runningVersion,String minecraft,String neoForge,int limit,boolean includeOlder,boolean refresh)throws Exception{
         return catalog(runningVersion,minecraft,neoForge,limit,includeOlder,refresh).updates();
     }
-    public record Catalog(List<Update> updates,boolean partial,Throwable failure){
+    public enum CatalogOrigin { SIGNED, LEGACY_HTTPS, UNKNOWN }
+    public record Catalog(List<Update> updates,boolean partial,Throwable failure,CatalogOrigin origin){
+        public Catalog(List<Update> updates,boolean partial,Throwable failure){this(updates,partial,failure,CatalogOrigin.UNKNOWN);}
         public Catalog(List<Update> updates,boolean partial){this(updates,partial,null);}
-        public Catalog{updates=List.copyOf(updates);}
+        public Catalog{updates=List.copyOf(updates);Objects.requireNonNull(origin);}
         /** Absence is authoritative only after a complete check. */
         public Optional<Update> matching(java.util.function.Predicate<Update> compatible)throws IOException{
             var match=updates.stream().filter(compatible).findFirst();
@@ -55,10 +59,16 @@ public final class CoreUpdater {
             var stale=new AtomicBoolean();var envelope=Json.parse(new String(metadata(source+"catalog.json",8*1024*1024,refresh,stale),StandardCharsets.UTF_8));
             var payload=SignedUpdates.verify(envelope,signingKey());Json.keys(payload,"schemaVersion","releases");if(payload.get("schemaVersion").getAsInt()!=1||payload.getAsJsonArray("releases").size()>100)throw new IOException("Invalid static catalog");
             var found=new ArrayList<Update>();for(var item:payload.getAsJsonArray("releases"))SignedUpdates.update(item.getAsJsonObject(),minecraft,neoForge,signingKey()).filter(u->!u.version().equals(runningVersion)&&(includeOlder||Versions.compare(u.version(),runningVersion)>0)).ifPresent(found::add);
-            var result=new Catalog(found.stream().sorted((a,b)->Versions.compare(b.version(),a.version())).limit(limit).toList(),stale.get());
+            var result=new Catalog(found.stream().sorted((a,b)->Versions.compare(b.version(),a.version())).limit(limit).toList(),stale.get(),null,CatalogOrigin.SIGNED);
             if(!result.partial())return result;failure=new IOException("Static catalog is stale");
         }catch(Exception ex){if(ex instanceof InterruptedException)throw ex;failure=ex;}
+        logLegacyFallback();
         try{return legacyCatalog(runningVersion,minecraft,neoForge,limit,includeOlder,refresh);}catch(Exception ex){if(failure!=null)ex.addSuppressed(failure);throw ex;}
+    }
+    private static void logLegacyFallback(){
+        long now=System.nanoTime(),after=LEGACY_LOG_AFTER.get();
+        if((after==0||now-after>=0)&&LEGACY_LOG_AFTER.compareAndSet(after,now+java.util.concurrent.TimeUnit.MINUTES.toNanos(10)))
+            LOG.log(System.Logger.Level.WARNING,"Signed update catalogs unavailable or stale; trying the legacy official GitHub HTTPS release metadata. This fallback has no catalog signature; artifact hashes and compatibility checks remain required.");
     }
     public Optional<Update> signedRelease(String version,String minecraft,String neoForge)throws Exception{
         if(!Versions.isRelease(version))throw new IOException("Invalid release version");Exception failure=null;
@@ -99,7 +109,7 @@ public final class CoreUpdater {
         }catch(InterruptedException interrupted){Thread.currentThread().interrupt();throw interrupted;}
         finally{for(var job:jobs)if(!job.isDone())job.cancel(true);}
         if(found.isEmpty()&&failure!=null)throw new java.io.IOException(dev.abros.rivet.core.Messages.text("rivet.core.could_not_load_available_rivet_versions_8ab41b79"),failure);
-        return new Catalog(found.stream().sorted((a,b)->Versions.compare(b.version(),a.version())).limit(limit).toList(),stale.get()||failure!=null||candidates.hasNext()&&found.size()<limit,failure);
+        return new Catalog(found.stream().sorted((a,b)->Versions.compare(b.version(),a.version())).limit(limit).toList(),stale.get()||failure!=null||candidates.hasNext()&&found.size()<limit,failure,CatalogOrigin.LEGACY_HTTPS);
     }
     private Optional<Update> descriptor(String version,String minecraft,String neoForge,boolean refresh,AtomicBoolean stale)throws Exception{
         String base=REPOSITORY+"/releases/download/v"+version+"/";

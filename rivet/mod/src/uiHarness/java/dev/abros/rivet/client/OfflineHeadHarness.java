@@ -106,12 +106,14 @@ public final class OfflineHeadHarness {
   var enqueue=SkinClient.class.getDeclaredMethod("cacheTask",Runnable.class);enqueue.setAccessible(true);
   try{
    for(int n=0;n<1000;n++)enqueue.invoke(null,(Runnable)stale::incrementAndGet);
-   if(disk.getQueue().size()!=128)throw new IllegalStateException("Skin disk queue not bounded: "+disk.getQueue().size());
+   // PNG reads/decode now have their own byte/owner-bounded pipeline. This
+   // executor only prunes optional cache files: one running and one queued job.
+   if(disk.getActiveCount()!=1||disk.getQueue().size()!=1)throw new IllegalStateException("Skin cleanup queue not bounded: "+disk.getQueue().size());
    for(int n=0;n<240;n++)if(render(profile)!=expected)throw new IllegalStateException("Blocked disk hid an available skin");
    var reset=SkinClient.class.getDeclaredMethod("resetDisk");reset.setAccessible(true);reset.invoke(null);
    if(!disk.getQueue().isEmpty())throw new IllegalStateException("Old connection disk work survived reset");
   }finally{release.countDown();}
   if(stale.get()!=0)throw new IllegalStateException("Stale skin disk work ran");
-  System.out.println("RIVET_SKIN_DISK_BOUNDED submissions=1000 capacity=128 stableRenders=240 reset=true");
+  System.out.println("RIVET_SKIN_DISK_BOUNDED submissions=1000 cleanupCapacity=1 stableRenders=240 reset=true");
  }
 }

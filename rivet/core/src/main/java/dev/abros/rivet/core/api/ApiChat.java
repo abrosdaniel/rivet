@@ -33,7 +33,7 @@ public final class ApiChat {
     if(channel.equals("local")){permitted&=settings.flag("chat.local");if(permitted)try{recipients.addAll(local.recipients(UUID.fromString(sender)));var original=new HashSet<String>();for(var e:item.getAsJsonArray("recipients"))original.add(e.getAsString());recipients.retainAll(original);}catch(ApiException absent){permitted=false;}}
     else if(!channel.equals("global")){permitted&=settings.flag("chat.group")&&store.modules().enabled("groups");if(permitted)try{lockGroup(channel);recipients.addAll(store.chatMembers(channel,sender));}catch(CommunityFailure denied){permitted=false;}}
     if(permitted)delivery.send(new Envelope(channel,sender,Json.str(item,"text"),Json.opt(item,"body",""),Json.opt(item,"author",""),Json.opt(item,"application",""),Json.opt(item,"label",""),recipients));
-    try(var delete=db.connection().prepareStatement("DELETE FROM records WHERE namespace='api-chat' AND id=?")){delete.setString(1,id);if(delete.executeUpdate()>0)db.communityChanged();}
+    try(var delete=db.connection().prepareStatement("DELETE FROM records WHERE namespace='api-chat' AND id=?")){delete.setString(1,id);if(delete.executeUpdate()>0)db.communityChanged(PgDatabase.ChangeScope.CHAT_DELIVERY);}
    }
   }try(var cleanup=db.connection().prepareStatement("DELETE FROM records WHERE namespace='api-chat-rate' AND (body->>'at')::bigint<?")){cleanup.setLong(1,System.currentTimeMillis()-86400000L);cleanup.executeUpdate();}return null;});
  }

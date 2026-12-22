@@ -6,6 +6,7 @@
 <p align="center">
   <a href="https://github.com/abrosdaniel/rivet/releases/latest">Скачать</a> ·
   <a href="https://abrosdaniel.github.io/rivet/">Документация</a> ·
+  <a href="docs/agents/index.md">Rivet с ИИ</a> ·
   <a href="docs/player-guide.md">Руководство игрока</a> ·
   <a href="docs/server/index.md">Настройка сервера</a> ·
   <a href="https://github.com/abrosdaniel/rivet/issues">Сообщить о проблеме</a>
@@ -25,6 +26,7 @@ Rivet — мод для Minecraft с NeoForge. Он устанавливает �
 - Обмен метками через чат и публикация объектов карты с одобрением администратора.
 - Каналы чата с историей, оформление TAB и имён игроков, навигация по координатам.
 - Серверные инструменты модерации и диагностики; авторизация с TOTP и резервными кодами.
+- [Studio](docs/server/studio.md) для монтажа ивентов, управления показом и репетиций.
 - Java API для модов, REST и WebSocket для внешних приложений.
 - Серверный рендер поверхности, пещер и изометрической карты.
 

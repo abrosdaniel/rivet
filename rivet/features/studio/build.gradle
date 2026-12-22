@@ -1,0 +1,7 @@
+dependencies {
+    implementation project(':feature-foundation')
+}
+ext.domainFiles = 'Studio*'
+ext.domainExcludes = 'StudioStore'
+ext.gameFiles = 'client.StudioEffects client.StudioHistory client.StudioPlacement client.StudioSkyShader'
+ext.domainTests = 'StudioMotionTest StudioSequenceTest'

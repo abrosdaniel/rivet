@@ -18,7 +18,7 @@ final class ServerClientDelivery {
     }
     static void sendLocalized(ServerPlayer player,JsonObject packet){
         if(!current(player)||!player.connection.hasChannel(Protocol.FeatureState.TYPE)||!ServerIntegration.supports(player,"menu"))return;
-        String encoded=Json.GSON.toJson(packet);
+        String encoded="studioFrame".equals(Json.opt(packet,"kind",""))?packet.toString():Json.GSON.toJson(packet);
         if(encoded.length()>32767){
             var failure=new JsonObject();failure.addProperty("kind","result");failure.addProperty("text",Messages.text("rivet.core.response_is_too_large_narrow_the_e4986e4a"));
             failure.addProperty("request",Json.opt(packet,"request",""));failure.addProperty("error",true);failure.addProperty("code","UNAVAILABLE");failure.addProperty("recovery","retry");encoded=Json.GSON.toJson(failure);

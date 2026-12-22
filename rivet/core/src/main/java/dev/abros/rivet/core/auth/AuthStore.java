@@ -10,16 +10,20 @@ import java.util.*;
 public final class AuthStore implements AutoCloseable {
     private final PgDatabase database;
     private final AuthFactors factors;
-    private java.util.function.Predicate<Account> factorRequired=a->false;
+    private volatile java.util.function.Predicate<Account> factorRequired=a->false;
     public AuthStore requireSecondFactor(java.util.function.Predicate<Account> policy){factorRequired=Objects.requireNonNull(policy);return this;}
     public boolean factorRequired(String name)throws Exception{return run(name,()->{var a=account(name);return a!=null&&factorRequired.test(a);});}
-    private final String dummy=AuthSecrets.password(AuthSecrets.token().toCharArray());
+    // Unknown accounts still execute the real fixed-cost verifier; no account is
+    // ever authenticated from this synthetic value, even if its digest matched.
+    private static final String DUMMY_PASSWORD=Base64.getEncoder().encodeToString(new byte[16])+":"+Base64.getEncoder().encodeToString(new byte[32]);
+    private final PasswordCodec passwords;
     public record Account(String name,String uuid,String type,String official,long generation,boolean blocked) {}
     public record Device(String id,String token) {}
     private final int minimumPasswordLength;
     public AuthStore(PgDatabase database){this(database,6);}
     public AuthStore(PgDatabase database,int minimumPasswordLength){this(database,minimumPasswordLength,null);}
-    public AuthStore(PgDatabase database,int minimumPasswordLength,AuthFactorVault vault){if(minimumPasswordLength<6||minimumPasswordLength>128)throw new IllegalArgumentException("Invalid minimum password length");this.database=database;this.minimumPasswordLength=minimumPasswordLength;this.factors=new AuthFactors(database,vault);}
+    public AuthStore(PgDatabase database,int minimumPasswordLength,AuthFactorVault vault){this(database,minimumPasswordLength,vault,PasswordCodec.ARGON2);}
+    AuthStore(PgDatabase database,int minimumPasswordLength,AuthFactorVault vault,PasswordCodec passwords){if(minimumPasswordLength<6||minimumPasswordLength>128)throw new IllegalArgumentException("Invalid minimum password length");this.database=database;this.minimumPasswordLength=minimumPasswordLength;this.factors=new AuthFactors(database,vault);this.passwords=Objects.requireNonNull(passwords);}
     public int minimumPasswordLength(){return minimumPasswordLength;}
     private Connection connection(){return database.connection();}
     private static final class RejectedCredential extends IllegalArgumentException {
@@ -43,30 +47,59 @@ public final class AuthStore implements AutoCloseable {
     private void audit(String actor,String action,String target,long now)throws Exception{update("INSERT INTO auth_audit(at,actor,action,target) VALUES(?,?,?,?)",now,actor,action,target);update("DELETE FROM auth_audit WHERE id NOT IN (SELECT id FROM auth_audit ORDER BY id DESC LIMIT 10000)");}
     private static void identity(Account a,String uuid){if(a!=null&&!a.uuid.equals(uuid))throw new IllegalArgumentException(dev.abros.rivet.core.Messages.text("rivet.core.account_uuid_changed_contact_the_server_1b39819b"));}
     public void reserve(String name,String uuid)throws Exception{run(name,()->{name(name);var a=account(name);if(a==null)update("INSERT INTO auth_accounts(name,uuid,type) VALUES(?,?,'reserved')",name,uuid);return null;});}
-    public Account register(String name,String uuid,char[] password,long now)throws Exception{return run(name,()->{
-        name(name);if(account(name)!=null)throw new IllegalArgumentException(dev.abros.rivet.core.Messages.text("rivet.core.sign_in_is_already_configured_for_e7f9eaf1"));
-        String hash=AuthSecrets.password(password,minimumPasswordLength);return atomic(()->{update("INSERT INTO auth_accounts(name,uuid,type,password) VALUES(?,?,'local',?)",name,uuid,hash);audit(name,"register",name,now);return account(name);});
-    });}
+    public Account register(String name,String uuid,char[] password,long now)throws Exception {
+        outsideTransaction(); name(name);
+        run(name,()->{registrationAvailable(name);return null;});
+        String hash=encode(password);
+        return run(name,()->{
+            notInterrupted();registrationAvailable(name);
+            update("INSERT INTO auth_accounts(name,uuid,type,password) VALUES(?,?,'local',?)",name,uuid,hash);
+            audit(name,"register",name,now);return account(name);
+        });
+    }
+    private void registrationAvailable(String name)throws Exception {
+        if(account(name)!=null)throw new IllegalArgumentException(dev.abros.rivet.core.Messages.text("rivet.core.sign_in_is_already_configured_for_e7f9eaf1"));
+    }
     /** Official proof authenticates only an already linked local account. */
     public Account official(String name,String uuid,String official,long now)throws Exception{return official(name,uuid,official,"",now);}
-    public Account official(String name,String uuid,String official,String code,long now)throws Exception{return run(name,()->{
+    public Account official(String name,String uuid,String official,String code,long now)throws Exception{return official(name,uuid,official,code,now,null);}
+    /** Capture before starting an asynchronous external proof; this snapshot is not authorization. */
+    public Account captureOfficial(String name,String uuid,long now)throws Exception{return run(name,()->{
         checkRate(name,now);var a=account(name);identity(a,uuid);
+        if(a==null||a.blocked||!a.type.equals("local"))throw new IllegalArgumentException(dev.abros.rivet.core.Messages.text("rivet.core.access_revoked_sign_in_again_b2d0179e"));
+        return a;
+    });}
+    /** Reject a result whose account changed while its external proof was in flight. */
+    public Account officialAfterProof(String name,String uuid,String official,String code,long now,Account captured)throws Exception{
+        return official(name,uuid,official,code,now,Objects.requireNonNull(captured));
+    }
+    private Account official(String name,String uuid,String official,String code,long now,Account captured)throws Exception{return run(name,()->{
+        checkRate(name,now);var a=account(name);identity(a,uuid);
+        currentOfficial(a,captured);
         if(a==null||a.blocked||!a.type.equals("local")||a.official==null||!a.official.equals(official))
             throw new RejectedCredential(name,now,dev.abros.rivet.core.Messages.text("rivet.core.this_minecraft_account_is_not_linked_595d8d6d"));
         factor(a,code,now);update("DELETE FROM auth_failures WHERE lower(name)=lower(?)",name);audit(name,"official-login",name,now);return a;
     });}
     public Account linkOfficial(String name,String uuid,String official,char[] password,long now)throws Exception{return linkOfficial(name,uuid,official,password,"",now);}
-    public Account linkOfficial(String name,String uuid,String official,char[] password,String code,long now)throws Exception{return run(name,()->{
-        var a=login(name,uuid,password,code,now);String id=UUID.fromString(official).toString();
+    public Account linkOfficial(String name,String uuid,String official,char[] password,String code,long now)throws Exception{return linkOfficial(name,uuid,official,password,code,now,null);}
+    public Account linkOfficialAfterProof(String name,String uuid,String official,char[] password,String code,long now,Account captured)throws Exception{
+        return linkOfficial(name,uuid,official,password,code,now,Objects.requireNonNull(captured));
+    }
+    private Account linkOfficial(String name,String uuid,String official,char[] password,String code,long now,Account captured)throws Exception{return passwordAction(name,uuid,password,now,a->{
+        currentOfficial(a,captured);
+        finishLogin(a,code,now);String id=UUID.fromString(official).toString();
         database.lock("official:"+id);
         if(a.official!=null)throw new IllegalArgumentException(dev.abros.rivet.core.Messages.text("rivet.core.unlink_your_current_minecraft_account_first_a6c155d2"));
         try(var q=connection().prepareStatement("SELECT 1 FROM auth_accounts WHERE official=?")){q.setString(1,id);try(var rs=q.executeQuery()){if(rs.next())throw new IllegalArgumentException(dev.abros.rivet.core.Messages.text("rivet.core.this_minecraft_account_is_already_linked_266af040"));}}
         update("UPDATE auth_accounts SET official=?,generation=generation+1 WHERE lower(name)=lower(?)",id,a.name);
         revokeCredentials(a.name);audit(a.name,"official-linked",id,now);return account(a.name);
     });}
+    private static void currentOfficial(Account current,Account captured){
+        if(captured!=null&&!captured.equals(current))throw new IllegalArgumentException(dev.abros.rivet.core.Messages.text("rivet.core.access_revoked_sign_in_again_b2d0179e"));
+    }
     public Account unlinkOfficial(String name,String uuid,char[] password,long now)throws Exception{return unlinkOfficial(name,uuid,password,"",now);}
-    public Account unlinkOfficial(String name,String uuid,char[] password,String code,long now)throws Exception{return run(name,()->{
-        var a=login(name,uuid,password,code,now);if(a.official==null)throw new IllegalArgumentException(dev.abros.rivet.core.Messages.text("rivet.core.minecraft_account_not_linked_2af15e4a"));
+    public Account unlinkOfficial(String name,String uuid,char[] password,String code,long now)throws Exception{return passwordAction(name,uuid,password,now,a->{
+        finishLogin(a,code,now);if(a.official==null)throw new IllegalArgumentException(dev.abros.rivet.core.Messages.text("rivet.core.minecraft_account_not_linked_2af15e4a"));
         update("UPDATE auth_accounts SET official=NULL,generation=generation+1 WHERE lower(name)=lower(?)",a.name);
         revokeCredentials(a.name);audit(a.name,"official-unlinked",a.name,now);return account(a.name);
     });}
@@ -125,30 +158,61 @@ public final class AuthStore implements AutoCloseable {
         update("INSERT INTO auth_failures VALUES(?,1,?) ON CONFLICT(name) DO UPDATE SET failures=least(auth_failures.failures+1,8),next=?+least(60000,1000*(1 << auth_failures.failures))",name.toLowerCase(Locale.ROOT),now+1000,now);
     return null;});}
     public Account login(String name,String uuid,char[] pass,long now)throws Exception{return login(name,uuid,pass,"",now);}
-    public Account login(String name,String uuid,char[] pass,String code,long now)throws Exception{return run(name,()->{var a=primary(name,uuid,pass,now);factor(a,code,now);update("DELETE FROM auth_failures WHERE lower(name)=lower(?)",name);return a;});}
-    private Account primary(String name,String uuid,char[] pass,long now)throws Exception{return run(name,()->{
-        checkRate(name,now);var a=account(name);String hash=password(name);
-        boolean valid=AuthSecrets.verify(pass,hash==null?dummy:hash);
-        if(!valid||a==null||a.blocked||!a.type.equals("local")){throw new RejectedCredential(name,now,dev.abros.rivet.core.Messages.text("rivet.core.could_not_sign_in_check_your_e6c00cb7"));}
+    public Account login(String name,String uuid,char[] pass,String code,long now)throws Exception {
+        return passwordAction(name,uuid,pass,now,a->{finishLogin(a,code,now);return a;});
+    }
+    private record Credential(Account account,String hash) {
+        @Override public String toString(){return "Credential[redacted]";}
+    }
+    private record Proof(Credential credential,boolean valid) {
+        @Override public String toString(){return "Proof[redacted]";}
+    }
+    private interface AuthenticatedWork<T>{T run(Account account)throws Exception;}
+    private void outsideTransaction(){if(database.inTransaction())throw new IllegalStateException("Password work requires its own transaction boundary");}
+    private static void notInterrupted(){if(Thread.currentThread().isInterrupted())throw new AuthPasswordBudget.Busy();}
+    private String encode(char[] password){outsideTransaction();notInterrupted();String hash=passwords.encode(password,minimumPasswordLength);notInterrupted();return hash;}
+    private Proof proof(String name,char[] pass,long now)throws Exception {
+        outsideTransaction();notInterrupted();
+        var captured=run(name,()->{checkRate(name,now);return new Credential(account(name),password(name));});
+        boolean valid=passwords.verify(pass,captured.hash()==null?DUMMY_PASSWORD:captured.hash());
+        notInterrupted();return new Proof(captured,valid);
+    }
+    private Account primary(String name,String uuid,Proof proof,long now)throws Exception {
+        notInterrupted();checkRate(name,now);
+        var a=account(name);String hash=password(name);
+        // Password, UUID, block, rename, linked identity and generation all belong
+        // to the captured credential. Never authenticate a replacement account.
+        if(!Objects.equals(a,proof.credential().account())||!Objects.equals(hash,proof.credential().hash()))
+            throw new IllegalArgumentException(dev.abros.rivet.core.Messages.text("rivet.core.access_revoked_sign_in_again_b2d0179e"));
+        if(!proof.valid()||a==null||a.blocked||!a.type.equals("local"))
+            throw new RejectedCredential(name,now,dev.abros.rivet.core.Messages.text("rivet.core.could_not_sign_in_check_your_e6c00cb7"));
         identity(a,uuid);return a;
-    });}
+    }
+    private <T>T passwordAction(String name,String uuid,char[] pass,long now,AuthenticatedWork<T> work)throws Exception {
+        var checked=proof(name,pass,now);
+        return run(name,()->work.run(primary(name,uuid,checked,now)));
+    }
+    private void finishLogin(Account account,String code,long now)throws Exception {
+        factor(account,code,now);update("DELETE FROM auth_failures WHERE lower(name)=lower(?)",account.name());
+    }
     /** External login resolves the canonical UUID internally, never from an application's input. */
     public Account apiLogin(String supplied,char[] pass,long now)throws Exception{return apiLogin(supplied,pass,"",now);}
     public Account apiLogin(String supplied,char[] pass,String code,long now)throws Exception{
         String name=name(supplied);
-        return run(name,()->{var account=account(name);var result=login(name,account==null?"":account.uuid(),pass,code,now);audit("api","api-password-login",result.name(),now);return result;});
+        var checked=proof(name,pass,now);var captured=checked.credential().account();
+        return run(name,()->{var result=primary(name,captured==null?"":captured.uuid(),checked,now);finishLogin(result,code,now);audit("api","api-password-login",result.name(),now);return result;});
     }
     public boolean factorPolicySatisfied(String name)throws Exception{return run(name,()->{var a=account(name);return a!=null&&(!factorRequired.test(a)||factors.enabled(a.uuid()));});}
     public boolean secondFactor(String name)throws Exception{return run(name,()->{var a=account(name);return a!=null&&factors.enabled(a.uuid());});}
     private void factor(Account account,String code,long now)throws Exception{if(factorRequired.test(account)&&!factors.enabled(account.uuid()))throw new IllegalArgumentException(dev.abros.rivet.core.Messages.text("rivet.auth.factor.required"));if(!factors.verify(account.uuid(),code,now))throw new RejectedCredential(account.name(),now,dev.abros.rivet.core.Messages.text("rivet.auth.factor.invalid"));}
-    public String beginFactor(String name,String uuid,char[] password,long now)throws Exception{return run(name,()->{var a=primary(name,uuid,password,now);return factors.begin(a.uuid(),now);});}
-    public List<String> confirmFactor(String name,String uuid,char[] password,String code,long now)throws Exception{return run(name,()->{
-        var a=primary(name,uuid,password,now);var codes=factors.confirm(a.uuid(),code,now);if(codes==null)throw new RejectedCredential(name,now,dev.abros.rivet.core.Messages.text("rivet.auth.factor.invalid"));factorChanged(a,"factor-enabled",now);return codes;
+    public String beginFactor(String name,String uuid,char[] password,long now)throws Exception{return passwordAction(name,uuid,password,now,a->factors.begin(a.uuid(),now));}
+    public List<String> confirmFactor(String name,String uuid,char[] password,String code,long now)throws Exception{return passwordAction(name,uuid,password,now,a->{
+        var codes=factors.confirm(a.uuid(),code,now);if(codes==null)throw new RejectedCredential(name,now,dev.abros.rivet.core.Messages.text("rivet.auth.factor.invalid"));factorChanged(a,"factor-enabled",now);return codes;
     });}
-    public List<String> renewBackupCodes(String name,String uuid,char[] password,String code,long now)throws Exception{return run(name,()->{
-        var a=login(name,uuid,password,code,now);if(!factors.enabled(a.uuid()))throw new IllegalArgumentException(dev.abros.rivet.core.Messages.text("rivet.auth.factor.disabled"));var codes=factors.backupCodes(a.uuid());factorChanged(a,"factor-codes-renewed",now);return codes;
+    public List<String> renewBackupCodes(String name,String uuid,char[] password,String code,long now)throws Exception{return passwordAction(name,uuid,password,now,a->{
+        finishLogin(a,code,now);if(!factors.enabled(a.uuid()))throw new IllegalArgumentException(dev.abros.rivet.core.Messages.text("rivet.auth.factor.disabled"));var codes=factors.backupCodes(a.uuid());factorChanged(a,"factor-codes-renewed",now);return codes;
     });}
-    public void removeFactor(String name,String uuid,char[] password,String code,long now)throws Exception{run(name,()->{var a=login(name,uuid,password,code,now);if(factorRequired.test(a))throw new IllegalArgumentException(dev.abros.rivet.core.Messages.text("rivet.auth.factor.required"));factors.remove(a.uuid());factorChanged(a,"factor-disabled",now);return null;});}
+    public void removeFactor(String name,String uuid,char[] password,String code,long now)throws Exception{passwordAction(name,uuid,password,now,a->{finishLogin(a,code,now);if(factorRequired.test(a))throw new IllegalArgumentException(dev.abros.rivet.core.Messages.text("rivet.auth.factor.required"));factors.remove(a.uuid());factorChanged(a,"factor-disabled",now);return null;});}
     /** Host recovery only; the caller must restrict this operation to the physical server console. */
     public void resetFactor(String actor,String name,long now)throws Exception{run(name,()->{var a=account(name);if(a==null)throw new IllegalArgumentException(dev.abros.rivet.core.Messages.text("rivet.core.account_not_found_45c12c65"));factors.remove(a.uuid());update("UPDATE auth_accounts SET generation=generation+1 WHERE uuid=?",a.uuid());revokeCredentials(a.name());audit(actor,"factor-reset",a.name(),now);return null;});}
     private void factorChanged(Account a,String action,long now)throws Exception{update("UPDATE auth_accounts SET generation=generation+1 WHERE uuid=?",a.uuid());revokeCredentials(a.name());update("DELETE FROM auth_failures WHERE lower(name)=lower(?)",a.name());audit(a.name(),action,a.name(),now);}
@@ -156,18 +220,36 @@ public final class AuthStore implements AutoCloseable {
         var a=account(name);if(a==null||a.blocked)throw new IllegalArgumentException(dev.abros.rivet.core.Messages.text("rivet.core.invitations_are_only_available_for_local_5ef7eb06"));
         String token=AuthSecrets.token();return atomic(()->{update("INSERT INTO auth_resets VALUES(?,?,?) ON CONFLICT(name) DO UPDATE SET hash=excluded.hash,expires=excluded.expires",a.name,AuthSecrets.digest(token),now+900000);audit(actor,"reset-invitation",a.name,now);return token;});
     });}
-    public void reset(String name,String uuid,String token,char[] pass,long now)throws Exception{run(name,()->{
+    public void reset(String name,String uuid,String token,char[] pass,long now)throws Exception {
+        outsideTransaction();var captured=run(name,()->resetAccount(name,uuid,token,now));
+        String hash=encode(pass);
+        run(name,()->{
+            notInterrupted();var a=resetAccount(name,uuid,token,now);
+            if(!captured.equals(a))throw new IllegalArgumentException(dev.abros.rivet.core.Messages.text("rivet.core.access_revoked_sign_in_again_b2d0179e"));
+            update("UPDATE auth_accounts SET password=?,type='local',official=NULL,generation=generation+1 WHERE lower(name)=lower(?)",hash,a.name);
+            revokeCredentials(a.name);update("DELETE FROM auth_failures WHERE lower(name)=lower(?)",a.name);audit(a.name,"password-reset",a.name,now);return null;
+        });
+    }
+    private Account resetAccount(String name,String uuid,String token,long now)throws Exception {
         checkRate(name,now);var a=account(name);identity(a,uuid);boolean match=false;
         if(token.length()<=128)try(var s=connection().prepareStatement("SELECT hash,expires FROM auth_resets WHERE lower(name)=lower(?)")){s.setString(1,a==null?name:a.name);try(var r=s.executeQuery()){match=r.next()&&r.getLong(2)>now&&MessageEqual(r.getString(1),AuthSecrets.digest(token));}}
         if(!match||a==null||a.blocked){throw new RejectedCredential(name,now,dev.abros.rivet.core.Messages.text("rivet.core.invitation_invalid_or_expired_65b74806"));}
-        String hash=AuthSecrets.password(pass,minimumPasswordLength);atomic(()->{update("UPDATE auth_accounts SET password=?,type='local',official=NULL,generation=generation+1 WHERE lower(name)=lower(?)",hash,a.name);revokeCredentials(a.name);update("DELETE FROM auth_failures WHERE lower(name)=lower(?)",a.name);audit(a.name,"password-reset",a.name,now);return null;});
-    return null;});}
+        return a;
+    }
     private static boolean MessageEqual(String a,String b){return java.security.MessageDigest.isEqual(a.getBytes(java.nio.charset.StandardCharsets.US_ASCII),b.getBytes(java.nio.charset.StandardCharsets.US_ASCII));}
     private void revokeCredentials(String name)throws Exception{update("DELETE FROM auth_devices WHERE lower(name)=lower(?)",name);update("DELETE FROM auth_resets WHERE lower(name)=lower(?)",name);}
     public void change(String name,String uuid,char[] oldPass,char[] newPass,long now)throws Exception{change(name,uuid,oldPass,newPass,"",now);}
-    public void change(String name,String uuid,char[] oldPass,char[] newPass,String code,long now)throws Exception{run(name,()->{
-        var a=login(name,uuid,oldPass,code,now);String hash=AuthSecrets.password(newPass,minimumPasswordLength);atomic(()->{update("UPDATE auth_accounts SET password=?,generation=generation+1 WHERE lower(name)=lower(?)",hash,a.name);revokeCredentials(a.name);audit(a.name,"password-change",a.name,now);return null;});
-    return null;});}
+    public void change(String name,String uuid,char[] oldPass,char[] newPass,String code,long now)throws Exception {
+        var checked=proof(name,oldPass,now);
+        // Reject a bad primary credential before spending a second KDF invocation.
+        run(name,()->primary(name,uuid,checked,now));
+        String hash=encode(newPass);
+        run(name,()->{
+            var a=primary(name,uuid,checked,now);finishLogin(a,code,now);
+            update("UPDATE auth_accounts SET password=?,generation=generation+1 WHERE lower(name)=lower(?)",hash,a.name);
+            revokeCredentials(a.name);audit(a.name,"password-change",a.name,now);return null;
+        });
+    }
     public Device remember(String name,String label,long now)throws Exception{return run(name,()->{
         var a=account(name);if(a==null||a.blocked||!a.type.equals("local"))throw new IllegalArgumentException("Unavailable");
         if(label.isBlank()||label.length()>48)throw new IllegalArgumentException(dev.abros.rivet.core.Messages.text("rivet.core.device_name_1_48_characters_62ad8b06"));

@@ -1,0 +1,64 @@
+import groovy.json.JsonSlurper
+import org.gradle.jvm.toolchain.JavaToolchainService
+import org.gradle.jvm.toolchain.JavaLanguageVersion
+
+// Keep normal build/check JDK-only. The Python CLI uses this same small policy.
+// jdeps omits CLASS-retained annotations; source boundary checks remain required.
+def architecturePolicy = rootProject.file('rivet/tooling/architecture-policy.json')
+def architectureModules = ['api', 'core']
+def architectureJdk = project(':api').extensions.getByType(JavaToolchainService).launcherFor {
+    languageVersion = JavaLanguageVersion.of(21)
+}
+
+def verifyArchitecture = tasks.register('verifyCompiledArchitecture') {
+    group = 'verification'
+    description = 'Check compiled API/Core dependencies, including descriptors and method bodies.'
+    dependsOn architectureModules.collect { ":${it}:classes" }
+    inputs.file(architecturePolicy)
+    def directories = architectureModules.collectEntries { name ->
+        [(name): project(":${name}").sourceSets.main.output.classesDirs]
+    }
+    directories.values().each { inputs.files(it) }
+    doLast {
+        def policy = new JsonSlurper().parse(architecturePolicy)
+        def suffix = System.getProperty('os.name').startsWith('Windows') ? '.exe' : ''
+        def jdeps = architectureJdk.get().metadata.installationPath.file('bin/jdeps' + suffix).asFile
+        def failures = []
+        architectureModules.each { name ->
+            def roots = directories[name].files
+            def classes = roots.collectMany { directory ->
+                if (!directory.isDirectory()) throw new GradleException("${name}: compiled classes are missing: ${directory}")
+                def found = fileTree(directory).matching { include '**/*.class' }.files
+                if (found.isEmpty()) throw new GradleException("${name}: compiled classes are empty: ${directory}")
+                found as List
+            }
+            if (classes.isEmpty()) throw new GradleException("${name}: no compiled class directories supplied")
+            def execution = providers.exec {
+                commandLine([jdeps.absolutePath, '-verbose:class', '-filter:none', '-q'] + roots.collect { it.absolutePath })
+                ignoreExitValue = true
+            }
+            if (execution.result.get().exitValue != 0) {
+                throw new GradleException('jdeps failed: ' + execution.standardError.asText.get() + execution.standardOutput.asText.get())
+            }
+            def edges = new LinkedHashSet()
+            execution.standardOutput.asText.get().eachLine { line ->
+                def match = line =~ /^\s+(\S+)\s+->\s+(\S+)\s+\S.*$/
+                if (match.matches()) edges.add([match.group(1), match.group(2)])
+                else if (line && Character.isWhitespace(line.charAt(0)) && !line.trim().isEmpty()) {
+                    throw new GradleException('Unrecognized jdeps dependency output: ' + line.trim())
+                }
+            }
+            if (edges.isEmpty()) throw new GradleException("${name}: jdeps produced no class dependencies")
+            def rule = policy[name]
+            edges.each { edge ->
+                if (!rule.allowed.any { edge[1].startsWith(it) } && rule.forbidden.any { edge[1].startsWith(it) }) {
+                    failures.add("${name}: forbidden dependency ${edge[0]} -> ${edge[1]}")
+                }
+            }
+            logger.lifecycle("${name}: checked ${classes.size()} compiled classes, ${edges.size()} dependency edges")
+        }
+        if (!failures.isEmpty()) throw new GradleException(failures.sort().join('\n'))
+        logger.lifecycle('RIVET_COMPILED_ARCHITECTURE_OK')
+    }
+}
+tasks.named('check') { dependsOn verifyArchitecture }

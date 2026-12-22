@@ -33,7 +33,7 @@ public final class PlayerSessions implements AutoCloseable {
             if(!enabled)throw new ApiException(FORBIDDEN,"Password authentication disabled");keys.revalidate(grant,"sessions.password");
             if(!passwords.tryAcquire())throw new ApiException(BUSY,"Login busy");
             AuthStore.Account account;
-            try{account=auth.apiLogin(name,password,code,clock.millis());}catch(IllegalArgumentException invalid){throw denied();}finally{passwords.release();}
+            try{account=auth.apiLogin(name,password,code,clock.millis());}catch(AuthPasswordBudget.Busy busy){throw new ApiException(BUSY,"Login busy");}catch(IllegalArgumentException invalid){throw denied();}finally{passwords.release();}
             keys.revalidate(grant,"sessions.password");
             return issue(grant,"sessions.password",new Player(account.uuid(),account.name(),account.generation()));
         }finally{Arrays.fill(password,'\0');}

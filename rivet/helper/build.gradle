@@ -3,6 +3,8 @@ tasks.register('standaloneJar', Jar) {
     archiveClassifier = 'standalone'
     duplicatesStrategy = DuplicatesStrategy.EXCLUDE
     manifest { attributes 'Main-Class': 'dev.abros.rivet.helper.Main' }
+    from(rootProject.file('LICENSE'))
+    from(rootProject.file('licenses/Gson-Apache.txt')) { into 'META-INF/licenses' }
     from sourceSets.main.output
     dependsOn ':core:classes', configurations.runtimeClasspath
     // The external updater only applies/reverts file transactions. Keep server,

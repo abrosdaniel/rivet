@@ -1,0 +1,146 @@
+package dev.abros.rivet.client;
+
+import com.mojang.blaze3d.vertex.DefaultVertexFormat;
+import com.mojang.blaze3d.vertex.VertexConsumer;
+import com.mojang.blaze3d.vertex.VertexFormat;
+import dev.abros.rivet.core.*;
+import java.util.*;
+import java.io.ByteArrayInputStream;
+import static java.nio.charset.StandardCharsets.UTF_8;
+import net.minecraft.client.Minecraft;
+import net.minecraft.server.packs.resources.Resource;
+import net.minecraft.server.packs.resources.ResourceProvider;
+import com.mojang.blaze3d.platform.NativeImage;
+import net.minecraft.client.renderer.texture.DynamicTexture;
+import java.io.IOException;
+import net.minecraft.client.renderer.RenderStateShard;
+import net.minecraft.client.renderer.RenderType;
+import net.minecraft.client.renderer.ShaderInstance;
+import net.minecraft.resources.ResourceLocation;
+import net.neoforged.neoforge.client.event.RegisterShadersEvent;
+import org.joml.Matrix4f;
+
+/** One depth-tested quad per effect. Flush each clip before changing its program or uniforms. */
+final class StudioSkyShader {
+    private static ShaderInstance shader;
+    static final RenderType LAYER=RenderType.create("rivet_studio_sky",DefaultVertexFormat.POSITION_COLOR_TEX_LIGHTMAP,
+        VertexFormat.Mode.QUADS,4096,false,false,RenderType.CompositeState.builder()
+            .setShaderState(new RenderStateShard.ShaderStateShard(()->shader))
+            .setTransparencyState(RenderStateShard.TRANSLUCENT_TRANSPARENCY)
+            .setDepthTestState(RenderStateShard.LEQUAL_DEPTH_TEST)
+            .setCullState(RenderStateShard.NO_CULL)
+            .setWriteMaskState(RenderStateShard.COLOR_WRITE)
+            .createCompositeState(false));
+
+    private record Loaded(StudioPackage pack,ShaderInstance instance,DynamicTexture texture){
+        void close(){
+            instance.close();
+            if(texture!=null)texture.close();
+        }
+    }
+    private static final Map<StudioEffect.Type,Loaded> defaults=new EnumMap<>(StudioEffect.Type.class);
+    private static final Map<StudioAsset,Loaded> external=new LinkedHashMap<>();
+    static void reset(){
+        external.values().forEach(Loaded::close);
+        external.clear();shader=null;
+    }
+    static void register(RegisterShadersEvent event){
+        var restore=external.values().stream().map(Loaded::pack).toList();
+        reset();defaults.clear();
+        for(var type:List.of(StudioEffect.Type.RIFT,StudioEffect.Type.PULSE,StudioEffect.Type.AURORA)){
+            try{
+                var pack=StudioPackage.bundled(type.name().toLowerCase(Locale.ROOT));
+                var loaded=compile(pack,event.getResourceProvider(),"default_");
+                event.registerShader(loaded.instance(),instance->defaults.put(type,loaded));
+            }catch(Exception error){
+                com.mojang.logging.LogUtils.getLogger().warn("Studio default unavailable "+type,error);
+            }
+        }
+        for(var pack:restore)install(pack,Set.of());
+    }
+    private static Loaded compile(StudioPackage pack,ResourceProvider provider,String prefix)throws IOException{
+        var id=ResourceLocation.fromNamespaceAndPath("rivet","studio_"+prefix+pack.data().asset().hash());
+        ResourceProvider generated=location->{
+            String path=location.getPath();
+            if(!path.startsWith("shaders/core/"+id.getPath()+"."))return provider.getResource(location);
+            String suffix=path.substring(path.lastIndexOf('.'));
+            var base=provider.getResource(ResourceLocation.fromNamespaceAndPath("rivet","shaders/core/studio_sky"+suffix)).orElseThrow();
+            return Optional.of(new Resource(base.source(),()->{
+                String src;
+                try(var stream=base.open()){src=new String(stream.readAllBytes(),UTF_8);}
+                if(suffix.equals(".fsh"))src=src.replace("// RFX",pack.program());
+                if(suffix.equals(".json")){
+                    var json=Json.parse(src);
+                    json.addProperty("vertex",id.toString());json.addProperty("fragment",id.toString());
+                    if(pack.pixels()!=null)json.getAsJsonArray("samplers").add(Json.GSON.toJsonTree(Map.of("name","MaterialTexture")));
+                    int i=0;
+                    for(var p:pack.definition().parameters()){
+                        int size=p.type().equals("color")?3:1;
+                        json.getAsJsonArray("uniforms").add(Json.GSON.toJsonTree(Map.of("name","u"+i++,"type","float","count",size,"values",List.of(0.0))));
+                    }
+                    src=json.toString();
+                }
+                return new ByteArrayInputStream(src.getBytes(UTF_8));
+            }));
+        };
+        var instance=new ShaderInstance(generated,id,DefaultVertexFormat.POSITION_COLOR_TEX_LIGHTMAP);
+        DynamicTexture texture=null;
+        if(pack.pixels()!=null){
+            int w=(int)Math.sqrt(pack.pixels().length);
+            var image=new NativeImage(w,w,false);
+            for(int i=0;i<pack.pixels().length;i++){
+                int c=pack.pixels()[i];
+                image.setPixelRGBA(i%w,i/w,(c&0xff00ff00)|((c>>16)&255)|((c&255)<<16));
+            }
+            texture=new DynamicTexture(image);
+            texture.setFilter(true,false);
+            instance.setSampler("MaterialTexture",texture.getId());
+        }
+        return new Loaded(pack,instance,texture);
+    }
+    static boolean ready(StudioAsset file){return external.containsKey(file);}
+    static void install(StudioPackage pack,Set<StudioAsset> pinned){
+        var file=pack.data().asset();
+        if(ready(file))return;
+        if(external.size()>=16){
+            var old=external.keySet().stream().filter(key->!pinned.contains(key)).findFirst().orElseThrow();
+            external.remove(old).close();
+        }
+        try{
+            external.put(file,compile(pack,Minecraft.getInstance().getResourceManager(),"server_"));
+        }catch(IOException error){throw new IllegalArgumentException(error);}
+    }
+    private static Loaded resolve(StudioEffect fx){
+        if(fx.shape()!=null)return null;
+        return fx.type()==StudioEffect.Type.PACKAGE?external.get(fx.binding().file()):defaults.get(fx.type());
+    }
+    static StudioPackage.Definition definition(StudioEffect fx){
+        var loaded=resolve(fx);
+        return loaded==null?null:loaded.pack.definition();
+    }
+    static boolean supports(StudioEffect.Sample sample){
+        return sample.effect().shape()==null && resolve(sample.effect())!=null;
+    }
+    static void draw(Matrix4f matrix,VertexConsumer mesh,StudioEffect.Sample sample,float x,float y,float radius){
+        int color=Math.round(255*sample.strength())<<24 | sample.color();
+        // UV2 is two signed shorts. Carry milliseconds and whole seconds without float precision loss.
+        int ms=sample.elapsed()%1000;
+        var loaded=resolve(sample.effect());
+        shader=loaded.instance();
+        int i=0;
+        for(var p:loaded.pack.definition().parameters()){
+            var binding=sample.effect().binding();
+            double value=binding==null?p.value():binding.value(p,sample.elapsed());
+            var u=shader.safeGetUniform("u"+i++);
+            if(p.type().equals("color")){
+                int rgb=(int)value;
+                u.set((rgb>>16)/255f,((rgb>>8)&255)/255f,(rgb&255)/255f);
+            }else u.set((float)value);
+        }
+        int seconds=sample.elapsed()/1000;
+        mesh.addVertex(matrix,x-radius,y-radius,0).setColor(color).setUv(-1,-1).setUv2(ms,seconds);
+        mesh.addVertex(matrix,x-radius,y+radius,0).setColor(color).setUv(-1,1).setUv2(ms,seconds);
+        mesh.addVertex(matrix,x+radius,y+radius,0).setColor(color).setUv(1,1).setUv2(ms,seconds);
+        mesh.addVertex(matrix,x+radius,y-radius,0).setColor(color).setUv(1,-1).setUv2(ms,seconds);
+    }
+}

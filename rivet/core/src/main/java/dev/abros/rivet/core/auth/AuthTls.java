@@ -18,21 +18,39 @@ public final class AuthTls {
     private AuthTls() {}
     public record Identity(SSLContext context,String fingerprint) {}
     public static Identity identity(Path directory)throws Exception {
-        Files.createDirectories(directory);Path file=directory.resolve("auth-identity.p12");
+        return identity(directory,true);
+    }
+    static Identity identity(Path directory,boolean create)throws Exception {
+        boolean newDirectory=!Files.exists(directory,LinkOption.NOFOLLOW_LINKS);
+        if(create)Files.createDirectories(directory);Path file=directory.resolve("auth-identity.p12");
         if(Files.isSymbolicLink(directory)||Files.isSymbolicLink(file))throw new IOException("Unsafe identity path");
         var ks=KeyStore.getInstance("PKCS12");char[] password=new char[0];
-        if(Files.exists(file)){try(var in=Files.newInputStream(file)){ks.load(in,password);}}
+        if(Files.exists(file,LinkOption.NOFOLLOW_LINKS)){
+            if(!Files.isRegularFile(file,LinkOption.NOFOLLOW_LINKS)||Files.size(file)>65536)throw new IOException("Invalid Auth identity file");
+            try(var in=Files.newInputStream(file)){ks.load(in,password);}
+        }
         else {
+            if(!create)throw new IOException("Auth identity was removed before it could be loaded");
             ks.load(null,password);var generator=KeyPairGenerator.getInstance("RSA");generator.initialize(3072);var pair=generator.generateKeyPair();
             long now=System.currentTimeMillis();var subject=new X500Name("CN=Rivet Server");
             var builder=new JcaX509v3CertificateBuilder(subject,new BigInteger(128,new SecureRandom()),new Date(now-86400000),new Date(now+10L*365*86400000),subject,pair.getPublic());
             var certificate=new JcaX509CertificateConverter().getCertificate(builder.build(new JcaContentSignerBuilder("SHA256withRSA").build(pair.getPrivate())));
             ks.setKeyEntry("server",pair.getPrivate(),password,new java.security.cert.Certificate[]{certificate});
-            Path tmp=Files.createTempFile(directory,"auth-identity-",".tmp");try{privateFile(tmp);try(var out=Files.newOutputStream(tmp)){ks.store(out,password);}Files.move(tmp,file,StandardCopyOption.ATOMIC_MOVE);}finally{Files.deleteIfExists(tmp);}
+            Path tmp=Files.createTempFile(directory,"auth-identity-",".tmp");try{privateFile(tmp);try(var out=Files.newOutputStream(tmp)){ks.store(out,password);}
+                try(var channel=java.nio.channels.FileChannel.open(tmp,StandardOpenOption.WRITE)){channel.force(true);}
+                Files.move(tmp,file,StandardCopyOption.ATOMIC_MOVE);forceDirectory(directory);
+                if(newDirectory&&directory.toAbsolutePath().getParent()!=null)forceDirectory(directory.toAbsolutePath().getParent());
+            }finally{Files.deleteIfExists(tmp);}
         }
+        if(!ks.isKeyEntry("server")||!(ks.getCertificate("server") instanceof X509Certificate))throw new IOException("Missing Auth server key or certificate");
         privateFile(file);var km=KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm());km.init(ks,password);
         SSLContext context=SSLContext.getInstance("TLSv1.3");context.init(km.getKeyManagers(),null,new SecureRandom());
         return new Identity(context,AuthSecrets.digest(ks.getCertificate("server").getEncoded()));
+    }
+    private static void forceDirectory(Path directory)throws IOException{
+        // Java does not provide directory fsync on Windows; atomic replacement still applies.
+        if(System.getProperty("os.name","").toLowerCase(Locale.ROOT).contains("win"))return;
+        try(var channel=java.nio.channels.FileChannel.open(directory,StandardOpenOption.READ)){channel.force(true);}
     }
     public static void privateFile(Path path)throws IOException {try{Files.setPosixFilePermissions(path,java.nio.file.attribute.PosixFilePermissions.fromString("rw-------"));}catch(UnsupportedOperationException ignored){}}
     public static SSLContext client(String fingerprint)throws Exception {

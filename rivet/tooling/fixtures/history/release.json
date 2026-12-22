@@ -1,0 +1,9 @@
+{
+  "schema": 1,
+  "version": "2.12.3",
+  "commit": "9f5ac7e21c89d9cad8ffd2d646d1df2a99a6ffcb",
+  "release": "https://github.com/abrosdaniel/rivet/releases/tag/v2.12.3",
+  "asset": "https://github.com/abrosdaniel/rivet/releases/download/v2.12.3/rivet-2.12.3-mc1.21.1-neoforge.jar",
+  "sha256": "9034d2991435bd6de2ab23a5393e448317922827be29d022fb4d7715c4d7a0cc",
+  "bytes": 79994384
+}

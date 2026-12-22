@@ -7,9 +7,10 @@ neoForge {
 }
 dependencies { implementation project(':core') }
 tasks.named('processResources') {
-    inputs.property 'version', project.version
+    def releaseVersion = project.version
+    inputs.property 'version', releaseVersion
     from(rootProject.file('licenses')) { into 'META-INF/licenses' }
-    filesMatching('META-INF/neoforge.mods.toml') { expand version: project.version }
+    filesMatching('META-INF/neoforge.mods.toml') { expand version: releaseVersion }
     dependsOn ':helper:standaloneJar'
     from(project(':helper').tasks.named('standaloneJar')) { into 'rivet'; rename { 'helper.jar' } }
 }
@@ -217,8 +218,39 @@ def sharedSkiaData = tasks.register('sharedSkiaData') {
         file.bytes = copies[0]
     }
 }
+// Digests belong to the verified bundle. Runtime extraction verifies in one pass,
+// and a valid cached native does not require decompressing its resource again.
+def skiaChecksums = tasks.register('skiaChecksums') {
+    dependsOn(sharedSkiaData)
+    inputs.files(configurations.skiaNatives)
+    inputs.files(sharedSkiaData)
+    def output = layout.buildDirectory.dir('generated/skiaChecksums')
+    outputs.dir(output)
+    doLast {
+        delete(output)
+        def writeDigest = { String path, File source ->
+            def digest = java.security.MessageDigest.getInstance('SHA-256')
+            source.withInputStream { stream ->
+                new java.security.DigestInputStream(stream, digest).transferTo(java.io.OutputStream.nullOutputStream())
+            }
+            def target = output.get().file(path + '.sha256').asFile
+            target.parentFile.mkdirs()
+            target.setText(java.util.HexFormat.of().formatHex(digest.digest()) + '\n', 'US-ASCII')
+        }
+        int count = 0
+        configurations.skiaNatives.each { archive ->
+            zipTree(archive).matching { include '**/*.dll', '**/*.dylib', '**/*.so' }.visit { entry ->
+                if (!entry.directory) { writeDigest(entry.relativePath.pathString, entry.file); count++ }
+            }
+        }
+        assert count == 6 : 'Unexpected Skia native library set'
+        def dataPath = 'io/github/humbleui/skija/windows/shared/icudtl.dat'
+        writeDigest(dataPath, sharedSkiaData.get().outputs.files.singleFile.toPath().resolve(dataPath).toFile())
+    }
+}
 tasks.named('processResources') {
     from(sharedSkiaData)
+    from(skiaChecksums)
     from({ configurations.skiaNatives.collect { zipTree(it) } }) {
         include 'io/github/humbleui/skija/**'
         exclude '**/icudtl.dat'

@@ -39,7 +39,12 @@ public final class IndexorBindings {
  private static <T>T identity(Supplier<T> action){
   var server=ServerLifecycleHooks.getCurrentServer();if(server==null)throw new IllegalStateException("Server unavailable");
   if(server.isSameThread())return action.get();
-  try{return server.submit(action).get(5,TimeUnit.SECONDS);}catch(Exception failure){throw new IllegalStateException("Indexor identity lookup failed",failure);}
+  var active=new java.util.concurrent.atomic.AtomicBoolean(true);long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(5);
+  var pending=server.submit(()->{if(!active.get()||System.nanoTime()-deadline>=0||ServerLifecycleHooks.getCurrentServer()!=server)throw new IllegalStateException("Indexor identity owner stopped or request expired");return action.get();});
+  try{return pending.get(5,TimeUnit.SECONDS);}
+  catch(InterruptedException failure){active.set(false);pending.cancel(false);Thread.currentThread().interrupt();throw new IllegalStateException("Indexor identity lookup interrupted");}
+  catch(java.util.concurrent.TimeoutException failure){active.set(false);pending.cancel(false);throw new IllegalStateException("Indexor identity lookup timed out");}
+  catch(java.util.concurrent.ExecutionException failure){throw new IllegalStateException("Indexor identity lookup failed");}
  }
  public static String uuid(String name){return identity(()->ServerProviders.find(IntegrationApi.IDENTITY,"rivet").flatMap(p->p.byName(name)).map(p->{
   if(names.size()>4096)names.clear();names.put(p.uuid().toString(),p.name());return p.uuid().toString();

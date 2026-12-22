@@ -1,0 +1,7 @@
+dependencies {
+    implementation project(':feature-foundation')
+    implementation project(':api')
+}
+ext.domainFiles = 'map/*'
+ext.gameFiles = 'client.ClientMapPolicy client.MapFrameWork client.MapPlayerArrow client.MapPortraitState client.MapTextureUpload client.MapToolIcons client.MapWorkMetrics'
+ext.domainTests = 'MapConnectionPolicyTest'

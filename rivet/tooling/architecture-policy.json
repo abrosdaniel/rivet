@@ -1,0 +1,19 @@
+{
+  "api": {
+    "forbidden": [
+      "net.minecraft.", "net.neoforged.", "com.mojang.", "org.lwjgl.",
+      "io.github.humbleui.skija.", "com.google.gson.", "java.sql.", "javax.sql.",
+      "org.postgresql.", "com.zaxxer.hikari.", "dev.abros.rivet.core.",
+      "dev.abros.rivet.client.", "dev.abros.rivet.server.", "dev.abros.rivet.mixin."
+    ],
+    "allowed": []
+  },
+  "core": {
+    "forbidden": [
+      "net.minecraft.", "net.neoforged.", "com.mojang.", "org.lwjgl.",
+      "io.github.humbleui.skija.", "dev.abros.rivet.client.",
+      "dev.abros.rivet.server.", "dev.abros.rivet.mixin."
+    ],
+    "allowed": ["net.neoforged.jarjar.metadata.", "net.neoforged.jarjar.selection."]
+  }
+}

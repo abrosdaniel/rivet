@@ -7,7 +7,7 @@ import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 import java.util.function.Consumer;
 /** Small optional location editor; coordinates are published only after the parent form is sent. */
-final class LocationEditor extends Screen {
+final class LocationEditor extends Screen implements RivetUiScreen {
  private final Screen parent;private final Consumer<JsonElement> save;private final boolean mayHide;private boolean privatePlace;private final JsonObject values;private String error="";
  LocationEditor(Screen parent,JsonElement value,boolean mayHide,Consumer<JsonElement> save){super(Client.tr("ui.location_8e2fe025"));this.parent=parent;this.mayHide=mayHide;this.save=save;values=value!=null&&value.isJsonObject()?value.getAsJsonObject().deepCopy():new JsonObject();privatePlace=values.has("membersOnly")&&values.get("membersOnly").getAsBoolean();}
  private static String dimensionName(String id){return switch(id){case "minecraft:overworld"->Client.text("ui.overworld_16dc0eed");case "minecraft:the_nether"->Client.text("ui.the_nether_ef07d123");case "minecraft:the_end"->Client.text("ui.the_end_47a4a1ca");default->id;};}

@@ -33,7 +33,7 @@ public final class UiNestedAuditHarness {
   }catch(Throwable failure){step=FRAMES.size()+1;System.out.println("RIVET_NESTED_UI_FAILED");failure.printStackTrace();mc.stop();}
  }
  /** Render account layouts without a connection; never bypass production authentication. */
- private static final class Preview extends Screen {
+ private static final class Preview extends Screen implements RivetUiScreen {
   final Screen content;
   Preview(Screen content){super(content.getTitle());this.content=content;}
   @Override protected void init(){content.init(minecraft,width,height);}

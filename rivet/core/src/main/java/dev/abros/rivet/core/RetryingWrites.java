@@ -17,6 +17,7 @@ public final class RetryingWrites<K,V> {
   entries.put(key,new Entry<>(value,writer));return true;
  }
  public synchronized V pending(K key){var entry=entries.get(key);return entry==null?null:entry.value();}
+ public synchronized Set<K> pendingKeys(){return Set.copyOf(entries.keySet());}
  public synchronized int size(){return entries.size();}
  public void drain(long now,int limit,boolean force,BiConsumer<K,Exception> failure){
   List<Map.Entry<K,Entry<V>>> batch;

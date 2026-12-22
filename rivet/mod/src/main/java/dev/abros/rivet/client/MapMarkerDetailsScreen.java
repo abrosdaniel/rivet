@@ -1,7 +1,7 @@
 package dev.abros.rivet.client;
 import net.minecraft.client.gui.GuiGraphics;
 /** Small-view alternative for the same marker draft; Save remains in the card. */
-final class MapMarkerDetailsScreen extends net.minecraft.client.gui.screens.Screen implements UiParentScreen {
+final class MapMarkerDetailsScreen extends net.minecraft.client.gui.screens.Screen implements UiParentScreen, RivetUiScreen {
  @Override public net.minecraft.client.gui.screens.Screen parentScreen(){return parent;}
  private final WorldMapScreen parent;private final MapMarkerPanel panel;private UiDialog dialog;
  MapMarkerDetailsScreen(WorldMapScreen parent,MapMarkerPanel panel){super(Client.tr("map.details"));this.parent=parent;this.panel=panel;}

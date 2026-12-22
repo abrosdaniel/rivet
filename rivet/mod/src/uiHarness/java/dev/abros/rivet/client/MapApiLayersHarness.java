@@ -15,7 +15,7 @@ public final class MapApiLayersHarness {
  private static String searchId="",searchName="";
  private static int phase=-1,step;private static long deadline,at;private static boolean done;
  private static void check(boolean value,String text){if(!value)throw new IllegalStateException(text);}
- private static final class Overlay extends Screen {
+ private static final class Overlay extends Screen implements RivetUiScreen {
   Overlay(){super(Component.literal("Integration overlays"));}
   @Override public void render(net.minecraft.client.gui.GuiGraphics g,int x,int y,float d){
    g.fill(0,0,width,height,0xff000000);var mc=Minecraft.getInstance();var view=new MapViewport();view.center(mc.player.getX(),mc.player.getZ());String dim=mc.level.dimension().location().toString();

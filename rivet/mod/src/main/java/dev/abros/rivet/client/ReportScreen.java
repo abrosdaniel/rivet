@@ -8,7 +8,7 @@ import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 import dev.abros.rivet.core.*;
 
-final class ReportScreen extends Screen implements CommunityScreen.Receiver {
+final class ReportScreen extends Screen implements CommunityScreen.Receiver, RivetUiScreen {
     private final TextDraft draft;
     private final RequestSession session=new RequestSession();
     private final String initial;

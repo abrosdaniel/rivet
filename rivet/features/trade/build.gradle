@@ -1,0 +1,6 @@
+dependencies {
+    implementation project(':feature-foundation')
+}
+ext.domainFiles = 'trade/* TradeBook TradeJournal'
+ext.gameFiles = 'server.TradeItems'
+ext.domainTests = 'TradeBookTest'

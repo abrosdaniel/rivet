@@ -1,0 +1,27 @@
+{
+  "schema": 1,
+  "minecraft": "1.21.1",
+  "neoforge": "21.1.250",
+  "fixtures": [
+    {
+      "id": "envelope",
+      "projectId": "bINSbhYK",
+      "versionId": "E5ItQJuD",
+      "version": "0.8.1",
+      "filename": "envelope-neoforge-1.21.1-0.8.1.jar",
+      "url": "https://cdn.modrinth.com/data/bINSbhYK/versions/E5ItQJuD/envelope-neoforge-1.21.1-0.8.1.jar",
+      "size": 2541943,
+      "sha512": "a3e6dd05e40dbf2e5e00b3bc9a43bfee9305e35de04396c8f2494f2d93ead785be18c4f81382c1fd84b16205b5dd0167cb9413ed00f7c7a45abfed2bfe185fd2",
+      "license": {
+        "id": "GPL-3.0-only",
+        "name": "GNU General Public License v3.0 only",
+        "url": null
+      },
+      "projectUrl": "https://modrinth.com/mod/envelope",
+      "dependencies": [],
+      "sides": [
+        "server"
+      ]
+    }
+  ]
+}

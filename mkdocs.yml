@@ -96,6 +96,8 @@ nav:
       - Установка: server/installation.md
       - Настройка:
           - Конфигурация: server/configuration.md
+          - Первый ивент в Studio: server/studio.md
+          - Материалы Studio: server/studio-materials.md
           - Функции и меню: server/features.md
           - Примеры: server/configuration-examples.md
           - Вход и регистрация: server/authentication.md
@@ -120,6 +122,7 @@ nav:
           - Приватность: server/terrain-privacy.md
   - API:
       - Начать: api/index.md
+      - Виджет онлайна: api/quickstart.md
       - REST:
           - Подключение: api/rest.md
           - Авторизация: api/rest-auth.md
@@ -141,15 +144,22 @@ nav:
           - Работа с данными: api/java-domains.md
           - Подписки: api/java-subscriptions.md
           - Каталог операций: api/java-operations.md
+          - Сигнал для Studio: api/studio-signal.md
           - Свои слои карты: api/java-map-layers.md
           - Рендер: api/java-terrain.md
       - Материалы карты: api/terrain-materials.md
+  - С ИИ:
+      - Начать: agents/index.md
+      - Готовые задания: agents/tasks.md
+      - Формат ивента: agents/studio-format.md
   - Разработка:
       - Начать: development/index.md
       - Архитектура:
           - Модули: development/modules.md
           - Данные и синхронизация: development/data-flow.md
           - Каталог серверов: development/server-catalog.md
+          - Жизненный цикл клиента: development/client-lifecycle.md
+          - Сохранность обменов: development/trade-durability.md
       - Интерфейс:
           - UI Kit: development/ui-kit.md
           - Компоновка: development/ui-layout.md

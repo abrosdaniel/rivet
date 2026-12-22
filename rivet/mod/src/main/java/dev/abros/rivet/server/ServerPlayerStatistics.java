@@ -58,7 +58,7 @@ final class ServerPlayerStatistics {
     private static void end(UUID player){var session=sessions.remove(player);if(session!=null)save(player,session,false);}
     static void stop(){
         for(UUID player:List.copyOf(sessions.keySet()))end(player);
-        if(!WorkerShutdown.stop(java.time.Duration.ofSeconds(15),java.time.Duration.ofSeconds(5),writer))com.mojang.logging.LogUtils.getLogger().warn("Rivet: statistics shutdown timed out; last checkpoint is retained");
+        if(!ModuleWorkers.stop(java.time.Duration.ofSeconds(15),java.time.Duration.ofSeconds(5),writer))com.mojang.logging.LogUtils.getLogger().warn("Rivet: statistics shutdown timed out; last checkpoint is retained");
         store=null;writer=null;sessions.clear();
     }
 }

@@ -131,14 +131,28 @@ class ServerSettingsTest {
  }
  @Test void obsoleteItemSharingSettingIsIgnored()throws Exception{String template=fixtureTemplate();assertDoesNotThrow(()->ServerSettings.parse(template.replace("[chat]","[chat]\nallowItems = true")));assertDoesNotThrow(()->ServerSettings.parse(template.replace("[chat]","[chat]\nallowItems = false")));}
  @Test void chatLabelsAndSharingPermissions()throws Exception{String t=fixtureTemplate();var s=ServerSettings.parse(t.replace("localName = \"Рядом\"","localName = \"Соседи\""));assertEquals("Соседи",s.text("chat.localName"));assertFalse(fixtureTemplate().contains("allowItems ="));assertTrue(s.flag("chat.coordinates"));assertThrows(IllegalArgumentException.class,()->ServerSettings.parse(t.replace("localName = \"Рядом\"","localName = \""+"x".repeat(41)+"\"")));}
- @Test void taskAndSparkPoliciesDefaultForOldConfigsAndRejectInvalidValues()throws Exception{
-  String current=fixtureTemplate();String t=current+"\n[tasks]\nenabled = true\nmaxPerOwner = 200\nmaxSubtasks = 30\nmaxComments = 100\n";String old=current.substring(0,current.indexOf("[spark]"))+current.substring(current.indexOf("[chat]"));var settings=ServerSettings.parse(old);
-  assertEquals(TaskLimits.defaults(),settings.taskLimits());assertEquals(SparkTimeline.AlertSettings.defaults(),settings.sparkAlerts());
-  var changed=ServerSettings.parse(t.replace("maxPerOwner = 200","maxPerOwner = 10").replace("durationSeconds = 30","durationSeconds = 5"));assertEquals(10,changed.taskLimits().perOwner());assertEquals(5,changed.sparkAlerts().sustainedSeconds());
-  for(String replacement:new String[]{"maxPerOwner = -1","maxPerOwner = 2147483648"})assertThrows(IllegalArgumentException.class,()->ServerSettings.parse(t.replace("maxPerOwner = 200",replacement)));
-  assertEquals(new TaskLimits(0,0,0),ServerSettings.parse(t.replace("maxPerOwner = 200","maxPerOwner = 0").replace("maxSubtasks = 30","maxSubtasks = 0").replace("maxComments = 100","maxComments = 0")).taskLimits());assertTrue(new TaskLimits(0,0,0).allowsTask(Integer.MAX_VALUE));assertTrue(new TaskLimits(0,0,0).allowsSubtask(Integer.MAX_VALUE));assertTrue(new TaskLimits(0,0,0).allowsComment(Integer.MAX_VALUE));
-  assertThrows(IllegalArgumentException.class,()->ServerSettings.parse(t.replace("minTps = 18","minTps = 21")));assertThrows(IllegalArgumentException.class,()->ServerSettings.parse(t.replace("maxMspt = 50","maxMspt = 0")));assertThrows(IllegalArgumentException.class,()->ServerSettings.parse(t.replace("durationSeconds = 30","durationSeconds = 0")));assertThrows(IllegalArgumentException.class,()->ServerSettings.parse(t.replace("cooldownSeconds = 300","cooldownSeconds = 86401")));
-  assertEquals(settings.taskLimits(),settings.liveFrom(changed).taskLimits());assertEquals(settings.sparkAlerts(),settings.liveFrom(changed).sparkAlerts());
+ @Test void sparkPoliciesDefaultForOldConfigsAndRejectInvalidActiveValues()throws Exception{
+  String current=fixtureTemplate();String old=current.substring(0,current.indexOf("[spark]"))+current.substring(current.indexOf("[chat]"));var settings=ServerSettings.parse(old);
+  assertEquals(SparkTimeline.AlertSettings.defaults(),settings.sparkAlerts());
+  var changed=ServerSettings.parse(current.replace("durationSeconds = 30","durationSeconds = 5"));assertEquals(5,changed.sparkAlerts().sustainedSeconds());
+  assertThrows(IllegalArgumentException.class,()->ServerSettings.parse(current.replace("minTps = 18","minTps = 21")));assertThrows(IllegalArgumentException.class,()->ServerSettings.parse(current.replace("maxMspt = 50","maxMspt = 0")));assertThrows(IllegalArgumentException.class,()->ServerSettings.parse(current.replace("durationSeconds = 30","durationSeconds = 0")));assertThrows(IllegalArgumentException.class,()->ServerSettings.parse(current.replace("cooldownSeconds = 300","cooldownSeconds = 86401")));
+  assertEquals(settings.sparkAlerts(),settings.liveFrom(changed).sparkAlerts());
+ }
+ @Test void obsoleteTaskLimitsAreIgnoredAndBackedUpWithoutNewDefaults()throws Exception{
+  String original=fixtureTemplate().replaceAll("(?m)^localRadius = [0-9]+", "localRadius = 77 # active owner value")
+   +"\n[tasks]\n# owner task notes\nenabled = 'old inactive switch'\nmaxPerOwner = -1\nmaxSubtasks = 2147483648\nmaxComments = 'obsolete type'\n";
+  var file=root.resolve("config/rivet-server.toml");Files.createDirectories(file.getParent());Files.writeString(file,original);
+  var settings=ServerSettings.load(root);String cleaned=Files.readString(file);
+  assertEquals(77,settings.number("chat.localRadius"));assertTrue(cleaned.contains("localRadius = 77 # active owner value"));assertTrue(cleaned.contains("# owner task notes"));
+  assertFalse(cleaned.contains("[tasks]"));assertFalse(cleaned.contains("maxPerOwner"));assertFalse(cleaned.contains("maxSubtasks"));assertFalse(cleaned.contains("maxComments"));
+  try(var backups=Files.list(file.getParent())){assertTrue(backups.filter(p->p.toString().endsWith(".bak")).anyMatch(p->{try{return Files.readString(p).equals(original);}catch(Exception e){return false;}}));}
+  ServerSettings.load(root);assertEquals(cleaned,Files.readString(file));
+  assertFalse(ServerSettings.parse(original).modules().enabled("tasks"));
+  assertFalse(ServerSettings.parse(original).flag("tasks.enabled"));
+  String malformedActive=original.replaceAll("(?ms)(\\[groups\\][^\\[]*?)enabled = true", "$1enabled = 'invalid'");
+  assertNotEquals(original,malformedActive);assertThrows(IllegalArgumentException.class,()->ServerSettings.parse(malformedActive));
+  assertThrows(IllegalArgumentException.class,()->ServerSettings.parse(original.replace("localRadius = 77","localRadius = -1")));
+  assertThrows(IllegalArgumentException.class,()->ServerSettings.parse(original.replace("maxPerOwner = -1","maxPerOwnerTypo = -1")));
  }
  @org.junit.jupiter.params.ParameterizedTest
  @org.junit.jupiter.params.provider.ValueSource(strings={"\n","\r\n"})

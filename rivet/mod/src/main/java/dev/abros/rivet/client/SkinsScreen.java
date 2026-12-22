@@ -18,6 +18,7 @@ final class SkinsScreen extends ScrollScreen {
  private static final java.util.concurrent.ExecutorService FILES=java.util.concurrent.Executors.newSingleThreadExecutor(r->{var t=new Thread(r,"Rivet skin file picker");t.setDaemon(true);return t;});
  private static final java.util.concurrent.atomic.AtomicBoolean PICKER=new java.util.concurrent.atomic.AtomicBoolean();
  private boolean capes;private int category;private int previewWidth;private int previewEquipment;private boolean secondLayer=true;private boolean choosing,uploadPending;private EditBox nameField;
+ private java.util.concurrent.CompletableFuture<ResourceLocation> preparingPreview;
  private final Screen parent;private RemotePlayer previewPlayer;private byte[] draft;private ResourceLocation draftTexture;private String draftName="",message="";private boolean slim;private float rotation;private int left,listWidth,previewBottom;private String query="";private String selection="";private boolean selectionReady;private String dragging="",moving="";private int moveTarget=-1;private double pointerY;private long nextScroll;
  SkinsScreen(Screen parent){this(parent,false);}
  SkinsScreen(Screen parent,boolean capes){super(Client.tr("wardrobe.title"));this.parent=parent;if(parent instanceof CommunityScreen menu)menu.cancelRead();this.capes=capes;this.category=capes?1:0;this.rotation=capes?(float)Math.PI:0;}
@@ -122,10 +123,22 @@ final class SkinsScreen extends ScrollScreen {
     if(chosen!=null){var path=Path.of(chosen);if(!Files.isRegularFile(path)||Files.size(path)>limit)throw new java.io.IOException();try(var in=Files.newInputStream(path)){bytes=capes?dev.abros.rivet.core.skins.CapeImage.normalize(in.readNBytes(limit+1),limit,resolution):SkinImage.normalize(in.readNBytes(limit+1),limit,resolution);}label=path.getFileName().toString().replaceFirst("(?i)\\.png$","").replaceAll("[\\p{Cntrl}]","");if(label.length()>40)label=label.substring(0,40);if(label.isBlank())label=Client.text("ui.skin_e5519889");}
    }catch(Exception error){failure=Client.text(capes?"cape.invalid":"ui.a_png_of_64_64_or_5c9963b5");}finally{PICKER.set(false);}
    final byte[] result=bytes;final String name=label,error=failure;
-   client.execute(()->{choosing=false;if(client.screen!=this||client.getConnection()!=connection||client.level!=level)return;message=error;if(result!=null)try{draftTexture=capes?SkinClient.capePreview(result):SkinClient.preview(result);draft=result;draftName=name;slim=false;}catch(Exception invalid){message=Client.text("ui.could_not_prepare_the_skin_5b00a31c");}rebuildWidgets();});
+   client.execute(()->{
+    if(client.screen!=this||client.getConnection()!=connection||client.level!=level){choosing=false;return;}
+    message=error;
+    if(result==null){choosing=false;rebuildWidgets();return;}
+    preparingPreview=capes?SkinClient.capePreview(result):SkinClient.preview(result);
+    preparingPreview.whenCompleteAsync((texture,invalid)->{
+     preparingPreview=null;
+     choosing=false;if(client.screen!=this||client.getConnection()!=connection||client.level!=level)return;
+     if(invalid==null){draftTexture=texture;draft=result;draftName=name;slim=false;}
+     else message=Client.text("ui.could_not_prepare_the_skin_5b00a31c");
+     rebuildWidgets();
+    },client);
+   });
   });
  }
- private static final class NameScreen extends Screen {
+ private static final class NameScreen extends Screen implements RivetUiScreen {
   private final SkinsScreen parent;private final String id,op;private String value;private EditBox field;
   NameScreen(SkinsScreen parent,String id,String value){this(parent,id,value,"rename");}
   NameScreen(SkinsScreen parent,String id,String value,String op){super(Client.tr(op.equals("outfitSave")?"outfit.name":"ui.skin_name_3f916450"));this.parent=parent;this.id=id;this.value=value;this.op=op;}
@@ -159,6 +172,7 @@ final class SkinsScreen extends ScrollScreen {
  @Override public void tick(){if(dragging.isEmpty()||scrollLayout()==null||net.minecraft.Util.getMillis()<nextScroll)return;var b=scrollLayout().content();int delta=pointerY<b.y()+8?-1:pointerY>b.bottom()-8?1:0;if(delta!=0){restoreScroll(Math.max(0,Math.min(entries().size()+1-visibleRows,firstRow+delta)));rebuildWidgets();}nextScroll=net.minecraft.Util.getMillis()+180;}
  @Override public void resize(net.minecraft.client.Minecraft mc,int width,int height){dragging="";super.resize(mc,width,height);}
  @Override boolean cancelInteraction(){if(!dragging.isEmpty()){dragging="";return true;}return super.cancelInteraction();}
+ @Override public void removed(){if(preparingPreview!=null){preparingPreview.cancel(false);preparingPreview=null;}super.removed();}
  @Override public void onClose(){if(!moving.isEmpty())return;minecraft.setScreen(parent);}
  @Override public boolean isPauseScreen(){return false;}
 }

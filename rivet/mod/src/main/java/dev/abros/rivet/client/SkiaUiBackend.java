@@ -8,27 +8,35 @@ import static org.lwjgl.opengl.GL33C.*;
 
 /** GPU implementation behind UiCanvas. No screen-specific geometry or input handling. */
 final class SkiaUiBackend implements AutoCloseable {
-    static {SkiaNative.load();}
+    private final UiNativeResources resources=new UiNativeResources();
+    private UiNativeResources surfaceResources=new UiNativeResources();
+    private boolean closed;
     private final DirectContext context;
     private final Typeface typeface;
     private final Font font;
-    private final Paint paint=new Paint().setAntiAlias(true);
-    private final MaskFilter shadow=MaskFilter.makeBlur(FilterBlurMode.NORMAL,3);
-    private final ColorSpace colorSpace=ColorSpace.getSRGB();
-    private final java.util.Map<Integer,Boolean> supported=boundedCache();
-    private static <K,V> java.util.Map<K,V> boundedCache(){return new java.util.LinkedHashMap<K,V>(256,.75f,true){
-        @Override protected boolean removeEldestEntry(java.util.Map.Entry<K,V> entry){return size()>4096;}
-    };}
+    private final Paint paint;
+    private final MaskFilter shadow;
+    private final ColorSpace colorSpace;
+    private final it.unimi.dsi.fastutil.ints.Int2ByteLinkedOpenHashMap supported=new it.unimi.dsi.fastutil.ints.Int2ByteLinkedOpenHashMap(256);
     private BackendRenderTarget target;
     private Surface surface;
     private Canvas canvas;
     private int framebuffer=-1,texture=-1,pixelWidth,pixelHeight;
     SkiaUiBackend() throws java.io.IOException {
-        try(State ignored=new State();var in=SkiaUiBackend.class.getResourceAsStream("/assets/rivet/font/notosans.ttf")) {
-            if(in==null)throw new java.io.IOException("Missing Rivet UI font");
-            try(var data=Data.makeFromBytes(in.readAllBytes())){typeface=java.util.Objects.requireNonNull(FontMgr.getDefault().makeFromData(data));}
-            font=new Font(typeface,10).setSubpixel(true).setEdging(FontEdging.ANTI_ALIAS);
-            context=DirectContext.makeGL();
+        SkiaNative.load();
+        try(State ignored=new State()) {
+            try(var in=SkiaUiBackend.class.getResourceAsStream("/assets/rivet/font/notosans.ttf")){
+                paint=resources.own(new Paint());paint.setAntiAlias(true);
+                shadow=resources.own(MaskFilter.makeBlur(FilterBlurMode.NORMAL,3));
+                colorSpace=resources.own(ColorSpace.getSRGB());
+                if(in==null)throw new java.io.IOException("Missing Rivet UI font");
+                try(var data=Data.makeFromBytes(in.readAllBytes())){typeface=resources.own(FontMgr.getDefault().makeFromData(data));}
+                font=resources.own(new Font(typeface,10));font.setSubpixel(true).setEdging(FontEdging.ANTI_ALIAS);
+                context=resources.own(DirectContext.makeGL());
+            }catch(java.io.IOException|RuntimeException|LinkageError failure){
+                try{resources.close();}catch(RuntimeException|LinkageError cleanup){failure.addSuppressed(cleanup);}
+                throw failure;
+            }
         }
     }
     void draw(java.util.List<UiCanvas.Command> commands) {
@@ -39,27 +47,31 @@ final class SkiaUiBackend implements AutoCloseable {
             context.resetAll();
             var output=Minecraft.getInstance().getMainRenderTarget();
             if(framebuffer!=output.frameBufferId||texture!=output.getColorTextureId()||pixelWidth!=output.width||pixelHeight!=output.height){
-                if(surface!=null)surface.close();if(target!=null)target.close();
+                surface=null;target=null;canvas=null;
+                surfaceResources.close();surfaceResources=new UiNativeResources();
                 framebuffer=output.frameBufferId;texture=output.getColorTextureId();pixelWidth=output.width;pixelHeight=output.height;
-                target=BackendRenderTarget.makeGL(pixelWidth,pixelHeight,0,8,framebuffer,FramebufferFormat.GR_GL_RGBA8);
-                surface=Surface.wrapBackendRenderTarget(context,target,SurfaceOrigin.BOTTOM_LEFT,ColorType.RGBA_8888,colorSpace);
-                if(surface==null)throw new IllegalStateException("Cannot wrap Minecraft framebuffer");canvas=surface.getCanvas();
+                target=surfaceResources.own(BackendRenderTarget.makeGL(pixelWidth,pixelHeight,0,8,framebuffer,FramebufferFormat.GR_GL_RGBA8));
+                surface=surfaceResources.own(Surface.wrapBackendRenderTarget(context,target,SurfaceOrigin.BOTTOM_LEFT,ColorType.RGBA_8888,colorSpace));
+                canvas=surface.getCanvas();
             }
-            canvas.save();
+            int savedCount=canvas.getSaveCount();
+            try{canvas.save();
             if(saved.enabled[3])canvas.clipRect(Rect.makeXYWH(saved.scissor[0],pixelHeight-saved.scissor[1]-saved.scissor[3],saved.scissor[2],saved.scissor[3]));
             float scale=(float)Minecraft.getInstance().getWindow().getGuiScale();canvas.scale(scale,scale);
             // Consecutive glyphs/shapes usually share a transform. Apply it once per run,
             // preserving order and every native/scissor boundary.
             canvas.save();
             org.joml.Matrix4f previous=null;
-            try{for(var command:commands){
+            for(var command:commands){
                 var m=command.pose();
                 if(previous==null||!previous.equals(m)){
                     canvas.restore();canvas.save();
                     canvas.concat(new Matrix33(m.m00(),m.m10(),m.m30(),m.m01(),m.m11(),m.m31(),0,0,1));previous=m;
                 }
                 command.draw(this);
-            }}finally{canvas.restore();canvas.restore();context.flush();context.submit(false);}
+            }
+            context.flush();context.submit(false);
+            }finally{canvas.restoreToCount(savedCount);}
         }
     }
     void rounded(float x,float y,float w,float h,float radius,int color,boolean stroke){
@@ -79,12 +91,23 @@ final class SkiaUiBackend implements AutoCloseable {
         try{rounded(x,y,w,h,radius,color,false);}finally{paint.setMaskFilter(null);}
     }
     void line(float x,float y,float x2,float y2,int color){paint.setColor(color).setMode(PaintMode.STROKE).setStrokeWidth(1);canvas.drawLine(x+.5f,y+.5f,x2+.5f,y2+.5f,paint);}
-    boolean supports(int point){return supported.computeIfAbsent(point,p->font.getUTF32Glyph(p)!=0);}
+    boolean supports(int point){
+        byte cached=supported.getAndMoveToLast(point);if(cached!=0)return cached==1;
+        if(UiRenderMetrics.ENABLED)UiRenderMetrics.supportQueries++;
+        boolean value=font.getUTF32Glyph(point)!=0;supported.putAndMoveToLast(point,(byte)(value?1:-1));
+        if(supported.size()>4096)supported.removeFirstByte();return value;
+    }
     void glyph(float x,float y,String text,float advance,int color,boolean bold,boolean italic){
         font.setEmboldened(bold).setSkewX(italic?-.2f:0);paint.setColor(color).setMode(PaintMode.FILL);
         canvas.drawString(text,x,y+8,font,paint);
     }
-    public void close(){try(State ignored=new State()){if(surface!=null)surface.close();if(target!=null)target.close();font.close();typeface.close();paint.close();shadow.close();colorSpace.close();context.close();}}
+    public void close(){
+        if(closed)return;closed=true;
+        try(State ignored=new State()){
+            surface=null;target=null;canvas=null;supported.clear();
+            try{surfaceResources.close();}finally{resources.close();}
+        }
+    }
 
     private static final class State implements AutoCloseable {
         final int program=glGetInteger(GL_CURRENT_PROGRAM),vao=glGetInteger(GL_VERTEX_ARRAY_BINDING);
@@ -107,6 +130,7 @@ final class SkiaUiBackend implements AutoCloseable {
         final int[][] stencil=new int[2][7];
         final byte[] mask=new byte[4];
         State(){
+            if(UiRenderMetrics.ENABLED)UiRenderMetrics.stateSnapshots++;
             for(int i=0;i<textures.length;i++){glActiveTexture(GL_TEXTURE0+i);textures[i]=glGetInteger(GL_TEXTURE_BINDING_2D);samplers[i]=glGetInteger(GL_SAMPLER_BINDING);}
             glActiveTexture(active);glGetIntegerv(GL_VIEWPORT,viewport);glGetIntegerv(GL_SCISSOR_BOX,scissor);
             for(int i=0;i<caps.length;i++)enabled[i]=glIsEnabled(caps[i]);

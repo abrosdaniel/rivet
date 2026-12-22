@@ -44,17 +44,69 @@ class CiPlan(unittest.TestCase):
 
     def test_fixture_changes_select_owner_and_shared_changes_select_all(self):
         result = m.plan('push', 'refs/heads/fix', 'main', False, paths=['rivet/mod/src/uiHarness/java/dev/abros/rivet/client/TradeHarness.java'])
-        self.assertEqual(['java', 'trade'], result['checks'])
+        self.assertEqual(['java', 'trade', 'trade-durability'], result['checks'])
         for path in ['.github/workflows/ci.yml', 'rivet/tooling/ci_runtime.py', 'rivet/core/src/main/java/A.java']:
             self.assertEqual(list(m.CHECKS), m.affected([path]))
+
+    def test_adapter_runner_change_selects_its_required_native_gate(self):
+        for name in ('optional_adapters_smoke.py', 'chat_adapters_smoke.py', 'indexor_smoke.py', 'adapter_isolation_smoke.py', 'render_adapters_smoke.py', 'adapter_fixtures.py'):
+            result = m.plan('pull_request', 'refs/pull/1/merge', 'main', False, paths=['rivet/tooling/' + name])
+            self.assertEqual(['java', 'adapters'], result['checks'])
+            self.assertTrue(result['native'])
+        self.assertIn('adapters', m.CHECKS)
+        self.assertEqual(['java', 'adapters'], m.affected(['rivet/mod/src/uiHarness/java/dev/abros/rivet/server/AdapterIsolationFixture.java']))
+
+    def test_backup_changes_require_the_authenticated_restore_gate(self):
+        for path in ('rivet/tooling/backup_restore_smoke.py', 'rivet/tooling/server_backup.py',
+                     'rivet/tooling/historical_restore_smoke.py',
+                     'rivet/tooling/fixtures/history/release.json',
+                     'rivet/tooling/fixtures/history/HistoryServer.java',
+                     'rivet/mod/src/uiHarness/java/dev/abros/rivet/client/BackupRestoreHarness.java',
+                     'rivet/mod/src/uiHarness/java/dev/abros/rivet/server/BackupRestoreFixture.java',
+                     'rivet/mod/src/uiHarness/java/dev/abros/rivet/fixture/BackupRestoreData.java'):
+            with self.subTest(path=path):
+                result = m.plan('pull_request', 'refs/pull/1/merge', 'main', False, paths=[path])
+                self.assertEqual(['java', 'permissions'], result['checks'])
+                self.assertTrue(result['native'])
 
     def test_release_cannot_skip_checks_even_for_docs_only(self):
         result = m.plan('push', 'refs/heads/main', 'main', False, paths=['README.md'])
         self.assertTrue(result['publish'])
         self.assertEqual(list(m.CHECKS), result['checks'])
 
+    def test_mixed_auth_fixtures_require_real_game_and_api_consumer(self):
+        for path in ('rivet/tooling/auth_mixed_smoke.py',
+                     'rivet/mod/src/uiHarness/java/dev/abros/rivet/server/MixedAuthFixture.java',
+                     'rivet/mod/src/uiHarness/java/dev/abros/rivet/client/MixedAuthHarness.java',
+                     'rivet/mod/src/uiHarness/java/dev/abros/rivet/harness/MixedAuthData.java'):
+            with self.subTest(path=path):
+                self.assertEqual(['java', 'permissions'], m.affected([path]))
+
+    def test_hybrid_race_fixtures_require_real_authenticated_consumer(self):
+        for path in ('rivet/tooling/auth_hybrid_smoke.py',
+                     'rivet/mod/src/uiHarness/java/dev/abros/rivet/server/HybridAuthFixture.java',
+                     'rivet/mod/src/uiHarness/java/dev/abros/rivet/client/HybridAuthHarness.java',
+                     'rivet/mod/src/uiHarness/java/dev/abros/rivet/harness/HybridAuthData.java'):
+            with self.subTest(path=path):
+                self.assertEqual(['java', 'permissions'], m.affected([path]))
+
+    def test_reports_fixtures_require_two_real_administrators(self):
+        for path in ('rivet/tooling/reports_smoke.py',
+                     'rivet/mod/src/uiHarness/java/dev/abros/rivet/server/ReportsFixture.java',
+                     'rivet/mod/src/uiHarness/java/dev/abros/rivet/client/ReportsHarness.java'):
+            with self.subTest(path=path):
+                self.assertEqual(['java', 'map-network'], m.affected([path]))
+
     def test_native_shards_are_disjoint_and_complete(self):
         import map_network
         flattened = [name for names in map_network.SUITES.values() for name in names]
         self.assertEqual(len(flattened), len(set(flattened)))
         self.assertEqual({s[0] for s in map_network.SCENARIOS}, set(flattened))
+
+    def test_crash_runner_requires_complete_native_durability_gate(self):
+        for name in ('trade_crash.py', 'trade_crash_matrix.py'):
+            result = m.plan('pull_request', 'refs/pull/1/merge', 'main', False, paths=['rivet/tooling/' + name])
+            self.assertEqual(['java', 'trade', 'trade-durability'], result['checks'])
+            self.assertTrue(result['native'])
+        self.assertIn('trade-durability', m.affected(None))
+        self.assertIn('trade-durability', m.affected(['unknown']))

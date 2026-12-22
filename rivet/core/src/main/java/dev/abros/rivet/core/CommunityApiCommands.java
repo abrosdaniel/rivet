@@ -14,19 +14,7 @@ public final class CommunityApiCommands {
  public CommunityApiCommands local(dev.abros.rivet.core.api.ApiChat.LocalAudience value){local=Objects.requireNonNull(value);return this;}
  private final PgDatabase db;private final CommunityStore store;private final ServerSettings settings;
  public CommunityApiCommands(PgDatabase db,CommunityStore store,ServerSettings settings){this.db=db;this.store=store;this.settings=settings;}
- public static String scope(String path){
-  if(path.startsWith("admin/server/"))return "server.control.write";
-  if(path.startsWith("admin/map/objects/"))return "moderation.manage";
-  if(path.startsWith("admin/reports/"))return "reports.manage";
-  if(path.equals("chat/messages"))return "chat.write";
-  if(path.equals("reports"))return "reports.write";
-  if(path.equals("tasks")||path.startsWith("tasks/"))return "tasks.write";
-  if(path.startsWith("map/objects/"))return "map.write";
-  if(path.equals("me/notification-preferences"))return "notifications.write";
-  if(path.equals("me/profile"))return "profiles.write";
-  if(path.matches("me/notifications/[0-9]+/read"))return "notifications.write";
-  String domain=path.split("/",-1)[0];return Set.of("groups","events","board","polls","ideas").contains(domain)?domain+".write":null;
- }
+ public static String scope(String path){return dev.abros.rivet.core.api.DomainCatalog.writeScope(path);}
  public JsonObject execute(CommunityStore.Actor actor,String application,String method,String path,String match,JsonObject body)throws Exception{
   RetiredFeatures.requireActive(path.split("/",-1)[0]);
   ApiJson.fields(body,"operationId","issuedAt","data");String operation=ApiJson.string(body,"operationId");uuid(operation);

@@ -3,7 +3,7 @@ import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.network.chat.Component;
 /** Row scrolling retains fractional trackpad deltas, with a draggable scrollbar. */
-abstract class ScrollScreen extends Screen {
+abstract class ScrollScreen extends Screen implements RivetUiScreen {
  protected int firstRow,visibleRows=1;private int count,top,bottom,right;private double position;private boolean dragging;private double dragOffset;private dev.abros.rivet.core.ScrollLayout layout;
  protected ScrollScreen(Component title){super(title);}
  @Override protected void clearWidgets(){layout=null;UiSettingsSidebar.detach(this);super.clearWidgets();}

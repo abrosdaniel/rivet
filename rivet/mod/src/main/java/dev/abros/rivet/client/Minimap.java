@@ -21,15 +21,27 @@ final class Minimap {
  static final KeyMapping EXPAND=new KeyMapping("key.rivet.minimapExpand",org.lwjgl.glfw.GLFW.GLFW_KEY_Z,"key.categories.rivet");
  static NativeLayout.Box bounds=new NativeLayout.Box(0,0,0,0);
  private static final ResourceLocation TEXTURE=ResourceLocation.fromNamespaceAndPath("rivet","map/minimap");
+ private static dev.abros.rivet.core.map.MapMemoryBudget.Lease[] textureMemory;
  private static DynamicTexture texture;private static int imageSide;private static long nextUpdate,drawn,terrainSignature=Long.MIN_VALUE;
- private static boolean composing;private static long generation;
- private record Area(int x,int z,int side,int step,String dimension,int band){}
+ private static boolean composing;private static volatile long generation;
+ record Area(int x,int z,int side,int step,String dimension,int band){
+  int sample(int[] pixels,int wx,int wz){
+   int px=Math.floorDiv(wx-x,step),pz=Math.floorDiv(wz-z,step);
+   return px<0||pz<0||px>=side||pz>=side?0:pixels[pz*side+px];
+  }
+ }
+ private static int[] displayedColors;
+ private static long displayedStyle;
+ private record Prepared(NativeImage image,int[] colors,MapMemoryBudget.Lease[] memory,Area area,long signature,long owner,long style,int fallback) implements AutoCloseable {
+  @Override public void close(){try{image.close();}finally{MapDerivedMemory.close(memory);}}
+ }
+ private static Prepared prepared;
  // Geometry belongs to the uploaded pixels, never to an in-flight composition.
  private static Area displayed;
  private static MinimapProjection projection;private static final MinimapMotion motion=new MinimapMotion();
  private static int textureBand=MapLayer.SURFACE;private static int textureSide,textureX,textureZ,pixelStep;private static String textureDimension="";private static final Map<UUID,double[]> hits=new LinkedHashMap<>();
  static void invalidate(){nextUpdate=0;}
- static void reset(){generation++;composing=false;if(texture!=null)Minecraft.getInstance().getTextureManager().release(TEXTURE);texture=null;displayed=null;imageSide=0;projection=null;motion.reset();textureSide=0;textureDimension="";nextUpdate=drawn=0;terrainSignature=Long.MIN_VALUE;hits.clear();bounds=new NativeLayout.Box(0,0,0,0);EXPAND.setDown(false);}
+ static void reset(){generation++;composing=false;if(prepared!=null){prepared.close();prepared=null;}if(texture!=null)Minecraft.getInstance().getTextureManager().release(TEXTURE);texture=null;if(textureMemory!=null){MapDerivedMemory.close(textureMemory);textureMemory=null;}displayed=null;displayedColors=null;imageSide=0;projection=null;motion.reset();textureSide=0;textureDimension="";nextUpdate=drawn=0;terrainSignature=Long.MIN_VALUE;hits.clear();bounds=new NativeLayout.Box(0,0,0,0);EXPAND.setDown(false);}
  static boolean visible(){var mc=Minecraft.getInstance();return MapSettings.INSTANCE.enabled&&WorldMapClient.ready()&&mc.player!=null&&!mc.options.hideGui&&(!mc.getDebugOverlay().showDebugScreen()||HudSettings.INSTANCE.debug)&&(mc.screen==null||mc.screen instanceof ChatScreen||mc.screen instanceof HudInteractionScreen);}
  static void draw(GuiGraphics g,boolean preview){long timing=dev.abros.rivet.core.PerformanceMetrics.start();try{UiCanvas.scoped(g,()->drawContents(g,preview));}finally{dev.abros.rivet.core.PerformanceMetrics.end("client.minimap.draw",timing);}}
  private static void drawContents(GuiGraphics g,boolean preview){
@@ -40,21 +52,26 @@ final class Minimap {
   float partial=mc.getTimer().getGameTimeDeltaPartialTick(true);var position=mc.player==null?net.minecraft.world.phys.Vec3.ZERO:mc.player.getPosition(partial);
   double cx=position.x,cz=position.z;float yaw=mc.player==null?0:mc.player.getViewYRot(partial);long now=net.minecraft.Util.getMillis();
   double speed=mc.player==null||preview?0:Math.hypot(mc.player.getX()-mc.player.xo,mc.player.getZ()-mc.player.zo);
-  double zoom=motion.update(s.zoom*(mc.level!=null&&MapCaves.layer(mc.level.dimension().location().toString()).cave()?MapCaves.options().zoom():1),speed,now,AccessibilityScreen.animations());projection=new MinimapProjection(cx,cz,zoom,yaw,s.rotate);
+  double base=s.zoom*(mc.level!=null&&MapCaves.layer(mc.level.dimension().location().toString()).cave()?MapCaves.options().zoom():1);double zoom=motion.update(base,speed,now,AccessibilityScreen.animations());projection=new MinimapProjection(cx,cz,zoom,yaw,s.rotate);
   imageSide=side;String dimension=mc.level==null?"minecraft:overworld":mc.level.dimension().location().toString();
-  int span=(int)Math.ceil(side/zoom*1.42)+64;int step=1<<MapDetail.level(zoom,HudViewport.scale());while(step*2048<span)step*=2;int pixels=64;while(pixels<2048&&pixels*step<span)pixels*=2;
+  int span=(int)Math.ceil(side/zoom*1.42)+64;int step=1<<MapDetail.level(zoom,HudViewport.scale());int maxSide=MapDerivedMemory.minimapSide();while(step*maxSide<span)step*=2;int pixels=64;while(pixels<maxSide&&pixels*step<span)pixels*=2;
   boolean resized=textureSide!=pixels||pixelStep!=step;
   textureSide=pixels;pixelStep=step;
   double margin=side/zoom*.71;
   int band=MapCaves.layer(dimension).band();boolean moved=band!=textureBand||resized||!dimension.equals(textureDimension)||cx-margin<textureX||cz-margin<textureZ||cx+margin>=textureX+textureSide*pixelStep||cz+margin>=textureZ+textureSide*pixelStep;
   if(moved){textureX=(int)Math.floor(cx/pixelStep)*pixelStep-textureSide*pixelStep/2;textureZ=(int)Math.floor(cz/pixelStep)*pixelStep-textureSide*pixelStep/2;textureDimension=dimension;textureBand=band;terrainSignature=Long.MIN_VALUE;}
+  uploadPrepared();
   if(moved||now>=nextUpdate){update();nextUpdate=now+100;}
   int x=bounds.x(),y=bounds.y();if(!s.round)UiHudSurface.shadow(g,x,y,side,side,s.opacity);surface(g,x,y,side,s.round,s.opacity);
   if(WorldMapClient.ready()&&mc.level!=null){int radius=side/2-2;
    MapTerritories.minimap(g,projection,dimension,x,y,side,s.round);
    MapIntegrationLayers.minimap(g,projection,dimension,x,y,side,s.round);
    long markerTiming=dev.abros.rivet.core.PerformanceMetrics.start();
-   try{nearestMarkers(cx,cz,dimension,projection.zoom()).forEach(m->{double px=projection.screenX(m.x()+.5,m.z()+.5),py=projection.screenY(m.x()+.5,m.z()+.5);{var pinned=MinimapProjection.pin(px,py,radius,s.round);px=pinned[0];py=pinned[1];double mx=x+imageSide/2d+px,my=y+imageSide/2d+py;g.pose().pushPose();g.pose().translate(mx,my,0);g.pose().scale(MapRenderSettings.INSTANCE.markerScale,MapRenderSettings.INSTANCE.markerScale,1);UiKit.rounded(g,-7,-7,14,14,3,UiKit.surface());UiKit.ring(g,-7,-7,14,14,3,m.color());if(m.icon().equals("none"))MapGlyphs.initial(g,m.name(),0,0,12,m.color());else MapGlyphs.marker(g,m.icon(),-6,-6,12);g.pose().popPose();hits.put(m.id(),new double[]{mx,my});}});}finally{dev.abros.rivet.core.PerformanceMetrics.end("client.minimap.markers",markerTiming);}
+   try{var counts=new LinkedHashMap<Long,Integer>();nearestMarkers(cx,cz,dimension,base).forEach(m->{double px=projection.screenX(m.x()+.5,m.z()+.5),py=projection.screenY(m.x()+.5,m.z()+.5);{var pinned=MinimapProjection.pin(px,py,radius,s.round);px=pinned[0];py=pinned[1];double mx=x+imageSide/2d+px,my=y+imageSide/2d+py;counts.merge((Math.round(mx)<<32)|(Math.round(my)&0xffffffffL),1,Integer::sum);g.pose().pushPose();g.pose().translate(mx,my,0);g.pose().scale(MapRenderSettings.INSTANCE.markerScale,MapRenderSettings.INSTANCE.markerScale,1);UiKit.rounded(g,-7,-7,14,14,3,UiKit.surface());UiKit.ring(g,-7,-7,14,14,3,m.color());if(m.icon().equals("none"))MapGlyphs.initial(g,m.name(),0,0,12,m.color());else MapGlyphs.marker(g,m.icon(),-6,-6,12);g.pose().popPose();hits.put(m.id(),new double[]{mx,my});}});
+    counts.forEach((point,count)->{
+     if(count>1)g.drawCenteredString(UiFont.get(),Integer.toString(count),(int)(point>>32)+4,point.intValue()-8,UiKit.text());
+    });
+   }finally{dev.abros.rivet.core.PerformanceMetrics.end("client.minimap.markers",markerTiming);}
    var target=DirectionCue.target();if(MapLayers.visible(MapLayers.Layer.ROUTE,true)&&MapSettings.INSTANCE.hud.directionMap&&target!=null&&target.dimension().equals(dimension)){double px=projection.screenX(target.x()+.5,target.z()+.5),py=projection.screenY(target.x()+.5,target.z()+.5);var pinned=MinimapProjection.pin(px,py,radius,s.round);px=pinned[0];py=pinned[1];UiIcons.draw(g,MapGlyphs.icon("navigate"),x+side/2+(int)Math.round(px)-6,y+side/2+(int)Math.round(py)-6,UiKit.accent());}
   }
   MapRadar.minimap(g,projection,x,y,side,s.round);
@@ -94,45 +111,85 @@ final class Minimap {
  private static double[] edge(int n,int segments,double r,boolean round){if(round){double angle=-2*Math.PI*n/segments;return new double[]{Math.cos(angle)*r,Math.sin(angle)*r};}return switch(n%4){case 0->new double[]{-r,-r};case 1->new double[]{-r,r};case 2->new double[]{r,r};default->new double[]{r,-r};};}
  private static void vertex(BufferBuilder builder,org.joml.Matrix4f matrix,double x,double y,double dx,double dy){builder.addVertex(matrix,(float)x,(float)y,0).setUv((float)((projection.worldX(dx,dy)-displayed.x())/(displayed.side()*displayed.step())),(float)((projection.worldZ(dx,dy)-displayed.z())/(displayed.side()*displayed.step())));}
  private static void update(){
-  if(composing)return;
-  var images=new HashMap<WorldMapClient.TileKey,MapTerrainCache.Image>();
+  if(composing||prepared!=null)return;
+  var images=new HashMap<WorldMapClient.TileKey,MapTerrainCache.Image>();boolean retained=false;
+  try{
+  int detail=Math.min(4,Integer.numberOfTrailingZeros(pixelStep)),side=16>>detail;
   long signature=Objects.hash(UiKit.surface(),textureX,textureZ,textureSide,pixelStep,textureDimension,textureBand);
   if(WorldMapClient.ready()){
    var view=new MapViewport();view.center(textureX+textureSide*pixelStep/2d,textureZ+textureSide*pixelStep/2d);
    for(var key:WorldMapClient.visibleTiles(new MapLayer(textureDimension,textureBand),view,textureSide*pixelStep,textureSide*pixelStep)){
-    var image=MapTerrainCache.image(key);if(image!=null){images.put(key,image);signature+=31L*key.hashCode()+image.revision();}
+    var image=MapTerrainCache.image(key,detail);if(image!=null){images.put(key,image.retain());signature+=31L*key.hashCode()+image.revision();}
    }
   }
+  if(images.isEmpty()&&displayed!=null&&displayed.dimension().equals(textureDimension)&&displayed.band()==textureBand&&displayed.x()==textureX&&displayed.z()==textureZ&&displayed.step()==pixelStep&&displayed.side()==textureSide)return;
   if(signature==terrainSignature&&new Area(textureX,textureZ,textureSide,pixelStep,textureDimension,textureBand).equals(displayed))return;
-  int detail=Math.min(4,Integer.numberOfTrailingZeros(pixelStep)),side=16>>detail;
   int startX=textureX,startZ=textureZ,size=textureSide,step=pixelStep,fallback=UiKit.surface();String dimension=textureDimension;int band=textureBand;
+  var memory=MapDerivedMemory.reserve(null,4L*size*size,4L*size*size,4L*size*size);if(memory==null)return;
   long targetSignature=signature,owner=generation,styleEpoch=MapTerrainCache.styleEpoch();composing=true;
-  if(!MapTerrainCache.work(()->{
+  // Workers only sample immutable CPU data. A reset can release the GPU texture at any time.
+  var previous=displayed;
+  int[] prior=previous!=null&&previous.band()==band&&previous.dimension().equals(dimension)&&displayedStyle==styleEpoch?displayedColors:null;
+  var lease=prior==null?null:textureMemory[2].retain();
+  Runnable cancelled=()->{if(lease!=null)lease.close();MapDerivedMemory.close(memory);MapTerrainCache.closeImages(images.values());if(owner==generation){composing=false;nextUpdate=0;}};
+  java.util.function.BooleanSupplier current=()->owner==generation&&styleEpoch==MapTerrainCache.styleEpoch();
+  if(!MapTerrainCache.derived(current,()->{
    var image=new NativeImage(size,size,false);
-   for(int py=0;py<size;py++)for(int px=0;px<size;px++){
+   boolean posted=false;
+   try{
+   var colors=new int[size*size];
+   for(int py=0;py<size;py++){
+    if(!current.getAsBoolean()){Minecraft.getInstance().execute(cancelled);return;}
+    int lastChunk=Integer.MIN_VALUE;MapTerrainCache.Image terrain=null;
+    for(int px=0;px<size;px++){
     int wx=startX+px*step,wz=startZ+py*step;
-    var terrain=images.get(new WorldMapClient.TileKey(dimension,Math.floorDiv(wx,16),Math.floorDiv(wz,16),band));
+    if(lastChunk!=(wx>>4)){lastChunk=wx>>4;terrain=images.get(new WorldMapClient.TileKey(dimension,lastChunk,wz>>4,band));}
     int color=terrain==null?0:terrain.levels()[detail][(Math.floorMod(wz,16)>>detail)*side+(Math.floorMod(wx,16)>>detail)];
+    if(terrain==null&&prior!=null)color=previous.sample(prior,wx,wz);
+    colors[py*size+px]=color;
     if(color==0)color=fallback;image.setPixelRGBA(px,py,color&0xff00ff00|(color&255)<<16|(color>>>16&255));
    }
+   }
    Minecraft.getInstance().execute(()->{
-    if(owner!=generation){image.close();return;}composing=false;
-    if(styleEpoch!=MapTerrainCache.styleEpoch()||textureBand!=band||!textureDimension.equals(dimension)||fallback!=UiKit.surface()){image.close();nextUpdate=0;return;}
-    // Publish complete pixels and their world placement together on the render thread.
-    // A completed older area is still useful while the player keeps moving.
-    if(texture==null||displayed.side()!=size){
-     var replacement=new DynamicTexture(image);configure(replacement);
-     if(texture!=null)Minecraft.getInstance().getTextureManager().release(TEXTURE);
-     Minecraft.getInstance().getTextureManager().register(TEXTURE,replacement);texture=replacement;
-    }else{texture.setPixels(image);texture.upload();configure(texture);}
-    displayed=new Area(startX,startZ,size,step,dimension,band);terrainSignature=targetSignature;nextUpdate=0;
-   });
-  }))composing=false;
-
+    if(owner!=generation){image.close();MapDerivedMemory.close(memory);return;}composing=false;
+    if(size!=textureSide||step!=pixelStep||styleEpoch!=MapTerrainCache.styleEpoch()||textureBand!=band||!textureDimension.equals(dimension)||fallback!=UiKit.surface()){image.close();MapDerivedMemory.close(memory);nextUpdate=0;return;}
+    // Completion owns only one pending image; GPU work joins the visible map's frame budget.
+    if(prepared!=null)prepared.close();
+    prepared=new Prepared(image,colors,memory,new Area(startX,startZ,size,step,dimension,band),targetSignature,owner,styleEpoch,fallback);
+   });posted=true;
+   }finally{if(lease!=null)lease.close();MapTerrainCache.closeImages(images.values());if(!posted){image.close();MapDerivedMemory.close(memory);}}
+  },cancelled)){cancelled.run();}else retained=true;
+  }finally{if(!retained)MapTerrainCache.closeImages(images.values());}
+ }
+ private static void uploadPrepared(){
+  var ready=prepared;if(ready==null)return;
+  if(ready.area().side()!=textureSide||ready.area().step()!=pixelStep||ready.owner()!=generation||ready.style()!=MapTerrainCache.styleEpoch()||ready.area().band()!=textureBand||!ready.area().dimension().equals(textureDimension)||ready.fallback()!=UiKit.surface()){
+   prepared=null;ready.close();nextUpdate=0;return;
+  }
+  if(!MapTerrainCache.uploadAllowed())return;
+  prepared=null;long started=dev.abros.rivet.core.PerformanceMetrics.start();
+  try{
+   // Publish pixels and placement together. An older position remains useful while moving.
+   texture=MapTextureUpload.install(TEXTURE,texture!=null&&displayed.side()==ready.area().side()?texture:null,ready.image(),Minimap::configure);
+   if(textureMemory!=null)MapDerivedMemory.close(textureMemory);textureMemory=ready.memory();
+   displayed=ready.area();displayedColors=ready.colors();displayedStyle=ready.style();terrainSignature=ready.signature();nextUpdate=0;
+  }catch(RuntimeException|Error failure){MapDerivedMemory.close(ready.memory());reset();throw failure;}
+  finally{MapTerrainCache.uploaded();dev.abros.rivet.core.PerformanceMetrics.end("client.minimap.upload",started);}
  }
  private static void configure(DynamicTexture value){value.setFilter(false,false);value.bind();/* Preserve sharp enlarged blocks, filter only subpixel terrain during rotation. */com.mojang.blaze3d.platform.GlStateManager._texParameter(3553,10241,9729);com.mojang.blaze3d.platform.GlStateManager._texParameter(3553,10242,33071);com.mojang.blaze3d.platform.GlStateManager._texParameter(3553,10243,33071);}
  static boolean contains(double x,double y){return bounds.width()>0&&net.minecraft.Util.getMillis()-drawn<250&&MinimapProjection.contains(x-bounds.x()-imageSide/2d,y-bounds.y()-imageSide/2d,imageSide/2d,MapSettings.INSTANCE.round);}
- static boolean click(double x,double y,Screen parent){if(visible()&&net.minecraft.Util.getMillis()-drawn<250&&hits.values().stream().noneMatch(v->Math.abs(v[0]-x)<=8*MapRenderSettings.INSTANCE.markerScale&&Math.abs(v[1]-y)<=8*MapRenderSettings.INSTANCE.markerScale)&&MapSharedOverlay.clickMinimap(parent,x,y))return true;if(!visible()||(!contains(x,y)&&hits.values().stream().noneMatch(v->Math.abs(v[0]-x)<=8*MapRenderSettings.INSTANCE.markerScale&&Math.abs(v[1]-y)<=8*MapRenderSettings.INSTANCE.markerScale)))return false;var mc=Minecraft.getInstance();var map=new WorldMapScreen(parent);mc.setScreen(map);hits.entrySet().stream().filter(e->Math.abs(e.getValue()[0]-x)<=8*MapRenderSettings.INSTANCE.markerScale&&Math.abs(e.getValue()[1]-y)<=8*MapRenderSettings.INSTANCE.markerScale).min(Comparator.comparingDouble(e->Math.hypot(e.getValue()[0]-x,e.getValue()[1]-y))).flatMap(e->WorldMapClient.markers().stream().filter(m->m.id().equals(e.getKey())).findFirst()).ifPresent(m->map.openMarker(m,false));return true;}
+ static boolean click(double x,double y,Screen parent){
+  if(!visible()||net.minecraft.Util.getMillis()-drawn>=250)return false;
+  double radius=8*MapRenderSettings.INSTANCE.markerScale;
+  var under=WorldMapClient.displayedMarkers().stream().filter(m->{
+   var v=hits.get(m.id());return v!=null&&Math.abs(v[0]-x)<=radius&&Math.abs(v[1]-y)<=radius;
+  }).sorted(Comparator.comparingDouble(m->{var v=hits.get(m.id());return Math.hypot(v[0]-x,v[1]-y);})).toList();
+  if(under.isEmpty()){
+   if(MapSharedOverlay.clickMinimap(parent,x,y))return true;
+   if(!contains(x,y))return false;
+  }
+  var map=new WorldMapScreen(parent);Minecraft.getInstance().setScreen(map);map.chooseMarker(under);return true;
+ }
  static boolean scroll(double x,double y,double delta){if(!visible()||!contains(x,y))return false;var s=MapSettings.INSTANCE;s.zoom=HudSettings.clamp((float)(s.zoom*Math.pow(1.25,Math.clamp(delta,-4,4))),.25f,4);s.save();invalidate();return true;}
  private Minimap(){}
 }

@@ -43,6 +43,18 @@ public final class IndexorFixture {
  private static List<?> query(String method,String value)throws Exception{return (List<?>)Class.forName("ledger.storage.ILogStorage").getMethod(method,String.class,int.class).invoke(storage(),value,1000);}
  private static Object get(Object entry,String name)throws Exception{return entry.getClass().getMethod(name).invoke(entry);}
  private static void check(boolean value,String message){checks++;if(!value)throw new AssertionError(message);}
+ private static void identityTimeout(ServerPlayer player)throws Exception{
+  var names=dev.abros.rivet.compat.IndexorBindings.class.getDeclaredField("names");names.setAccessible(true);var cache=(Map<?,?>)names.get(null);cache.clear();
+  var entered=new CountDownLatch(1);var release=new CountDownLatch(1);var server=player.server;
+  var blocked=server.submit(()->{entered.countDown();try{if(!release.await(8,TimeUnit.SECONDS))throw new IllegalStateException("Fixture release timeout");}catch(InterruptedException e){Thread.currentThread().interrupt();throw new IllegalStateException(e);}return null;});
+  try{check(entered.await(2,TimeUnit.SECONDS),"Server barrier did not start");
+   long at=System.nanoTime();try{dev.abros.rivet.compat.IndexorBindings.uuid(player.getGameProfile().getName());throw new AssertionError("Blocked identity lookup did not time out");}catch(IllegalStateException expected){check(expected.getMessage().contains("timed out"),"Wrong timeout category");}
+   check(TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-at)<6500,"Identity timeout exceeded its deadline");check(cache.isEmpty(),"Timed-out lookup mutated the cache before release");
+  }finally{release.countDown();blocked.get(2,TimeUnit.SECONDS);}
+  server.submit(()->null).get(2,TimeUnit.SECONDS);check(cache.isEmpty(),"Cancelled identity lookup ran late");
+  check(dev.abros.rivet.compat.IndexorBindings.uuid(player.getGameProfile().getName()).equals(player.getUUID().toString()),"Identity lookup did not recover after timeout");
+  System.out.println("RIVET_INDEXOR_TIMEOUT_OK bounded/cancel/no-late-cache/recovery");
+ }
  private static void run(ServerPlayer p)throws Exception {
   var server=p.server;String name=p.getGameProfile().getName();String uuid=p.getUUID().toString();
   check(AuthServer.enabled(),"Auth must be enabled");
@@ -50,6 +62,7 @@ public final class IndexorFixture {
   boolean renamed=name.endsWith("After");
   if(renamed){check(java.nio.file.Files.readString(marker).equals(uuid),"Rename changed UUID");check(!query("queryPlayer",uuid).isEmpty(),"History absent after rename/restart");}
   else java.nio.file.Files.writeString(marker,uuid);
+  if(!renamed)identityTimeout(p);
   int existingRows=query("queryPlayer",uuid).size();
   server.submit(()->{
    var level=p.serverLevel();server.getPlayerList().op(p.getGameProfile());p.setGameMode(net.minecraft.world.level.GameType.CREATIVE);p.teleportTo(17,101,18);

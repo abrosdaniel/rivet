@@ -26,5 +26,11 @@ public final class TradeWire {
   public static final StreamCodec<RegistryFriendlyByteBuf,Action> CODEC=StreamCodec.of((b,p)->{b.writeVarInt(p.container);b.writeLong(p.revision);b.writeVarInt(p.button);},b->new Action(b.readVarInt(),b.readLong(),b.readVarInt()));
   public Type<Action> type(){return TYPE;}
  }
- public static void register(RegisterPayloadHandlersEvent event){var r=event.registrar("1").optional();r.playToClient(State.TYPE,State.CODEC,(p,c)->receive.accept(p));r.playToServer(Action.TYPE,Action.CODEC,(p,c)->{if(c.player() instanceof net.minecraft.server.level.ServerPlayer player&&player.containerMenu instanceof dev.abros.rivet.server.TradeMenu menu&&menu.containerId==p.container())menu.confirm(player,p.revision(),p.button());});}
+ /** Negotiated separately: old clients keep the existing command/container protocol. */
+ public record Navigate(long request,String command) implements CustomPacketPayload {
+  public static final Type<Navigate> TYPE=new Type<>(ResourceLocation.fromNamespaceAndPath("rivet","trade_navigation"));
+  public static final StreamCodec<RegistryFriendlyByteBuf,Navigate> CODEC=StreamCodec.of((b,p)->{b.writeLong(p.request);b.writeUtf(p.command,512);},b->new Navigate(b.readLong(),b.readUtf(512)));
+  public Type<Navigate> type(){return TYPE;}
+ }
+ public static void register(RegisterPayloadHandlersEvent event){var r=event.registrar("1").optional();r.playToClient(State.TYPE,State.CODEC,(p,c)->receive.accept(p));r.playToServer(Action.TYPE,Action.CODEC,(p,c)->{if(c.player() instanceof net.minecraft.server.level.ServerPlayer player&&player.containerMenu instanceof dev.abros.rivet.server.TradeMenu menu&&menu.containerId==p.container())menu.confirm(player,p.revision(),p.button());});r.playToServer(Navigate.TYPE,Navigate.CODEC,(p,c)->{if(c.player() instanceof net.minecraft.server.level.ServerPlayer player)dev.abros.rivet.server.ServerTradeNavigation.request(player,p.request(),p.command());});}
 }

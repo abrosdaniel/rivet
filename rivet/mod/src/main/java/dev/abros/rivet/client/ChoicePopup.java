@@ -23,7 +23,6 @@ final class ChoicePopup extends ScrollScreen implements CommunityScreen.Receiver
  @Override public void render(GuiGraphics g,int x,int y,float d){UiDialog.render(parent,this,g,d,()->{super.render(g,x,y,d);if(anchorX<0)UiHeading.dialog(g,font,title,panelLeft()+10,panelTop(),panelWidth()-20);});}
  @Override public boolean mouseClicked(double x,double y,int button){if(anchorX>=0&&(x<panelLeft()||x>panelLeft()+panelWidth()||y<panelTop()||y>panelTop()+panelHeight())){onClose();return true;}return super.mouseClicked(x,y,button);}
  public Screen parentScreen(){return parent;}
- void invalidate(){if(parent instanceof CommunityScreen screen)screen.invalidate();}
  @Override public void receiveCommunity(com.google.gson.JsonObject response){if(parent instanceof CommunityScreen screen)screen.receive(response);else if(parent instanceof CommunityScreen.Receiver receiver)receiver.receiveCommunity(response);}
  @Override public void tick(){if(parent!=null)parent.tick();}
  @Override public void onClose(){minecraft.setScreen(parent);}

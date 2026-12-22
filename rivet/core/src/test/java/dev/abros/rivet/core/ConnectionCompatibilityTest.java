@@ -3,6 +3,12 @@ import org.junit.jupiter.api.Test;
 import com.google.gson.*;
 import static org.junit.jupiter.api.Assertions.*;
 class ConnectionCompatibilityTest {
+ @Test void clientsCanUpdateBeforeTheServerButOlderClientsMustUpdateBeforeJoining(){
+  var wire=WireProtocols.current();
+  assertEquals("",ConnectionCompatibility.failure("2.12.3","2.13.0",wire));
+  assertTrue(ConnectionCompatibility.failure("2.13.0","2.12.3",wire).contains("2.13.0"));
+  assertEquals("",ConnectionCompatibility.failure("2.13.0","2.13.0",wire));
+ }
  @Test void notificationSummaryRequiresNegotiationAndRetiredDomainsAreNotAdvertised(){
   var old=new JsonArray();old.add("menu");old.add("notifications");assertFalse(ConnectionCompatibility.common(old).contains("notification-state"));
   old.add("notification-state");assertTrue(ConnectionCompatibility.common(old).contains("notification-state"));

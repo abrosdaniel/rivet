@@ -13,7 +13,7 @@ public final class ChatHistory {
   db.communityTransaction(()->{
    db.lock("chat-history");
    try(var q=db.connection().prepareStatement("INSERT INTO chat_history(channel,at,body,recipients) VALUES(?,?,?,?)")){
-    q.setString(1,channel);q.setLong(2,at);q.setString(3,body);var array=db.connection().createArrayOf("text",recipients.toArray(String[]::new));try{q.setArray(4,array);q.executeUpdate();db.communityChanged();}finally{array.free();}
+    q.setString(1,channel);q.setLong(2,at);q.setString(3,body);var array=db.connection().createArrayOf("text",recipients.toArray(String[]::new));try{q.setArray(4,array);q.executeUpdate();db.communityChanged(PgDatabase.ChangeScope.OTHER);}finally{array.free();}
    }
    try(var q=db.connection().prepareStatement("DELETE FROM chat_history WHERE channel=? AND id NOT IN (SELECT id FROM chat_history WHERE channel=? ORDER BY id DESC LIMIT ?)")){q.setString(1,channel);q.setString(2,channel);q.setInt(3,limit);q.executeUpdate();}
    return null;
@@ -21,7 +21,7 @@ public final class ChatHistory {
  }
  /** Bounded maintenance, independent of new messages and history being enabled. */
  public int cleanup(long now)throws Exception{
-  return db.communityTransaction(()->{try(var q=db.connection().prepareStatement("DELETE FROM chat_history WHERE id IN (SELECT id FROM chat_history WHERE at<? ORDER BY at LIMIT 256 FOR UPDATE SKIP LOCKED)")){q.setLong(1,now-days*86400000L);int removed=q.executeUpdate();if(removed>0)db.communityChanged();return removed;}});
+  return db.communityTransaction(()->{try(var q=db.connection().prepareStatement("DELETE FROM chat_history WHERE id IN (SELECT id FROM chat_history WHERE at<? ORDER BY at LIMIT 256 FOR UPDATE SKIP LOCKED)")){q.setLong(1,now-days*86400000L);int removed=q.executeUpdate();if(removed>0)db.communityChanged(PgDatabase.ChangeScope.OTHER);return removed;}});
  }
  @FunctionalInterface public interface Delivery {void send(List<Message> messages)throws Exception;}
  public record ReplayRequest(String player,long before,boolean local,boolean groups,long cursor,int count){}

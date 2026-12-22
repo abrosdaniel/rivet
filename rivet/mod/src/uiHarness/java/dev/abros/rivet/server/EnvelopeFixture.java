@@ -22,6 +22,7 @@ public final class EnvelopeFixture {
     check(EnvelopeBindings.CAPABILITY.available(),"Envelope API unsupported: "+EnvelopeBindings.CAPABILITY.diagnostics());
     check(ServerProviders.find(IntegrationApi.ACCESS,"envelope").isPresent(),"Java API adapter missing");
     boolean resume="resume".equals(System.getenv("RIVET_ENVELOPE_TEST"));
+    if(!resume)ownerLifecycle(server);
     index=new ServerIdentities(List.of());if(resume){remember("MailAfter",FIRST);remember("MailBefore",SECOND);}else remember("MailBefore",FIRST);var identities=AuthServer.class.getDeclaredField("identities");identities.setAccessible(true);identities.set(null,index);
     String base="io.github.mortuusars.envelope.world.";var service=Class.forName(base+"mail.MailService");var serviceObject=service.getMethod("of",net.minecraft.server.level.ServerLevel.class).invoke(null,server.overworld());known=service.getMethod("getKnownPlayers").invoke(serviceObject);
     var values=known.getClass().getDeclaredField("data");values.setAccessible(true);entries=(Map<String,Object>)values.get(known);if(!resume)entries.clear();
@@ -57,5 +58,26 @@ public final class EnvelopeFixture {
   }catch(Throwable failure){System.out.println("RIVET_ENVELOPE_FAILED phase="+phase);phase=99;failure.printStackTrace();server.halt(false);}
  }
  private static void remember(String name,UUID id){if(AuthServer.enabled())index.remember(new AuthStore.Profile(name,id));fixtureServer.getProfileCache().add(new GameProfile(id,name));}
+ private static void ownerLifecycle(net.minecraft.server.MinecraftServer server)throws Exception{
+  var field=EnvelopeBindings.class.getDeclaredField("io");field.setAccessible(true);
+  var worker=(java.util.concurrent.ExecutorService)field.get(null);
+  check(worker!=null,"Envelope storage owner missing");
+  var entered=new java.util.concurrent.CountDownLatch(1);var release=new java.util.concurrent.CountDownLatch(1);
+  worker.execute(()->{entered.countDown();while(release.getCount()!=0)try{release.await();}catch(InterruptedException ignored){/* Deliberately emulate an uninterruptible write. */}});
+  check(entered.await(2,java.util.concurrent.TimeUnit.SECONDS),"Envelope owner fixture did not enter");
+  try{
+   long began=System.nanoTime();EnvelopeBindings.stop();long elapsed=java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-began);
+   check(elapsed<4500,"Envelope stop deadline exceeded");
+   check(field.get(null)==worker&&!worker.isTerminated()&&worker.isShutdown(),"Unterminated Envelope owner lost");
+   check(EnvelopeBindings.storageState().equals("STOPPING"),"Envelope stopping state missing");
+   EnvelopeBindings.start(server);
+   check(field.get(null)==worker,"Envelope overlapped journal owners");
+   check(EnvelopeBindings.CAPABILITY.diagnostics().get("runtimeState").getAsString().equals("STARTING"),"Envelope wait was marked compatible/running");
+  }finally{release.countDown();}
+  check(worker.awaitTermination(2,java.util.concurrent.TimeUnit.SECONDS),"Old Envelope owner did not finish");
+  EnvelopeBindings.start(server);
+  check(field.get(null)!=worker&&EnvelopeBindings.storageState().equals("RUNNING"),"Envelope owner did not recover");
+  System.out.println("RIVET_ENVELOPE_OWNER_OK bounded stop/restart fence/recovery");
+ }
  private static void check(boolean result,String message){checks++;if(!result)throw new AssertionError(message);}
 }

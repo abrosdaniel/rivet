@@ -16,6 +16,8 @@ public sealed interface DomainWatch<T> {
 
  record GroupMarkers(UUID group) implements DomainWatch<GroupPage<GroupMarker>>{public CompletableFuture<GroupPage<GroupMarker>> read(DomainApi api){return api.groupMarkers(group,"");}}
  record GroupMembers(UUID group,GroupPeople kind) implements DomainWatch<GroupPage<GroupPerson>>{public CompletableFuture<GroupPage<GroupPerson>> read(DomainApi api){return api.groupPeople(group,kind,"");}}
+ /** @deprecated Retained for binary compatibility; this feature returns UNAVAILABLE. */
+ @Deprecated(forRemoval = false)
  record EventSchedule(UUID id) implements DomainWatch<DomainData.EventSchedule>{public CompletableFuture<DomainData.EventSchedule> read(DomainApi api){return api.eventSchedule(id);}}
  record ScheduledAnnouncements() implements DomainWatch<Page<ScheduledAnnouncement>>{public CompletableFuture<Page<ScheduledAnnouncement>> read(DomainApi api){return api.scheduledAnnouncements();}}
 
@@ -36,10 +38,14 @@ public sealed interface DomainWatch<T> {
   public CommunityDocument{Objects.requireNonNull(domain);Objects.requireNonNull(id);}
   public CompletableFuture<Document> read(DomainApi api){return api.document(domain,id);}
  }
+ /** @deprecated Retained for binary compatibility; this feature returns UNAVAILABLE. */
+ @Deprecated(forRemoval = false)
  record Tasks(Optional<UUID> group) implements DomainWatch<Page<DomainData.Task>> {
   public Tasks{Objects.requireNonNull(group);}
   public CompletableFuture<Page<DomainData.Task>> read(DomainApi api){return api.tasks(group,"");}
  }
+ /** @deprecated Retained for binary compatibility; this feature returns UNAVAILABLE. */
+ @Deprecated(forRemoval = false)
  record Task(UUID id) implements DomainWatch<DomainData.Task> {
   public Task{Objects.requireNonNull(id);}
   public CompletableFuture<DomainData.Task> read(DomainApi api){return api.task(id);}

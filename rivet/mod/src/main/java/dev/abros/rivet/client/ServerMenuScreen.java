@@ -10,7 +10,9 @@ import net.minecraft.client.gui.screens.*;
 import net.minecraft.network.chat.Component;
 import java.util.*;
 
-final class ServerMenuScreen extends ScrollScreen implements CommunityScreen.Receiver {
+final class ServerMenuScreen extends ScrollScreen implements CommunityScreen.Receiver, MenuView {
+    @Override public dev.abros.rivet.core.MenuViewLease.Topic menuTopic(){return overviewSubscription()?new dev.abros.rivet.core.MenuViewLease.Topic("home",""):dev.abros.rivet.core.MenuViewLease.Topic.NONE;}
+    @Override public void menuChanged(JsonObject hint){invalidateOverview(hint);}
     private final MenuSidebar nav=new MenuSidebar(this);private final Screen parent;private String tab="help",adminGroup="overview";private final ContentPane content=new ContentPane();
     
     ServerMenuScreen(Screen parent,String tab){super(Client.tr("server.menu"));this.parent=parent;this.tab=tab;}
@@ -165,7 +167,7 @@ final class ServerMenuScreen extends ScrollScreen implements CommunityScreen.Rec
     @Override public boolean isPauseScreen(){return false;}
     @Override public void onClose(){if(tab.equals("admin")&&!adminGroup.equals("overview")){group(adminGroup.equals("messages")?"server":"overview");return;}overviewSession.cancel();UiNavigation.back(this,parent);}
 
-    private static final class ActionForm extends Screen {
+    private static final class ActionForm extends Screen implements RivetUiScreen {
         private final Screen parent;private final String action;private EditBox message,duration;private String error="";private boolean urgent;
         ActionForm(Screen parent,String action){super(action.equals("pinAnnouncement")?Client.tr("ui.pinned_announcement_1e14a64d"):Client.tr("server."+action));this.parent=parent;this.action=action;}
         private int top(){return UiDialog.top(height,240);}

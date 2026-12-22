@@ -14,9 +14,9 @@ import net.neoforged.fml.common.EventBusSubscriber;
 public final class TradeHarness {
  private static int step=-1;private static long deadline,next,dropSyncDeadline;private static boolean done;private static String id;
  @SubscribeEvent public static void tick(net.neoforged.neoforge.client.event.ClientTickEvent.Post e){String address=System.getenv("RIVET_TRADE_ADDRESS"),scenario=System.getenv("RIVET_TRADE_SCENARIO");if(address==null||done)return;var mc=Minecraft.getInstance();long now=System.currentTimeMillis();try{
-  if(step<0){if(!(mc.screen instanceof TitleScreen))return;deadline=now+120000;ConnectScreen.startConnecting(mc.screen,mc,ServerAddress.parseString(address),new ServerData("Trades",address,ServerData.Type.OTHER),false,null);step=0;return;}
+  if(step<0){if(!(mc.screen instanceof TitleScreen))return;deadline=now+(scenario.equals("latency")?300000:120000);ConnectScreen.startConnecting(mc.screen,mc,ServerAddress.parseString(address),new ServerData("Trades",address,ServerData.Type.OTHER),false,null);step=0;return;}
   if(!scenario.equals("review")&&now>deadline)throw new IllegalStateException("Timeout "+scenario+" step="+step+" screen="+(mc.screen==null?"none":mc.screen.getClass().getName()));
-  if(mc.player==null||!ServerMenuClient.available()||now<next)return;next=now+700;if(!scenario.equals("review")||step<8)mc.getToasts().clear();
+  if(mc.player==null||!ServerMenuClient.available()||now<next)return;next=now+(scenario.equals("latency")?50:700);if(!scenario.equals("review")||step<8)mc.getToasts().clear();
   if(scenario.equals("officialReview")){
    if(!SkinClient.available()||SkinClient.busy||!SkinClient.library.has("profile"))return;
    String hash=dev.abros.rivet.core.Json.opt(SkinClient.library.getAsJsonObject("profile"),"officialCapeHash","");
@@ -86,6 +86,12 @@ public final class TradeHarness {
    else if(step==1){command("tradeFixture open");step++;}
    else if(step==2&&mc.player.containerMenu instanceof TradeMenu m){check(m.status.equals("cancelled")&&m.getSlot(0).getItem().is(Items.DIAMOND)&&m.getSlot(0).getItem().getCount()==128,"staff returns original owner items");action(m,2);step++;}
    else if(step==3&&mc.player.containerMenu instanceof TradeMenu m){check(m.ownEmpty&&mc.player.getInventory().countItem(Items.DIAMOND)==384,"staff return collected exactly once");finish(scenario);}return;
+  }
+  if(scenario.equals("latency")){if(TradeTimingHarness.tick(mc))finish(scenario);return;}
+  if(scenario.equals("navigation")){if(TradeNavigationHarness.tick(mc))finish(scenario);return;}
+  if(scenario.equals("adminQueuedRevoke")){
+   if(step==0){command("tradeFixture queuedRevoke");step++;}
+   else if(step==1&&mc.screen instanceof TradeAdminScreen){finish(scenario);}return;
   }
   if(scenario.equals("adminDenied")){
    if(step==0){command("tradeFixture adminDenied");command("rivet tradeadmin");step++;}

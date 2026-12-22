@@ -8,6 +8,7 @@ import java.util.concurrent.*;
 /** Bounded named caches. Each renderer masks before persistence, projection and overview generation. */
 public final class PrivateTerrainViews implements AutoCloseable {
  private final Map<String,TerrainApi> views=new LinkedHashMap<>();
+ private final List<TerrainApi> draining=new ArrayList<>();
  public PrivateTerrainViews(Path root,UUID world,TerrainSettings base,List<TerrainProfiles.Spec> profiles,TerrainMaterials materials)throws java.io.IOException{
   if(Files.isSymbolicLink(root))throw new java.io.IOException("Unsafe profile directory");Files.createDirectories(root);
   try{for(var spec:profiles){var policy=TerrainProfiles.masked(base,spec.hidden());Path path=root.resolve(spec.id());String namespace=":private:"+spec.id();
@@ -30,5 +31,9 @@ public final class PrivateTerrainViews implements AutoCloseable {
    else writes.add(((IsometricRenderer)view).render(dimension,x,z,minY,height,voxels,palette,models,tints));
   }return CompletableFuture.allOf(writes.toArray(CompletableFuture[]::new));
  }
- @Override public void close(){for(var view:views.values())try{((AutoCloseable)view).close();}catch(Exception ignored){}views.clear();}
+ public synchronized boolean terminated(){
+  draining.removeIf(view->view instanceof IsometricRenderer iso?iso.terminated():view instanceof CaveRenderer cave?cave.terminated():((TerrainRenderer)view).terminated());
+  return views.isEmpty()&&draining.isEmpty();
+ }
+ @Override public synchronized void close(){draining.addAll(views.values());views.clear();for(var view:draining)try{((AutoCloseable)view).close();}catch(Exception ignored){}}
 }

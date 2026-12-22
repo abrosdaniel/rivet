@@ -12,7 +12,12 @@ import java.util.function.Function;
 /** Immutable, server-only startup snapshot. Never send or log this configuration. */
 public final class ServerSettings {
     private final Map<String,Object> values;
-    private ServerSettings(Map<String,Object> values){this.values=Map.copyOf(values);validate();}
+    private final FeatureModules modules;
+    private ServerSettings(Map<String,Object> values){
+        this.values=Map.copyOf(values);
+        this.modules=FeatureModules.from(this);
+        validate();
+    }
     @Override public String toString(){return "Rivet server settings (credentials hidden)";}
     public static String template() throws IOException {
         try(var in=ServerSettings.class.getResourceAsStream("/rivet-server.toml")){
@@ -178,15 +183,16 @@ public final class ServerSettings {
         catch(Exception failure){throw invalid("ошибка TOML: проверьте кавычки, типы и повторяющиеся параметры (значения скрыты)");}
         // Accept published configuration without reintroducing retired switches in new files.
         // The feature policy rejects these domains regardless of their preserved values.
-        for(String id:RetiredFeatures.IDS)defaults.put(id+".enabled",false);
+        for(String id:RetiredFeatures.IDS){defaults.put(id+".enabled",false);values.put(id+".enabled",false);}
         defaults.put("community.categories",List.of());
-        defaults.put("tasks.maxPerOwner",200);defaults.put("tasks.maxSubtasks",30);defaults.put("tasks.maxComments",100);
+        // Obsolete task limits are accepted for migration, but never become runtime settings.
+        for(String key:List.of("tasks.maxPerOwner","tasks.maxSubtasks","tasks.maxComments"))values.remove(key);
         // Preserve old boolean semantics while the file is upgraded to explicit modes.
         if(values.get("display.nameplates") instanceof Boolean old)values.put("display.nameplates",old?"rivet":"base");
         // Obsolete punishment defaults are ignored, so existing production configs still load.
         values.remove("map.sharing");values.remove("map.shareTiles");values.remove("project.repository");values.remove("project.requirePack");
         values.remove("chat.allowItems");values.remove("integrations.luckperms");values.remove("display.chatMode");values.remove("votes.actions.banMinutes");values.remove("votes.actions.muteMinutes");
-        for(var e:defaults.entrySet())if(!values.containsKey(e.getKey())&&List.of("trade.","api.","statistics.","skins.","votes.","community.","menu.","updates.","retention.","chat.","display.","tasks.","spark.","groups.","storage.","board.","events.","polls.","ideas.","reports.","server.","pack.","map.").stream().anyMatch(e.getKey()::startsWith))values.put(e.getKey(),e.getValue());
+        for(var e:defaults.entrySet())if(!values.containsKey(e.getKey())&&List.of("studio.","trade.","api.","statistics.","skins.","votes.","community.","menu.","updates.","retention.","chat.","display.","tasks.","spark.","groups.","storage.","board.","events.","polls.","ideas.","reports.","server.","pack.","map.").stream().anyMatch(e.getKey()::startsWith))values.put(e.getKey(),e.getValue());
         values.putIfAbsent("auth.totp",defaults.get("auth.totp"));
         var missing=new TreeSet<>(defaults.keySet());missing.removeAll(values.keySet());
         if(!missing.isEmpty())throw invalid("отсутствуют обязательные параметры: "+String.join(", ",missing)+"; сверяйтесь с https://abrosdaniel.github.io/rivet/server/configuration/");
@@ -209,7 +215,7 @@ public final class ServerSettings {
     public java.util.List<dev.abros.rivet.core.api.TerrainProfiles.Spec> terrainProfiles(){return dev.abros.rivet.core.api.TerrainProfiles.parse((java.util.List<?>)values.get("api.terrain.profiles"));}
     public int number(String key){return Math.toIntExact(((Number)values.get(key)).longValue());}
     private void range(String key,int min,int max){long n=((Number)values.get(key)).longValue();if(n<min||n>max)throw invalid(key+": допустимо "+min+"–"+max);}
-    public FeatureModules modules(){return FeatureModules.from(this);}
+    public FeatureModules modules(){return modules;}
     private void validate(){
         range("trade.days",1,365);range("trade.maxOutgoing",1,100);range("trade.maxPositions",16,1024);range("trade.radius",0,100000);
         var terrain=dev.abros.rivet.core.api.TerrainSettings.from(this);flag("api.terrain.isometric");
@@ -221,7 +227,7 @@ public final class ServerSettings {
         dev.abros.rivet.core.api.BrowserTickets.Limits.from(this);
         if(number("api.sessionHours")<1||number("api.sessionHours")>720||number("api.sessionLimit")<1||number("api.sessionLimit")>10000)throw new IllegalArgumentException("Invalid API session limits");
         range("api.keyLimit",1,4096);range("api.appKeyLimit",1,64);range("api.requestsPerMinute",1,100000);range("api.maxKeyDays",1,3650);range("api.keyRetentionDays",1,365);range("api.auditEntries",100,100000);
-        modules();range("map.nearbyRadius",1,4096);
+        range("map.nearbyRadius",1,4096);
         range("pack.protection.connectionsPerAddress",1,64);range("pack.protection.requestsPerSecond",1,1000);range("pack.protection.idleSeconds",1,300);range("pack.protection.queueSeconds",1,600);
         packRoutes();range("pack.network.port",1,65535);range("pack.network.publicPort",1,65535);
         range("pack.downloads.totalMiB",0,1000000);range("pack.downloads.clientMiB",0,1000000);range("pack.downloads.concurrent",0,Integer.MAX_VALUE);
@@ -229,7 +235,6 @@ public final class ServerSettings {
         if(packDirectory.isBlank()||Path.of(packDirectory).isAbsolute()||Path.of(packDirectory).normalize().startsWith(".."))throw invalid("pack.directory: ожидается относительная папка внутри сервера");
         if(text("pack.network.bind").isBlank()||text("pack.network.host").length()>253||text("pack.network.host").contains("/")||text("pack.network.host").chars().anyMatch(Character::isWhitespace))throw invalid("pack.network: ожидается адрес без протокола и пути");
         range("retention.reportDays",1,365);range("retention.trashDays",1,365);range("retention.auditEntries",100,100000);skins();range("connection.handshakeTimeout",3,60);range("auth.minPasswordLength",6,128);
-        range("tasks.maxPerOwner",0,Integer.MAX_VALUE);range("tasks.maxSubtasks",0,Integer.MAX_VALUE);range("tasks.maxComments",0,Integer.MAX_VALUE);
         range("spark.minTps",1,20);range("spark.maxMspt",1,1000);range("spark.durationSeconds",1,3600);range("spark.cooldownSeconds",1,86400);
         range("database.port",1,65535);range("database.pool",2,32);
         if(!Set.of("optional","staff","all").contains(text("auth.totp")))throw invalid("auth.totp: optional, staff или all");
@@ -262,7 +267,6 @@ public final class ServerSettings {
         return new DatabaseSettings(text("database.host"),number("database.port"),text("database.database"),text("database.username"),password,text("database.sslMode"),text("database.sslCert"),number("database.pool"));
     }
     public dev.abros.rivet.core.skins.SkinSettings skins(){return new dev.abros.rivet.core.skins.SkinSettings(flag("skins.enabled"),number("skins.maxSizeMiB"),number("skins.maxPerPlayer"),text("skins.fallback"),flag("skins.capes"),number("skins.maxCapesPerPlayer"),number("skins.maxCapeSizeKiB"),number("skins.maxOutfitsPerPlayer"),number("skins.maxResolution"),number("skins.maxCapeResolution"));}
-    public TaskLimits taskLimits(){return new TaskLimits(number("tasks.maxPerOwner"),number("tasks.maxSubtasks"),number("tasks.maxComments"));}
     public SparkTimeline.AlertSettings sparkAlerts(){return new SparkTimeline.AlertSettings(number("spark.minTps"),number("spark.maxMspt"),number("spark.durationSeconds"),number("spark.cooldownSeconds"));}
     public PlayerStatistics.Settings statistics(){return new PlayerStatistics.Settings(flag("statistics.firstJoin"),flag("statistics.lastActivity"),flag("statistics.playTime"),flag("statistics.session"),flag("statistics.deaths"));}
     public ModerationVotes.Settings votes(){return new ModerationVotes.Settings(flag("votes.enabled"),number("votes.minPlayers"),number("votes.durationSeconds"),number("votes.minPlayMinutes"),number("votes.initiatorCooldownMinutes"),number("votes.targetCooldownMinutes"),flag("votes.actions.kick"),flag("votes.actions.ban"),flag("votes.actions.mute"));}

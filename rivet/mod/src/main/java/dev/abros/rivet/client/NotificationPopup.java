@@ -9,7 +9,9 @@ import net.minecraft.network.chat.Component;
 import java.util.*;
 
 /** Personal inbox overlay. Keeps loaded rows visible while refreshing each page. */
-final class NotificationPopup extends ScrollScreen implements CommunityScreen.Receiver {
+final class NotificationPopup extends ScrollScreen implements CommunityScreen.Receiver, MenuView {
+    @Override public dev.abros.rivet.core.MenuViewLease.Topic menuTopic(){return new dev.abros.rivet.core.MenuViewLease.Topic("notifications","");}
+    @Override public void menuChanged(JsonObject hint){invalidate();}
     private final Screen parent;
     private final dev.abros.rivet.core.PagedMenuController controller=new dev.abros.rivet.core.PagedMenuController("notifications",ServerMenuClient::request,System::currentTimeMillis);
     private JsonArray entries=new JsonArray();

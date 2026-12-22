@@ -10,6 +10,11 @@ public interface IntegrationApi extends AutoCloseable {
     record Service<T>(String name,Class<T> type) {
         public Service {Objects.requireNonNull(name);Objects.requireNonNull(type);if(!type.isInterface())throw new IllegalArgumentException("Service type must be an interface");}
     }
+    /** Server tick thread. Implementations must not block or perform I/O. */
+    interface StudioSignal {
+        boolean ready(UUID director,Set<UUID> viewers,int channel);
+    }
+    Service<StudioSignal> STUDIO_SIGNAL=new Service<>("studio_signal",StudioSignal.class);
     Service<Waystones> WAYSTONES=new Service<>("waystones",Waystones.class);
     Service<Voice> VOICE=new Service<>("voice",Voice.class);
     Service<Permissions> PERMISSIONS=new Service<>("permissions",Permissions.class);

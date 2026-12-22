@@ -10,7 +10,7 @@ import net.minecraft.network.chat.Component;
 import java.util.*;
 
 /** The map owns the whole viewport. Controls are floating layers, never canvas columns. */
-final class WorldMapScreen extends Screen {
+final class WorldMapScreen extends Screen implements RivetUiScreen {
     private final Screen parent;
     static double lastZoom=Math.pow(1.25,3);
     final MapViewport view=new MapViewport();
@@ -46,7 +46,28 @@ final class WorldMapScreen extends Screen {
     String selectedDimension(){return dimension;}
     void refreshPanels(){rebuildWidgets();}
     void closeMarker(){cancelMarkerDrag();markerPanel=null;rebuildWidgets();}
-    void openMarker(MapMarker marker,boolean create){if(!create&&!WorldMapClient.personal(marker)){minecraft.setScreen(new UiConfirmDialog(yes->{minecraft.setScreen(this);if(yes){var copy=new MapMarker(UUID.randomUUID(),marker.dimension(),marker.name(),marker.x(),marker.y(),marker.z(),marker.color(),marker.icon());WorldMapClient.put(copy);openMarker(copy,false);}},Client.tr("map.addShared"),Component.literal(marker.name())));return;}if(marker.death()){markerPanel=null;rebuildWidgets();deathActions(marker,(int)view.screenX(marker.x()+.5,midX()),(int)view.screenZ(marker.z()+.5,midZ()));return;}markerPanel=new MapMarkerPanel(marker,create);if(markerDrawer&&drawerBox().right()+8>markerBox().x())markerDrawer=false;rebuildWidgets();ensureMarkerVisible(marker);}
+    void chooseMarker(List<MapMarker> markers){
+        if(markers.isEmpty())return;
+        if(markers.size()==1){
+            var marker=markers.getFirst();
+            if(markerPanel==null||!markerPanel.marker.id().equals(marker.id()))openMarker(marker,false);
+            return;
+        }
+        var labels=markers.stream().map(m->m.name()+" · "+m.x()+", "+m.y()+", "+m.z()).toList();
+        minecraft.setScreen(new ChoicePopup(this,Client.text("map.allMarkers")+" ("+labels.size()+")",labels,i->chooseMarker(List.of(markers.get(i)))));
+    }
+    void openMarker(MapMarker marker,boolean create){
+        if(!create&&!WorldMapClient.personal(marker)){
+            var actions=new ArrayList<String>();actions.add(Client.text("map.navigate"));
+            if(WorldMapClient.markersReady())actions.add(Client.text("map.addShared"));
+            minecraft.setScreen(new ChoicePopup(this,marker.name()+" · "+marker.x()+", "+marker.y()+", "+marker.z(),actions,i->{
+                if(i==0){navigate(marker);return;}
+                var copy=new MapMarker(UUID.randomUUID(),marker.dimension(),marker.name(),marker.x(),marker.y(),marker.z(),marker.color(),marker.icon());
+                openMarker(copy,true);
+            }));
+            return;
+        }
+        if(marker.death()){markerPanel=null;rebuildWidgets();deathActions(marker,(int)view.screenX(marker.x()+.5,midX()),(int)view.screenZ(marker.z()+.5,midZ()));return;}markerPanel=new MapMarkerPanel(marker,create);if(markerDrawer&&drawerBox().right()+8>markerBox().x())markerDrawer=false;rebuildWidgets();ensureMarkerVisible(marker);}
     MapMarker draftMarker(){return markerPanel==null?null:markerPanel.draft();}
     List<MapMarker> visibleMarkers(){
         var visibility=WorldMapClient.markerVisibility(false);
@@ -67,7 +88,9 @@ final class WorldMapScreen extends Screen {
         if(dragOrigin!=null&&markerPanel!=null&&dragOrigin.id().equals(markerPanel.marker.id()))markerPanel.move(dragOrigin.x(),dragOrigin.y(),dragOrigin.z());
         pressedMarker=null;dragOrigin=null;canvasPressed=false;dragged=false;
     }
-    private List<MapMarker> markerRows(){return WorldMapClient.markers().stream().filter(m->(markerFilter==0||markerFilter==1&&!m.death()||markerFilter==2&&m.death())&&(categoryFilter.equals("*")||categoryFilter.equals(m.category())||categoryFilter.isEmpty()&&WorldMapClient.categories().stream().noneMatch(c->c.id().toString().equals(m.category())))&&(m.name()+" "+WorldMapClient.categoryName(m.category())).toLowerCase(Locale.ROOT).contains(query.toLowerCase(Locale.ROOT))).sorted(markerFilter==2?Comparator.comparingLong(MapMarker::deathAt).reversed():(a,b)->0).toList();}
+    private List<MapMarker> markerRows(){
+        var personal=new HashSet<UUID>();WorldMapClient.markers().forEach(m->personal.add(m.id()));
+        return WorldMapClient.displayedMarkers().stream().filter(m->(markerFilter==0||markerFilter==1&&!m.death()&&personal.contains(m.id())||markerFilter==2&&m.death()||markerFilter==3&&!personal.contains(m.id()))&&(categoryFilter.equals("*")||categoryFilter.equals(m.category())||categoryFilter.isEmpty()&&WorldMapClient.categories().stream().noneMatch(c->c.id().toString().equals(m.category())))&&(m.name()+" "+WorldMapClient.categoryName(m.category())).toLowerCase(Locale.ROOT).contains(query.toLowerCase(Locale.ROOT))).sorted(markerFilter==2?Comparator.comparingLong(MapMarker::deathAt).reversed():(a,b)->0).toList();}
     private static boolean contains(NativeLayout.Box b,double x,double y){return x>=b.x()&&x<b.right()&&y>=b.y()&&y<b.bottom();}
     private boolean inside(double x,double y){return x>=0&&y>=0&&x<width&&y<height&&!contains(toolbar(),x,y)&&!(x>=8&&x<40&&y>=height-40)&&!(markerDrawer&&contains(drawerBox(),x,y))&&!(markerPanel!=null&&contains(markerBox(),x,y))&&!(titleVisible()&&contains(titleBox(),x,y))&&!(x>=width-36&&y<=36)&&y<height-28;}
     private boolean titleVisible(){return true;}
@@ -102,7 +125,7 @@ final class WorldMapScreen extends Screen {
     private void drawer(){
         var b=drawerBox();int x=b.x()+8,w=b.width()-16,top=b.y()+32;
         searchField=addRenderableWidget(UiFields.text(font,x,top,w-24,20,Client.tr("map.search").getString(),Client.tr("map.search").getString(),80,query,v->query=v));
-        addRenderableWidget(UiActions.tool(Client.tr("map.markerFilter"),MapGlyphs.icon("filter"),x+w-20,top,button->minecraft.setScreen(new ChoicePopup(this,Client.tr("map.markerFilter").getString(),List.of(Client.tr("map.allMarkers").getString(),Client.tr("map.personalMarkers").getString(),Client.tr("map.deaths").getString()),i->{markerFilter=i;markerScroll=0;minecraft.setScreen(this);},button).current(markerFilter))));
+        addRenderableWidget(UiActions.tool(Client.tr("map.markerFilter"),MapGlyphs.icon("filter"),x+w-20,top,button->minecraft.setScreen(new ChoicePopup(this,Client.tr("map.markerFilter").getString(),List.of(Client.tr("map.allMarkers").getString(),Client.tr("map.personalMarkers").getString(),Client.tr("map.deaths").getString(),Client.text("map.sharedMarkers")),i->{markerFilter=i;markerScroll=0;minecraft.setScreen(this);},button).current(markerFilter))));
         addRenderableWidget(UiActions.button(Component.literal((categoryFilter.equals("*")?Client.tr("map.allCategories").getString():WorldMapClient.categoryName(categoryFilter))+" ▾"),UiActions.Tone.NORMAL,"",button->{var ids=new ArrayList<String>();var labels=new ArrayList<String>();ids.add("*");labels.add(Client.tr("map.allCategories").getString());ids.add("");labels.add(Client.tr("map.uncategorized").getString());for(var c:WorldMapClient.categories()){ids.add(c.id().toString());labels.add(c.name());}minecraft.setScreen(new ChoicePopup(this,Client.tr("map.category").getString(),labels,i->{categoryFilter=ids.get(i);markerScroll=0;minecraft.setScreen(this);},button).current(ids.indexOf(categoryFilter)));}).bounds(x,top+28,w-24,20).build());
         addRenderableWidget(UiActions.tool(Client.tr("map.categories"),MapGlyphs.icon("settings"),x+w-20,top+28,()->minecraft.setScreen(new MapCategoriesScreen(this))));
         int publicationHeight=MapPublications.available()?24:0;
@@ -116,7 +139,7 @@ final class WorldMapScreen extends Screen {
     MapMarker point(int x,int z){var tile=WorldMapClient.tile(MapCaves.layer(dimension),Math.floorDiv(x,16),Math.floorDiv(z,16));int y=tile!=null&&tile.color(Math.floorMod(x,16),Math.floorMod(z,16))!=0?tile.height(Math.floorMod(x,16),Math.floorMod(z,16))+1:minecraft.player.getBlockY();return new MapMarker(UUID.randomUUID(),dimension,Client.tr("map.newMarker").getString(),x,Math.clamp(y,-2048,2048),z,MapMarkerPanel.randomColour(),"none");}
     private void create(int x,int z){if(!WorldMapClient.markersReady()||Math.abs((long)x)>30000000||Math.abs((long)z)>30000000)return;openMarker(point(x,z),true);}
     private double distance(MapMarker m,double x,double y){return Math.hypot(view.screenX(m.x()+.5,midX())-x,view.screenZ(m.z()+.5,midZ())-y);}
-    private MapMarker hit(double x,double y){var draft=draftMarker();if(draft!=null&&draft.dimension().equals(dimension)&&distance(draft,x,y)<=markerSize()/2+3)return draft;return visibleMarkers().stream().filter(m->distance(m,x,y)<=markerSize()/2+3).min(Comparator.comparingDouble(m->distance(m,x,y))).orElse(null);}
+    private MapMarker hit(double x,double y){var draft=draftMarker();if(draft!=null&&draft.dimension().equals(dimension)&&distance(draft,x,y)<=markerSize()/2+3)return draft;return visibleMarkers().reversed().stream().filter(m->distance(m,x,y)<=markerSize()/2+3).min(Comparator.comparingDouble(m->distance(m,x,y))).orElse(null);}
     private boolean hasMapTeleport(){var root=minecraft.getConnection().getCommands().getRoot().getChild("rivet");return root!=null&&root.getChild("mapTeleport")!=null;}
     boolean canTeleport(String targetDimension){if(ServerMenuClient.supports("map-teleport-permission"))return hasMapTeleport();if(hasMapTeleport())return true;var root=minecraft.getConnection().getCommands().getRoot();return (root.getChild("teleport")!=null||root.getChild("tp")!=null)&&(targetDimension.equals(minecraft.level.dimension().location().toString())||(root.getChild("execute")!=null&&root.getChild("execute").getChild("in")!=null));}
     void teleport(MapMarker m){if(!canTeleport(m.dimension()))return;String cmd=hasMapTeleport()?"rivet mapTeleport "+m.dimension()+" "+m.x()+" "+m.y()+" "+m.z():dev.abros.rivet.core.map.MapTeleport.command(m,minecraft.level.dimension().location().toString(),minecraft.getConnection().getCommands().getRoot().getChild("tp")!=null);minecraft.player.connection.sendCommand(cmd);onClose();}
@@ -185,7 +208,9 @@ final class WorldMapScreen extends Screen {
             if(inside(x,y)&&!dragged){
                 if(territoryDraft!=null){if(territoryDraft.points.size()>=3){var first=territoryDraft.points.getFirst();if(Math.hypot(x-view.screenX(first.x(),midX()),y-view.screenZ(first.z(),midZ()))<=6){finishTerritory();return true;}}if(territoryDraft.points.size()<128){int bx=(int)Math.round(view.worldX(x,midX())),bz=(int)Math.round(view.worldZ(y,midZ()));try{var point=new MapTerritory.Point(bx,bz);if(!territoryDraft.points.contains(point))territoryDraft.points.add(point);}catch(IllegalArgumentException ignored){}}return true;}
                 if(ruler){double[] p={view.worldX(x,midX()),view.worldZ(y,midZ())};if(rulerStart==null||rulerEnd!=null){rulerStart=p;rulerEnd=null;}else rulerEnd=p;return true;}
-                var marker=hit(x,y);if(marker!=null){if(markerPanel==null||!markerPanel.marker.id().equals(marker.id()))openMarker(marker,false);return true;}
+                var under=visibleMarkers().reversed().stream().filter(m->distance(m,x,y)<=markerSize()/2+3)
+                    .sorted(Comparator.comparingDouble(m->distance(m,x,y))).toList();
+                if(!under.isEmpty()){chooseMarker(under);return true;}
                 int bx=(int)Math.floor(view.worldX(x,midX())),bz=(int)Math.floor(view.worldZ(y,midZ()));long now=System.currentTimeMillis();
                 if(now-lastClick<300&&Math.abs(bx-lastBlockX)+Math.abs(bz-lastBlockZ)<4){create(bx,bz);lastClick=0;}else{lastClick=now;lastBlockX=bx;lastBlockZ=bz;}return true;
             }
@@ -221,7 +246,17 @@ final class WorldMapScreen extends Screen {
         long markersTiming=dev.abros.rivet.core.PerformanceMetrics.start();
         MapIntegrationLayers.world(g,dimension,view,width,height,occupied,deathLabels);
         MapSharedOverlay.world(g,dimension,view,width,height,occupied,deathLabels);
-        var draft=draftMarker();for(var m:markers)if(draft==null||!m.id().equals(draft.id()))drawMarker(g,m,occupied,deathLabels);
+        var draft=draftMarker();
+        var stacks=new LinkedHashMap<Long,List<MapMarker>>();
+        for(var m:markers)if(draft==null||!m.id().equals(draft.id())){
+            int px=(int)view.screenX(m.x()+.5,midX()),py=(int)view.screenZ(m.z()+.5,midZ());
+            if(px>=-32&&py>=-32&&px<=width+32&&py<=height+32)
+                stacks.computeIfAbsent(((long)px<<32)|(py&0xffffffffL),unused->new ArrayList<>()).add(m);
+        }
+        for(var stack:stacks.values()){
+            var m=stack.getLast();drawMarker(g,m,occupied,deathLabels);
+            if(stack.size()>1)g.drawCenteredString(font,Integer.toString(stack.size()),(int)view.screenX(m.x()+.5,midX())+markerSize()/2,(int)view.screenZ(m.z()+.5,midZ())-markerSize()/2-3,UiKit.text());
+        }
         dev.abros.rivet.core.PerformanceMetrics.end("client.worldmap.markers",markersTiming);
         var target=DirectionCue.target();if(MapLayers.visible(MapLayers.Layer.ROUTE,false)&&MapSettings.INSTANCE.hud.directionMap&&target!=null&&target.dimension().equals(dimension))markerGlyph(g,"navigate",(int)view.screenX(target.x()+.5,midX()),(int)view.screenZ(target.z()+.5,midZ()),UiKit.accent());
         if(minecraft.player!=null&&minecraft.level.dimension().location().toString().equals(dimension)){int px=(int)view.screenX(minecraft.player.getX(),midX()),py=(int)view.screenZ(minecraft.player.getZ(),midZ());MapPlayerArrow.draw(g,px,py,minecraft.player.getYRot());}
@@ -263,7 +298,7 @@ final class WorldMapScreen extends Screen {
         String status=WorldMapClient.error().isEmpty()?(int)Math.floor(view.worldX(x,midX()))+", "+(int)Math.floor(view.worldZ(y,midZ()))+" · "+Client.tr("map.scale").getString()+" "+String.format(Locale.ROOT,"%.2f",view.zoom()):WorldMapClient.error();if(ruler){double[] end=rulerEnd==null?new double[]{view.worldX(x,midX()),view.worldZ(y,midZ())}:rulerEnd;status=rulerStart==null?Client.tr("map.rulerStart").getString():String.format(Locale.ROOT,"%.1f",Math.hypot(end[0]-rulerStart[0],end[1]-rulerStart[1]))+" "+Client.tr("map.blocks").getString()+" · "+Client.tr(rulerEnd==null?"map.rulerEnd":"map.rulerAgain").getString();}if(MapRenderSettings.INSTANCE.hoverBiome&&inside(x,y)){String biome=biomeAt((int)Math.floor(view.worldX(x,midX())),(int)Math.floor(view.worldZ(y,midZ())));if(!biome.isEmpty())status+=" · "+biome;}if(territoryDraft!=null)status=Client.tr("map.territoryHint").getString()+" · "+territoryDraft.points.size()+"/128";if(MapCaves.options().showTop()&&MapCaves.layer(dimension).cave())status=MapCaves.label(dimension)+" · "+status;int footerX=markerDrawer?drawerBox().right()+8:toolbar().right()+8,footerRight=markerPanel!=null?markerBox().x()-8:width-8;int available=footerRight-footerX-16;if(available>=40){status=UiKit.fit(font,status,available);int sw=font.width(status)+16;UiKit.floating(g,footerX,height-28,sw,20);Ui.text(g,font,status,footerX+8,height-22,UiKit.muted(),false);}
         if(inside(x,y)){var marker=hit(x,y);if(marker!=null){g.flush();g.renderComponentTooltip(font,marker.death()?List.of(Client.tr("map.death"),Component.literal(CommunityScreen.local(marker.deathAt())),Component.literal(marker.x()+", "+marker.y()+", "+marker.z()+" · "+dev.abros.rivet.network.DimensionLabels.name(marker.dimension()).getString())):List.of(Component.literal(marker.name())),x,y);g.flush();}}
     }
-    @Override public void tick(){if(groupsAvailable!=MapGroupClient.available()){groupsAvailable=MapGroupClient.available();if(!groupsAvailable&&territoryDraft!=null&&!territoryDraft.group.isEmpty())territoryDraft=null;rebuildWidgets();}super.tick();if(navigationActive!=DirectionCue.hasTarget())rebuildWidgets();if(categorySnapshot!=WorldMapClient.categories()){categorySnapshot=WorldMapClient.categories();if(!categoryFilter.equals("*")&&!categoryFilter.isEmpty()&&categorySnapshot.stream().noneMatch(c->c.id().toString().equals(categoryFilter)))categoryFilter="";if(markerDrawer)rebuildWidgets();}if(markerDrawer&&!query.equals(appliedQuery)){appliedQuery=query;boolean focus=searchField!=null&&searchField.isFocused();int cursor=searchField==null?0:searchField.getCursorPosition();markerScroll=0;rebuildWidgets();if(focus){setFocused(searchField);searchField.setCursorPosition(cursor);}}if(markerSnapshot!=WorldMapClient.markers()){markerSnapshot=WorldMapClient.markers();if(markerDrawer)rebuildWidgets();}}
+    @Override public void tick(){if(groupsAvailable!=MapGroupClient.available()){groupsAvailable=MapGroupClient.available();if(!groupsAvailable&&territoryDraft!=null&&!territoryDraft.group.isEmpty())territoryDraft=null;rebuildWidgets();}super.tick();if(navigationActive!=DirectionCue.hasTarget())rebuildWidgets();if(categorySnapshot!=WorldMapClient.categories()){categorySnapshot=WorldMapClient.categories();if(!categoryFilter.equals("*")&&!categoryFilter.isEmpty()&&categorySnapshot.stream().noneMatch(c->c.id().toString().equals(categoryFilter)))categoryFilter="";if(markerDrawer)rebuildWidgets();}if(markerDrawer&&!query.equals(appliedQuery)){appliedQuery=query;boolean focus=searchField!=null&&searchField.isFocused();int cursor=searchField==null?0:searchField.getCursorPosition();markerScroll=0;rebuildWidgets();if(focus){setFocused(searchField);searchField.setCursorPosition(cursor);}}if(markerSnapshot!=WorldMapClient.displayedMarkers()){markerSnapshot=WorldMapClient.displayedMarkers();if(markerDrawer)rebuildWidgets();}}
     @Override public boolean keyPressed(int key,int scan,int modifiers){if(territoryDraft!=null){if(key==256){cancelTerritory();return true;}if(key==257||key==335)return true;if(key==259){if(!territoryDraft.points.isEmpty())territoryDraft.points.removeLast();return true;}}if(key==256&&dragOrigin!=null){cancelMarkerDrag();return true;}if(key==256&&ruler){if(rulerStart!=null){rulerStart=null;rulerEnd=null;}else{ruler=false;rebuildWidgets();}return true;}if(key==256&&markerPanel!=null){closeMarker();return true;}if(key==256&&markerDrawer){markerDrawer=false;rebuildWidgets();return true;}if(key==256){onClose();return true;}return super.keyPressed(key,scan,modifiers);}
     @Override public boolean isPauseScreen(){return false;}
     @Override public void removed(){lastZoom=view.zoom();super.removed();}

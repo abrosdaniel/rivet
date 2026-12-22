@@ -18,6 +18,7 @@ class SignedUpdatesTest {
   var catalog=new JsonObject();catalog.addProperty("schemaVersion",1);var list=new JsonArray();list.add(release);catalog.add("releases",list);var signed=sign(catalog,key.getPrivate());var requests=new ArrayList<String>();
   var remote=new Remote(){@Override public byte[] bytes(String url,int limit)throws java.io.IOException{requests.add(url);if(url.equals(SignedUpdates.SOURCES.get(1)+"catalog.json"))return signed.toString().getBytes();throw new java.io.IOException("Unavailable");}};
   var result=new CoreUpdater(remote,root,key.getPublic()).catalog("1.0.0","1.21.1","21.1.250",100,false,true);assertFalse(result.partial());assertEquals("1.1.0",result.updates().getFirst().version());assertEquals(2,result.updates().getFirst().artifact().urls().size());assertFalse(requests.contains(CoreUpdater.RELEASES));
+  assertEquals(CoreUpdater.CatalogOrigin.SIGNED,result.origin());
   var decoded=SignedUpdates.update(release,"1.21.1","21.1.249",key.getPublic());assertTrue(decoded.isEmpty());
  }
 }

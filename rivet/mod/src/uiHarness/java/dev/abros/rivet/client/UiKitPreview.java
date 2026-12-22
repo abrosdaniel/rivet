@@ -4,7 +4,7 @@ import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 /** Visual catalogue lives only in the test harness, never in the release. */
-final class UiKitPreview extends Screen {
+final class UiKitPreview extends Screen implements RivetUiScreen {
  UiKitPreview(){super(Component.literal("UI-Kit · "+UiPalette.name()));}
  private int w(){return Math.min(380,width-32);}private int x(){return (width-w())/2;}private int top(){return UiDialog.top(height,310);}
  @Override protected void init(){int x=x(),y=top()+36,w=w();

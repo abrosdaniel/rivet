@@ -20,6 +20,10 @@ class ModuleSmoke(unittest.TestCase):
             self.assertEqual(mode != "disabled", data["chat"]["enabled"])
             self.assertEqual(mode != "disabled", data["skins"]["enabled"])
             self.assertEqual(mode != "disabled", data["map"]["enabled"])
+            for feature in ("groups", "reports", "server"):
+                self.assertEqual(mode != "disabled", data[feature]["enabled"])
+            for retired in ("tasks", "storage", "board", "events", "polls", "ideas"):
+                self.assertNotIn(retired, data)
 
     def test_both_lifecycle_markers_are_required(self):
         with tempfile.TemporaryDirectory() as directory:

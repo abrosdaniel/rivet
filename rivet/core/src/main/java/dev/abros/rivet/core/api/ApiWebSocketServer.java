@@ -173,5 +173,6 @@ public final class ApiWebSocketServer implements AutoCloseable {
   @Override public InetSocketAddress getRemoteSocketAddress(WebSocket c){return (InetSocketAddress)socket.getRemoteSocketAddress();}
  }
  private static void close(Socket socket){try{socket.close();}catch(IOException ignored){}}
+ public boolean terminated(){return WorkerShutdown.terminated(acceptor,workers,timer);}
  @Override public void close(){active=false;if(listener!=null)try{listener.close();}catch(IOException ignored){}for(var socket:clients)close(socket);WorkerShutdown.stop(Duration.ofSeconds(1),Duration.ofSeconds(3),acceptor,workers,timer);if(domains!=null)domains.clear();}
 }

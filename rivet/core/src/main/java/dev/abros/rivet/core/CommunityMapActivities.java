@@ -13,7 +13,7 @@ final class CommunityMapActivities {
   if(!source.equals("groupmarkers"))throw new IllegalArgumentException(dev.abros.rivet.core.Messages.text("rivet.core.unknown_map_layer_7de329bc"));
   if(!cursor.isEmpty())UUID.fromString(cursor);
   var out=new JsonObject();out.addProperty("kind","community");out.addProperty("section","home");out.addProperty("request",Json.opt(in,"request",""));out.addProperty("source",source);var rows=new JsonArray();out.add("activities",rows);
-  if(!store.modules().enabled(source.equals("groupmarkers")?"groups":source)||source.equals("events")&&!store.enabled("events")||source.equals("groupmarkers")&&!store.enabled("groups"))return out;
+  if(!store.modules().enabled("groups")||!store.enabled("groups"))return out;
   String sql="SELECT i.id,i.body,i.group_id FROM community_group_items i JOIN documents g ON g.id=i.group_id WHERE i.kind='place' AND i.id>? AND g.body->>'status'='open' AND jsonb_typeof(i.body->'location')='object' AND (? OR EXISTS(SELECT 1 FROM community_relations r WHERE r.document=g.id AND r.kind='members' AND r.actor=?)) ORDER BY i.id LIMIT 33";
   try(var q=db.connection().prepareStatement(sql)){
    q.setString(1,cursor);q.setBoolean(2,actor.admin());q.setString(3,actor.id());

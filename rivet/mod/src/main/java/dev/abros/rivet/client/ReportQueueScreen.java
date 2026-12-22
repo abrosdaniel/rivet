@@ -7,7 +7,9 @@ import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 import java.util.*;
 /** One administrative work queue, with concrete filters and selection for reviewed bulk actions. */
-final class ReportQueueScreen extends ScrollScreen implements CommunityScreen.Receiver {
+final class ReportQueueScreen extends ScrollScreen implements CommunityScreen.Receiver, MenuView {
+    @Override public dev.abros.rivet.core.MenuViewLease.Topic menuTopic(){return new dev.abros.rivet.core.MenuViewLease.Topic("reports","");}
+    @Override public void menuChanged(JsonObject hint){changed(hint);}
  private final Screen parent;private final RequestSession session=new RequestSession();private final MenuSidebar nav=new MenuSidebar(this);private final Map<String,JsonObject> chosen=new LinkedHashMap<>();
  private JsonArray rows=new JsonArray();private String filter,query="",cursor="",next="",notice="";private boolean loaded,busy,failed;private long searchAt,dirtyAt;
  ReportQueueScreen(Screen parent,String filter){super(Client.tr("ui.report_queue_459f8424"));this.parent=parent;this.filter=filter;}

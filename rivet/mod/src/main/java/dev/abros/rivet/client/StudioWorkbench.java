@@ -1,0 +1,2556 @@
+package dev.abros.rivet.client;
+
+import com.google.gson.*;
+import dev.abros.rivet.core.*;
+import dev.abros.rivet.core.StudioProject.*;
+import dev.abros.rivet.core.StudioSequence.*;
+import java.util.*;
+import java.util.function.*;
+import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.components.*;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.network.chat.Component;
+import org.lwjgl.glfw.GLFW;
+
+/** The sequence is the only editing clock. All selections refer to project time. */
+final class StudioWorkbench extends Screen implements RivetUiScreen {
+    private Screen parent;
+    void returnTo(Screen screen){parent=screen;}
+    private StudioSequence doc;
+    private Scene output;
+    private final Deque<StudioSequence> undo=new ArrayDeque<>(),redo=new ArrayDeque<>();
+    private UUID selected;
+    private long frozenPosition=-1;
+    private int lane,mark=-1,head,first,zoom=1,offset,rail,properties,deck,lanes,rows,scroll;
+    private int leftSize,rightSize,deckSize;
+    private String tab="",status="",pending="",operation="";
+    private StudioStore.Entry[] projects={};
+    private long clock=-1,pausedAt=-1,due,deadline;
+    private boolean dirty,drawer,hidden,live,paused;
+    private Runnable saved;
+    private StudioSequence saving;
+    private UUID opening;
+    private StudioStore.Entry managing;
+    private boolean archived;
+    private StudioSequence localCopy;
+    private Runnable leaveAfterSave;
+    private final List<Consumer<GuiGraphics>> labels=new ArrayList<>();
+    private int guide=-1,dragTime=-1;
+    private boolean invalidDrop;
+    private Clip clipboard;
+    private final Set<UUID> multi=new LinkedHashSet<>();
+    private boolean copying;
+    private int boxX,boxY;
+    private String materialDraft="";
+    private List<Cue> selection(){
+        return doc.tracks().stream().flatMap(t->t.clips().stream()).map(Clip::cue)
+            .filter(q->q.id().equals(selected) || multi.contains(q.id())).toList();
+    }
+    private void erase(){
+        if(multi.size()>1){
+            var next=doc.batch(multi,0,0,false,true);multi.clear();selected=null;change(next);
+        }else if(mark>=0)deleteAnchor();else if(clip()!=null)replace(null);else deleteTrack(lane);
+    }
+    private void composePanel(int x,int y,int w,int bottom){
+        var items=selection();
+        var input=addRenderableWidget(UiFields.text(font,x,y,w,20,tr("compositionName"),tr("compositionName"),41,materialDraft,s->materialDraft=s));
+        label(tr("clipCount")+" "+items.size()+" / 12",x,y+30,w);
+        label(tr("composeHint"),x,y+47,w);
+        label(tr("composeVisibility"),x,y+63,w);
+        primary(button(x,bottom,w,tr("saveComposition"),()->{
+            var name=input.getValue().strip();
+            if(!name.matches("[\\p{L}0-9_-][\\p{L}0-9 _-]{0,40}")){status="invalidName";return;}
+            var source=StudioMaterial.export(name,items);
+            request("installMaterial",name+".json",source);
+        }));
+    }
+    private void clipMenu(int x,int y){
+        var options=new ArrayList<UiContextPopup.Item>();
+        options.add(new UiContextPopup.Item(Client.tr("studio.transformTime"),()->{drawer=true;basic=true;rebuildWidgets();},false));
+        options.add(new UiContextPopup.Item(Client.tr("studio.copyClip"),()->clipboard=clip(),false));
+        if(clipboard!=null && clipboard.cue().motion()!=null && clip().cue().command()==null)
+            options.add(new UiContextPopup.Item(Client.tr("studio.pasteMotion"),()->guard(()->animate(clipboard.cue().motion())),false));
+        if(ServerMenuClient.may("rivet.studio.assets") && ServerMenuClient.may("rivet.studio.create"))
+            options.add(new UiContextPopup.Item(Client.tr("studio.saveComposition"),()->{materialDraft="";tab("compose");},false));
+        options.add(new UiContextPopup.Item(Client.tr("studio.delete"),()->guard(this::erase),true));
+        minecraft.setScreen(new UiContextPopup(this,x,y,options));
+    }
+    private Clip underHead(){
+        var track=doc.tracks().get(lane);
+        for(var clip:track.clips()){
+            var q=clip.cue();
+            if(q.start()<=head && head<q.start()+q.duration())return clip;
+        }
+        return null;
+    }
+    private void split(){
+        var target=selected==null?underHead():clip();
+        if(target==null || target.cue().command()!=null){status="cutHint";return;}
+        var cue=target.cue();
+        if(doc.tracks().get(lane).locked()){status="lockedTrack";return;}
+        if(head<cue.start()+100 || head>cue.start()+cue.duration()-100){status="cutHint";return;}
+        var result=StudioSequence.decode(doc.split(lane,cue.id(),head).json());
+        selected=result.tracks().get(lane).clips().stream().map(Clip::cue).filter(q->q.start()==head)
+            .findFirst().orElseThrow().id();
+        mark=-1;change(result);
+    }
+    private void paste(Clip source,int ms){
+        if(source==null)return;
+        var track=doc.tracks().get(lane);
+        if(track.locked()){status="lockedTrack";return;}
+        int duration=source.cue().duration();
+        if(!track.fits(ms,ms+duration)){status="overlap";return;}
+        var copy=source.at(ms,duration,true);
+        var clips=new ArrayList<>(track.clips());clips.add(copy);
+        var tracks=new ArrayList<>(doc.tracks());tracks.set(lane,new Track(track.name(),false,track.muted(),clips));
+        var result=StudioSequence.decode(new StudioSequence(2,doc.id(),doc.owner(),doc.revision(),doc.name(),
+            Math.max(doc.length(),ms+duration),doc.anchored(),doc.anchors(),tracks,doc.camera(),doc.organization()).json());
+        selected=copy.cue().id();mark=-1;head=ms;change(result);reveal();
+    }
+    private void seek(int target){
+        clock=-1;pausedAt=-1;head=Math.clamp(target,0,doc.length());reveal();rebuildWidgets();
+    }
+    private void previewDrag(double x,double y){
+        ghost=null;guide=dragTime=-1;invalidDrop=false;
+        if(y<lanes || y>=height || x<rail || x>=width)return;
+        int dest=drag==5?first+(int)(y-lanes)/24:lane;
+        if(dest>=doc.tracks().size()){invalidDrop=true;return;}
+        var q=clip().cue();
+        var grip=drag==5?StudioTimeline.Grip.BODY:drag==6?StudioTimeline.Grip.START:StudioTimeline.Grip.END;
+        int raw=time(x)-origin;
+        var snap=doc.snap(q,grip,raw,head,!snapping || hasAltDown()?-1:Math.max(1,5*span()/(width-rail-14)));
+        for(int shift:new int[]{snap.delta(),raw}){
+            int start=q.start()+(drag==7?0:shift),duration=q.duration()+(drag==5?0:drag==6?-shift:shift);
+            if(start<0 || duration<100 || start+duration>doc.length())continue;
+            try{
+                ghost=drag==5 && (multi.size()>1 || copying)
+                    ?doc.batch(multi.size()>1?multi:Set.of(selected),shift,dest-lane,copying,false)
+                    :doc.move(selected,dest,start,duration,false);
+                guide=shift==snap.delta()?snap.guide():-1;
+                dragTime=drag==7?start+duration:start;
+                return;
+            }catch(IllegalArgumentException ignored){ /* Try the raw pointer if a snap collides. */ }
+        }
+        invalidDrop=true;
+    }
+    private int drag,origin;
+    private double anchorGrab;
+    private int anchorTime;
+    private int anchorAt(double x,double y){
+        if(y<lanes-18 || y>=lanes)return -1;
+        for(int i=doc.anchors().size()-1;i>=0;i--){
+            var a=doc.anchors().get(i);
+            int px=pixel(a.ms());
+            if(px<rail+6 || px>width-8)continue;
+            int end=Math.min(px+14+font.width(a.name()),pixel(doc.next(a.ms(),false))-4);
+            if(x>=px-4 && x<=Math.max(px+8,end))return i;
+        }
+        return -1;
+    }
+    private void moveAnchor(double x,double y){
+        int ms=doc.anchors().get(mark).ms();
+        anchorTime=ms;
+        if(Math.abs(x-anchorGrab)<2 || x<rail+4 || x>width-6 || y<deck+24 || y>=height)return;
+        int target=ms+(int)Math.round((x-anchorGrab)*span()/(width-rail-14));
+        if(snapping && !hasAltDown()){
+            int gap=Math.max(1,5*span()/(width-rail-14));
+            int closest=target;
+            for(var track:doc.tracks())for(var c:track.clips()){
+                var q=c.cue();
+                for(int edge:new int[]{q.start(),q.start()+q.duration()}){
+                    int d=Math.abs(edge-target);
+                    if(edge>0 && edge<doc.length() && d<gap){gap=d;closest=edge;}
+                }
+            }
+            target=closest;
+        }
+        if(doc.relocateAnchor(mark,target)!=doc)anchorTime=target;
+    }
+    private void deleteAnchor(){
+        var values=new ArrayList<>(doc.anchors());
+        var deleted=values.remove(mark);
+        values.replaceAll(a->a.gate()!=null && Objects.equals(a.gate().target(),deleted.ms())
+            ?new Anchor(a.ms(),a.name(),a.stop(),a.gate().target(null)):a);
+        mark=-1;drawer=false;
+        change(doc.edit(doc.tracks(),values));
+    }
+    private StudioPlacement placement;
+    private StudioPlacement.Tool worldTool=StudioPlacement.Tool.MOVE;
+    private StudioPlacement.Constraint axis=StudioPlacement.Constraint.FREE;
+    private boolean worldSelection(){
+        return !live && clip()!=null && clip().cue().effect()!=null && clip().cue().effect().anchor()!=null &&
+            !doc.tracks().get(lane).locked();
+    }
+    private void selectTool(StudioPlacement.Tool mode){
+        worldTool=mode;axis=StudioPlacement.Constraint.FREE;rebuildWidgets();
+    }
+    private void constrain(StudioPlacement.Constraint next){
+        if(worldTool==StudioPlacement.Tool.SCALE && next==StudioPlacement.Constraint.Z)return;
+        axis=axis==next?StudioPlacement.Constraint.FREE:next;rebuildWidgets();
+    }
+    private void worldTools(int x,int end){
+        var tools=StudioPlacement.Tool.values();
+        for(int i=0;i<tools.length;i++){
+            var mode=tools[i];
+            var option=button(x+22*i,34,21,"WER".substring(i,i+1),()->selectTool(mode));
+            UiActions.quiet(option,worldTool==mode);
+            option.setTooltip(Tooltip.create(Component.literal(tr("world"+mode))));
+        }
+        if(end-x<94)return;
+        var constraint=button(x+67,34,26,axis==StudioPlacement.Constraint.FREE?"—":axis.name(),()->{
+            var axes=StudioPlacement.Constraint.values();
+            choices(x+67,55,Arrays.stream(axes).limit(worldTool==StudioPlacement.Tool.SCALE?3:4)
+                .map(v->v==StudioPlacement.Constraint.FREE?tr("axisFree"):v.name()).toList(),i->constrain(axes[i]));
+        });
+        constraint.setTooltip(Tooltip.create(Client.tr("studio.axisLock")));
+    }
+    private StudioEffect draftEffect;
+    private void updateEffect(StudioEffect effect){
+        var c=clip();
+        if(c==null || doc.tracks().get(lane).locked())return;
+        var data=Json.GSON.toJsonTree(c.cue()).getAsJsonObject();
+        data.add("effect",Json.GSON.toJsonTree(effect));
+        replace(new Clip(Json.GSON.fromJson(data,Cue.class),c.audience()));
+    }
+    private StudioEffect placed(StudioEffect fx){
+        var camera=minecraft.gameRenderer.getMainCamera();
+        var v=camera.getPosition().add(new net.minecraft.world.phys.Vec3(camera.getLookVector()).scale(18));
+        // The live world extends behind the timeline. Aim at the visible monitor centre.
+        double unit=36*Math.tan(Math.toRadians(minecraft.options.fov().get())*.5)/height;
+        v=v.add(new net.minecraft.world.phys.Vec3(camera.getUpVector()).scale((height-deck-26)*.5*unit))
+            .add(new net.minecraft.world.phys.Vec3(camera.getLeftVector()).scale((properties-rail)*.5*unit));
+        var point=new StudioPoint(minecraft.level.dimension().location().toString(),v.x,v.y,v.z);
+        var def=StudioSkyShader.definition(fx);
+        return new StudioEffect(fx.type(),fx.size(),point,fx.audience(),
+            new StudioEffect.Transform(def==null?10:def.width(),def==null?9:def.height(),Math.IEEEremainder(camera.getYRot(),360),camera.getXRot(),0),fx.shape(),fx.binding());
+    }
+    private boolean monitor(double x,double y){
+        return !live && !drawer && x>rail+3 && x<width-properties-3 && y>=58 && y<deck-32;
+    }
+    private boolean movable(){
+        var c=clip();
+        return c!=null && !doc.tracks().get(lane).locked() && c.cue().effect()!=null
+            && c.cue().effect().anchor()!=null && c.cue().opacity(head)>0;
+    }
+    private boolean beginPlacement(double x,double y){
+        var camera=minecraft.gameRenderer.getMainCamera();
+        var fx=clip().cue().effect();var a=fx.anchor();
+        if(!minecraft.level.dimension().location().toString().equals(a.dimension()))return false;
+        var dir=new net.minecraft.world.phys.Vec3(a.x(),a.y(),a.z()).subtract(camera.getPosition());
+        double depth=dir.dot(new net.minecraft.world.phys.Vec3(camera.getLookVector()));
+        if(depth<.1)return false;
+        var l=camera.getLeftVector();var u=camera.getUpVector();
+        placement=new StudioPlacement(x,y,a,new StudioPlacement.Axis(-l.x,-l.y,-l.z),new StudioPlacement.Axis(u.x,u.y,u.z),
+            depth*2*Math.tan(Math.toRadians(minecraft.options.fov().get())*.5)/height);
+        draftEffect=fx;clock=-1;pausedAt=-1;
+        return true;
+    }
+    private StudioSequence ghost;
+
+    private String tr(String key){return Client.text("studio."+key);}
+    StudioWorkbench(){super(Component.literal("Rivet Studio"));}
+    private StudioSequence fresh(){
+        return new StudioSequence(2,UUID.randomUUID(),minecraft.player.getUUID(),0,tr("new"),30000,false,List.of(),
+            java.util.stream.IntStream.rangeClosed(1,3).mapToObj(i->new Track(tr("lane")+" "+i,false,false,List.of())).toList(),null);
+    }
+    private Track track(int n){
+        var names=new HashSet<String>();
+        if(doc!=null)for(var t:doc.tracks())names.add(t.name());
+        while(names.contains(tr("lane")+" "+n))n++;
+        return new Track(tr("lane")+" "+n,false,false,List.of());
+    }
+    private boolean warming;
+    private Set<UUID> warmed=Set.of();
+    private String progress="";
+    private List<StudioPackage.Entry> packages=List.of();
+    private void load(StudioSequence value){
+        warming=false;progress="";
+        doc=value;output=doc.playback().scenes().getFirst();dirty=false;localCopy=null;
+        solo=-1;previewViewer=null;multi.clear();undo.clear();redo.clear();clipboard=null;excluded.clear();picked.clear();views.clear();specific=false;browser.selected=browser.query="";browser.top=0;requested.clear();head=offset=lane=first=scroll=0;zoom=1;selected=null;mark=-1;
+        tab=status="";drawer=false;clock=-1;pausedAt=-1;
+    }
+    private void bad(){status="invalid";}
+    private void change(StudioSequence value){
+        if(value.equals(doc))return;
+        StudioSequence.decode(value.json());
+        try{value.version(Math.incrementExact(doc.revision())).storage();}
+        catch(IllegalArgumentException ex){status="projectTooLarge";return;}
+        undo.push(doc);if(undo.size()>60)undo.removeLast();
+        redo.clear();set(value);
+    }
+    private void set(StudioSequence value){
+        if(solo>=0 && solo<doc.tracks().size()){
+            var old=doc.tracks().get(solo);
+            int moved=value.tracks().indexOf(old);
+            if(moved>=0)solo=moved;
+            else if(value.tracks().size()!=doc.tracks().size())solo=-1;
+        }
+        warming=false;progress="";
+        doc=value.version(doc.revision());output=doc.playback().scenes().getFirst();
+        if(pending.isEmpty())leaveAfterSave=null;
+        dirty=true;due=ClientStudio.now()+1100;status="unsaved";clock=-1;pausedAt=-1;
+        head=Math.min(doc.length(),head);lane=Math.min(lane,doc.tracks().size()-1);
+        if(mark>=doc.anchors().size())mark=-1;
+        if(selected!=null && clip()==null)selected=null;
+        rebuildWidgets();
+    }
+    private void history(boolean forward){
+        multi.clear();var source=forward?redo:undo;
+        if(source.isEmpty())return;
+        (forward?undo:redo).push(doc);
+        var next=source.pop();
+        if(selected!=null)for(int i=0;i<next.tracks().size();i++){
+            if(next.tracks().get(i).clips().stream().anyMatch(c->c.cue().id().equals(selected))){lane=i;break;}
+        }
+        mark=-1;set(next);
+    }
+    private Clip clip(){
+        for(var c:doc.tracks().get(lane).clips())if(c.cue().id().equals(selected))return c;
+        return null;
+    }
+    private boolean reading;
+    private StudioAsset preload;
+    private final Set<StudioAsset> requested=new HashSet<>();
+    private void exportProject(){
+        if(reading)return;
+        var project=doc;
+        var root=minecraft.gameDirectory.toPath();
+        reading=true;status="preparing";
+        try{
+            java.util.concurrent.CompletableFuture.supplyAsync(()->{
+                try{return StudioTemplate.export(root,project);}
+                catch(java.io.IOException failure){throw new java.util.concurrent.CompletionException(failure);}
+            },Client.NETWORK).whenComplete((file,error)->minecraft.execute(()->{
+                reading=false;
+                if(doc==project)status=error==null?"exportDone":"error";
+            }));
+        }catch(java.util.concurrent.RejectedExecutionException busy){reading=false;status="error";}
+    }
+    private void importProject(java.nio.file.Path path){
+        if(live || minecraft.player==null){status="importError";return;}
+        var player=minecraft.player;
+        var owner=player.getUUID();
+        reading=true;
+        try{
+            java.util.concurrent.CompletableFuture.supplyAsync(()->{
+                try{return StudioTemplate.readSequence(path,owner);}
+                catch(java.io.IOException failure){throw new java.util.concurrent.CompletionException(failure);}
+            },Client.NETWORK).whenComplete((project,error)->minecraft.execute(()->{
+                reading=false;
+                if(minecraft.player!=player || minecraft.screen!=this || live)return;
+                if(error!=null){status="importError";return;}
+                var playback=project.playback();
+                boolean commands=project.tracks().stream().flatMap(t->t.clips().stream()).anyMatch(c->c.cue().command()!=null);
+                if(playback.hasCamera() && !ServerMenuClient.may("rivet.studio.cameras")
+                    || playback.hasMedia() && !ServerMenuClient.may("rivet.studio.assets")
+                    || commands && !ServerMenuClient.may("rivet.studio.execute")){status="importError";return;}
+                minecraft.setScreen(new UiConfirmDialog(ok->{
+                    if(minecraft.player!=player)return;
+                    minecraft.setScreen(this);
+                    if(!ok || live)return;
+                    Runnable open=()->{load(project);dirty=true;due=ClientStudio.now()+1100;rebuildWidgets();};
+                    if(dirty)flush(open);else open.run();
+                },Component.literal(project.name()),Client.tr(commands?"studio.importCommands":"studio.importCopy")));
+            }));
+        }catch(java.util.concurrent.RejectedExecutionException busy){reading=false;status="error";}
+    }
+    @Override public void onFilesDrop(List<java.nio.file.Path> paths){
+        if(!reading && paths.size()==1 && pending.isEmpty() && ServerMenuClient.may("rivet.studio.create")
+            && paths.getFirst().getFileName().toString().endsWith(".rivetstudio")){
+            importProject(paths.getFirst());return;
+        }
+        if(reading || paths.size()!=1 || !pending.isEmpty() || !ServerMenuClient.may("rivet.studio.create")
+            || !ServerMenuClient.may("rivet.studio.assets")){status="importError";return;}
+        var player=minecraft.player;
+        var path=paths.getFirst();
+        reading=true;
+        try{
+            java.util.concurrent.CompletableFuture.supplyAsync(()->{
+                try{return StudioMaterial.source(path);}
+                catch(java.io.IOException failure){throw new java.util.concurrent.CompletionException(failure);}
+            },Client.NETWORK).whenComplete((source,error)->minecraft.execute(()->{
+                reading=false;
+                if(minecraft.player!=player || minecraft.screen!=this)return;
+                if(error!=null){status="importError";return;}
+                String file=path.getFileName().toString();
+                minecraft.setScreen(new UiConfirmDialog(ok->{
+                    if(minecraft.player!=player)return;
+                    minecraft.setScreen(this);
+                    if(ok)request("installMaterial",file,source);
+                },Client.tr("studio.upload"),Component.literal(file+" · "+tr("uploadHint"))));
+            }));
+        }catch(java.util.concurrent.RejectedExecutionException busy){reading=false;status="error";}
+    }
+    private void leave(Runnable next){
+        if(!dirty){leaveAfterSave=null;next.run();return;}
+        if(!pending.isEmpty() && !operation.equals("save")){status="preparing";return;}
+        leaveAfterSave=next;
+        if(due==Long.MAX_VALUE && pending.isEmpty()){recoveryMenu();return;}
+        flush(this::finishLeaving);
+    }
+    private void finishLeaving(){
+        var next=leaveAfterSave;
+        leaveAfterSave=null;
+        if(next!=null && minecraft.screen==this)next.run();
+    }
+    private void saveFailed(){
+        due=Long.MAX_VALUE;
+        saved=null;
+        if(!dirty || localCopy==doc){recoveryMenu();return;}
+        var snapshot=doc;
+        var root=minecraft.gameDirectory.toPath();
+        try{
+            java.util.concurrent.CompletableFuture.supplyAsync(()->{
+                try{return StudioTemplate.export(root,snapshot);}
+                catch(java.io.IOException failure){throw new java.util.concurrent.CompletionException(failure);}
+            },Client.NETWORK).whenComplete((file,error)->minecraft.execute(()->{
+                if(doc!=snapshot || !dirty || !pending.isEmpty())return;
+                if(error==null)localCopy=snapshot;
+                recoveryMenu();
+            }));
+        }catch(java.util.concurrent.RejectedExecutionException busy){recoveryMenu();}
+    }
+    private void recoveryMenu(){
+        if(minecraft.screen!=this || !dirty || !pending.isEmpty())return;
+        var snapshot=doc;
+        var items=new ArrayList<UiContextPopup.Item>();
+        var heading=Component.literal(tr(status)+" · "+tr(localCopy==doc?"localCopy":"noCopy"));
+        items.add(new UiContextPopup.Item(Client.tr("studio.retry"),()->flush(this::finishLeaving),false));
+        items.add(new UiContextPopup.Item(Client.tr("studio.export"),this::exportProject,false));
+        items.add(new UiContextPopup.Item(Client.tr("studio.discard"),()->minecraft.setScreen(new UiConfirmDialog(ok->{
+            minecraft.setScreen(this);
+            if(!ok || doc!=snapshot || !pending.isEmpty())return;
+            load(fresh());
+            if(leaveAfterSave==null)tab("list");else finishLeaving();
+        },Client.tr("studio.discard"),Client.tr("studio.discardHint"))),true));
+        minecraft.setScreen(new UiContextPopup(this,8,30,items,heading));
+    }
+    private void manage(StudioStore.Entry entry,String action){
+        if(dirty || !pending.isEmpty()){status=dirty?"unsaved":"preparing";return;}
+        var dialog=new UiConfirmDialog(ok->{
+            minecraft.setScreen(this);
+            if(!ok || dirty || !pending.isEmpty())return;
+            managing=entry;
+            request(action,null);
+        },Client.tr("studio."+action),Component.literal(entry.name()+" · "+tr(action+"Hint")));
+        minecraft.setScreen(action.equals("delete")?dialog.dangerous():dialog);
+    }
+    private void request(String op,String file){request(op,file,null);}
+    private void request(String op,String file,JsonObject source){
+        if(!pending.isEmpty()){status="preparing";return;}
+        var q=new JsonObject();
+        q.addProperty("action","studio");q.addProperty("sequence",true);q.addProperty("op",op);
+        q.addProperty("id",(op.equals("open")?opening:doc.id()).toString());
+        if(op.equals("list") && archived)q.addProperty("archived",true);
+        if(Set.of("archive","restore","delete").contains(op)){
+            q.addProperty("id",managing.id().toString());
+            q.addProperty("revision",managing.revision());
+        }
+        if(file!=null && !op.equals("play"))q.addProperty("name",file);
+        if(source!=null)q.add("source",source);
+        if(op.equals("image") && preload!=null)q.addProperty("hash",preload.hash());
+        if(op.equals("save")){saving=doc;q.add("project",doc.storage());}
+        if(op.equals("apply")){
+            var run=ClientStudio.active();
+            if(run==null || run.phase()!=StudioRun.Phase.PAUSED){status="pauseFirst";return;}
+            q.addProperty("run",run.run().toString());
+        }
+        boolean warm=op.equals("prepare");
+        if(op.equals("apply") || op.equals("play") || warm){
+            q.addProperty("revision",doc.revision());q.addProperty("index",0);q.addProperty("position",0);
+            if(op.equals("play") && !ServerMenuClient.supports("studio-motion")){status="mediaUnsupported";return;}
+            if(warm || op.equals("play") && file!=null){
+                var cast=new LinkedHashMap<UUID,Set<StudioCast.Role>>();
+                boolean open=!specific && ServerMenuClient.supports("studio-rfx");
+                var current=online().keySet();current.removeIf(id->!inAudience(id));
+                if(open)q.add("exceptions",Json.GSON.toJsonTree(excluded));
+                else{
+                    for(var id:specific?picked:current)cast.put(id,Set.of(StudioCast.Role.PARTICIPANT));
+                    if(cast.isEmpty() || cast.size()>=40){status="invalid";return;}
+                    q.add("cast",Json.GSON.toJsonTree(cast));
+                }
+                warming=warm;progress="";
+                if(warm)warmed=Set.copyOf(current);
+                var options=new HashMap<>(views);
+                options.keySet().removeIf(id->!inAudience(id));
+                if(!options.isEmpty())q.add("views",Json.GSON.toJsonTree(options));
+            }
+            if(file!=null && file.equals("live"))q.addProperty("live",true);
+        }
+        pending=UUID.randomUUID().toString();operation=op;deadline=ClientStudio.now()+22000;
+        q.addProperty("request",pending);status=op.equals("save")?"saving":"preparing";
+        ServerMenuClient.request(q);
+    }
+    private void flush(Runnable then){
+        if(!pending.isEmpty()){if(operation.equals("save"))saved=then;else status="preparing";return;}
+        if(!dirty && doc.revision()>0){then.run();return;}
+        saved=then;request("save",null);
+    }
+    boolean receive(JsonObject packet){
+        if(!rosterTicket.isEmpty() && rosterTicket.equals(Json.opt(packet,"request",""))){
+            rosterTicket="";
+            if(packet.has("roster")){
+                var page=packet.getAsJsonObject("roster");
+                for(var row:page.getAsJsonArray("entries")){
+                    var entry=row.getAsJsonObject();var id=UUID.fromString(Json.str(entry,"uuid"));
+                    if(!id.equals(minecraft.player.getUUID()))directory.put(id,Json.str(entry,"name"));
+                }
+                rosterCursor=Json.opt(page,"nextCursor","");
+                if(tab.equals("cast") && editingViewer==null)rebuildWidgets();
+            }
+            return true;
+        }
+        if(catalogReply(packet))return true;
+        if(pending.isEmpty() || !pending.equals(Json.opt(packet,"request","")))return false;
+        if(operation.equals("prepare") && packet.has("waiting") && !packet.has("error")){
+            var names=Json.GSON.fromJson(packet.get("waiting"),String[].class);
+            int total=packet.get("total").getAsInt();
+            progress=tr("readyCount")+" "+(total-names.length)+" / "+total+(names.length==0?"":" · "+String.join(", ",names));
+            if(!packet.get("progress").getAsBoolean()){pending="";status="";}
+            if(tab.equals("cast"))rebuildWidgets();
+            return true;
+        }
+        pending="";status="";
+        if(packet.has("error")){
+            if(operation.equals("prepare") || operation.equals("play")){
+                warming=false;progress=Json.opt(packet,"participant","");
+                if(tab.equals("cast"))rebuildWidgets();
+            }
+            status=packet.has("conflict") && packet.get("conflict").getAsBoolean()?"conflict":Json.opt(packet,"reason","error");
+            dropLane=-1;preload=null;saved=null;if(operation.equals("save"))saveFailed();return true;
+        }
+        try{
+            switch(operation){
+                case "installMaterial" -> {
+                    hidden=false;browser.query="";browser.top=0;browser.expand("serverFiles");tab("");refreshFiles();return true;
+                }
+                case "open" -> {
+                    if(dirty){status="unsaved";return true;}
+                    load(StudioSequence.decode(packet.getAsJsonObject("project")));
+                }
+                case "archive","restore","delete" -> {
+                    if(doc.id().equals(managing.id()) && !dirty)load(fresh());
+                    projects=Arrays.stream(projects).filter(entry->!entry.id().equals(managing.id()))
+                        .toArray(StudioStore.Entry[]::new);
+                    managing=null;
+                    scroll=0;tab="list";
+                }
+                case "save" -> {
+                    var stored=StudioSequence.decode(packet.getAsJsonObject("project"));
+                    dirty=!doc.equals(saving);doc=doc.version(stored.revision());
+                    status=dirty?"unsaved":"saved";
+                    if(!dirty)localCopy=null;
+                    var next=saved;saved=null;
+                    if(next!=null)flush(next);
+                    return true;
+                }
+                case "list" -> projects=Json.GSON.fromJson(packet.get("list"),StudioStore.Entry[].class);
+                case "material" -> insert(Json.GSON.fromJson(packet.get("material"),StudioMaterial.class));
+                case "image" -> {
+                    var asset=Json.GSON.fromJson(packet.get("image"),StudioAsset.class);
+                    var ticket=Json.str(packet,"request");
+                    boolean inserting=preload==null;
+                    preload=null;pending=ticket;
+                    StudioTextures.expect(ticket,List.of(asset),false,ok->{
+                        if(!pending.equals(ticket))return;
+                        pending="";
+                        if(!ok){dropLane=-1;status="mediaInvalid";return;}
+                        if(!inserting){rebuildWidgets();return;}
+                        if(asset.program()){
+                            guard(()->addFx(new StudioEffect(StudioEffect.Type.PACKAGE,70,null,null,null,null,new StudioBinding(asset))));
+                            return;
+                        }
+                        try{
+                            var cue=new Cue(UUID.randomUUID(),asset.audio()?Kind.SOUND:Kind.IMAGE,0,
+                                asset.audio()?(asset.size()-44)*500/asset.rate():4000,"",null,null,null,null,null,asset);
+                            if(StudioAsset.CHIME.equals(asset.name()))cue=StudioStarters.chime(asset);
+                            insert(new StudioMaterial(asset.name().substring(0,Math.min(48,asset.name().length())),List.of(cue)));
+                        }catch(RuntimeException invalid){bad();}
+                    });
+                }
+                case "play","apply" -> {
+                    tab="";drawer=false;scroll=0;
+                    if(operation.equals("play") && minecraft.screen==this && ClientStudio.active()!=null && ClientStudio.director)
+                        minecraft.setScreen(new HudInteractionScreen(false,null));
+                }
+            }
+        }catch(RuntimeException invalid){bad();if(operation.equals("save"))saveFailed();}
+        if(minecraft.screen==this)rebuildWidgets();
+        return true;
+    }
+    @Override public void tick(){
+        long now=ClientStudio.now();
+        scrollBrowser(now);
+        if(!catalogs.isEmpty() && now>catalogDue)catalogs.clear();
+        if(!pending.isEmpty() && now>deadline){
+            dropLane=-1;
+            status="error";saved=null;preload=null;pending="";warming=false;progress="";rebuildWidgets();
+            if(operation.equals("save"))saveFailed();
+        }
+        if(!dirty && pending.isEmpty() && !live && ServerMenuClient.may("rivet.studio.assets")){
+            for(var cue:output.cues()){
+                var asset=cue.resource();
+                if(asset!=null && !StudioTextures.ready(asset) && requested.add(asset)){
+                    String ticket=UUID.randomUUID().toString();
+                    pending=ticket;operation="restoreAsset";deadline=now+15000;
+                    var connection=minecraft.getConnection();
+                    StudioTextures.restore(asset,ok->{
+                        if(!pending.equals(ticket) || minecraft.getConnection()!=connection)return;
+                        pending="";
+                        if(ok){if(minecraft.screen==this)rebuildWidgets();}
+                        else{preload=asset;request("image",asset.name());}
+                    });
+                    break;
+                }
+            }
+        }
+        if(warming && !dirty && pending.isEmpty() && tab.equals("cast") && !live){
+            var current=online().keySet();current.removeIf(id->!inAudience(id));
+            if(!current.equals(warmed) && (!specific || !picked.isEmpty()))request("prepare",null);
+        }
+        if(dirty && now>=due && pending.isEmpty())request("save",null);
+        var run=ClientStudio.active();
+        boolean playing=run!=null && ClientStudio.director;
+        boolean stopped=playing && run.phase()==StudioRun.Phase.PAUSED;
+        if(playing && drag==0 && (!stopped || !paused || frozenPosition!=run.position())){
+            frozenPosition=run.position();
+            head=(int)ClientStudio.position(run);
+            reveal();
+        }
+        if(live!=playing || paused!=stopped){if(playing)audienceScreen=false;live=playing;paused=stopped;clock=-1;pausedAt=-1;rebuildWidgets();}
+        if(clock>=0){
+            int stop=doc.next(head,true);
+            head=(int)Math.min(now-clock,stop);
+            if(head==stop){
+                if(repeat && stop==doc.length()){head=0;clock=now;}else {clock=-1;pausedAt=stop<doc.length()?now:-1;}
+                rebuildWidgets();
+            }
+            reveal();
+        }
+    }
+    private UUID previewViewer;
+    private boolean audienceScreen;
+    private void endRehearsal(){
+        audienceScreen=false;clock=-1;pausedAt=-1;rebuildWidgets();
+    }
+    private int solo=-1;
+    private boolean thirds;
+    private Set<UUID> soloIds=Set.of();
+    private void viewerMenu(int x,int y){
+        var ids=online();
+        ids.put(minecraft.player.getUUID(),tr("myself"));
+        var labels=new ArrayList<String>();labels.add(tr("allLayers"));labels.addAll(ids.values());
+        var values=new ArrayList<>(ids.keySet());
+        labels.add(tr("playerRehearsal"));
+        choices(x,y,labels,i->{
+            if(i==labels.size()-1){
+                if(previewViewer==null)previewViewer=minecraft.player.getUUID();
+                solo=-1;audienceScreen=true;transport("resume");
+            }else{
+                previewViewer=i==0?null:values.get(i-1);rebuildWidgets();
+            }
+        });
+    }
+    private void listen(int index){
+        solo=index==solo?-1:index;
+        rebuildWidgets();
+    }
+    Scene preview(){
+        if((placement==null || draftEffect==null) && previewViewer==null && solo<0)return output;
+        var cues=new ArrayList<>(output.cues());
+        for(int i=0;i<cues.size();i++){
+            var q=cues.get(i);
+            if(placement!=null && draftEffect!=null && q.id().equals(selected))cues.set(i,new Cue(q.id(),q.kind(),q.start(),q.duration(),q.text(),q.group(),q.locked(),
+                q.disabled(),q.keys(),q.pad(),q.image(),q.sound(),q.mix(),draftEffect,null,q.source(),q.motion()));
+        }
+        if(solo>=0)cues.removeIf(q->!soloIds.contains(q.id()));
+        if(previewViewer!=null){
+            var cast=new StudioCast(previewViewer,Map.of(),Map.of(previewViewer,views.getOrDefault(previewViewer,Set.of())));
+            var roles=Set.of(StudioCast.Role.PARTICIPANT);
+            cues.removeIf(q->q.command()!=null || !doc.visible(q.id(),previewViewer) || !cast.includes(previewViewer,q)
+                || q.effect()!=null && !q.effect().visibleTo(roles));
+        }
+        return new Scene(output.id(),output.name(),output.length(),false,cues,output.markers(),output.camera());
+    }
+    boolean localPause(){return clock<0 && pausedAt>=0 && !live;}
+    long pausedTime(){return localPause()?Math.max(0,ClientStudio.now()-pausedAt):0;}
+    boolean running(){return clock>=0;}
+    int position(){return head;}
+    private void reveal(){if(head<offset || head>offset+span())offset=Math.clamp(head-span()/3,0,doc.length()-span());}
+    private void transport(String action){
+        if(!live && action.equals("resume"))setFocused(null);
+        if(live){StudioConsole.control(action);return;}
+        clock=-1;pausedAt=-1;
+        switch(action){
+            case "pause" -> pausedAt=ClientStudio.now();
+            case "resume" -> {if(head==doc.length())head=0;clock=ClientStudio.now()-head;}
+            case "previous" -> head=doc.previous(head);
+            case "next" -> head=doc.next(head,false);
+        }
+        reveal();rebuildWidgets();
+    }
+    private void insert(StudioMaterial material){
+        var tracks=new ArrayList<>(doc.tracks());
+        int at=dropLane>=0?dropTime:head;
+        int dest=dropLane>=0?dropLane:lane,end=doc.length(),chosen=-1;
+        dropLane=-1;
+        while(tracks.size()<dest)tracks.add(track(tracks.size()+1));
+        UUID id=null;
+        for(var item:material.layers()){
+            if(item.command()!=null && !ServerMenuClient.may("rivet.studio.execute"))throw new IllegalArgumentException();
+            var c=new Clip(item,null).at(at+item.start(),item.duration(),true);
+            int start=c.cue().start(),finish=start+c.cue().duration();
+            end=Math.max(end,finish);
+            while(dest<tracks.size() && !tracks.get(dest).fits(start,finish))dest++;
+            if(dest==tracks.size())tracks.add(track(dest+1));
+            var t=tracks.get(dest);var items=new ArrayList<>(t.clips());items.add(c);
+            tracks.set(dest,new Track(t.name(),false,t.muted(),items));
+            if(id==null){id=c.cue().id();chosen=dest;}
+        }
+        var result=new StudioSequence(2,doc.id(),doc.owner(),doc.revision(),doc.name(),end,doc.anchored(),doc.anchors(),tracks,doc.camera(),doc.organization());
+        StudioSequence.decode(result.json());
+        head=at;selected=id;lane=chosen;mark=-1;tab="";scroll=0;first=Math.max(0,lane-rows+1);
+        change(result);
+    }
+    private void addFx(StudioEffect fx){
+        var def=StudioSkyShader.definition(fx);
+        var cue=new Cue(UUID.randomUUID(),Kind.EFFECT,0,def==null?8000:def.duration(),"",null,null,null,null,null,null,null,null,placed(fx));
+        insert(new StudioMaterial(tr("materials"),List.of(cue)));
+    }
+    private void add(Kind kind,StudioEffect.Type type){
+        if(type!=null){addFx(new StudioEffect(type,70,null));return;}
+        var data=new JsonObject();data.addProperty("kind",kind.name());data.addProperty("id",UUID.randomUUID().toString());
+        data.addProperty("duration",kind==Kind.EFFECT?8000:4000);data.addProperty("text",kind==Kind.TITLE?tr("title"):"");
+        insert(new StudioMaterial(tr("materials"),List.of(Json.GSON.fromJson(data,Cue.class))));
+    }
+    private void anchor(){
+        if(head<=0 || head>=doc.length()){status="anchorInside";return;}
+        var marks=new ArrayList<>(doc.anchors());
+        if(marks.stream().noneMatch(a->a.ms()==head))marks.add(new Anchor(head,tr("anchor")+" "+(marks.size()+1),Stop.DEFAULT));
+        marks.sort(Comparator.comparingInt(Anchor::ms));
+        var next=StudioSequence.decode(doc.edit(doc.tracks(),marks).json());
+        selected=null;mark=0;while(marks.get(mark).ms()!=head)mark++;
+        drawer=properties==0;change(next);rebuildWidgets();
+    }
+    private void replace(Clip value){
+        var tracks=new ArrayList<>(doc.tracks());var t=tracks.get(lane);
+        if(t.locked())return;
+        var list=new ArrayList<>(t.clips());list.remove(clip());if(value!=null)list.add(value);
+        tracks.set(lane,new Track(t.name(),false,t.muted(),list));change(doc.edit(tracks,doc.anchors()));
+    }
+    private void guard(Runnable run){try{run.run();}catch(RuntimeException invalid){bad();}}
+    private Button button(int x,int y,int w,String text,Runnable run){
+        var b=UiActions.button(Component.literal(text),UiActions.Tone.NORMAL,"",unused->guard(run)).bounds(x,y,w,20).build();
+        if(font.width(text)>w-10)b.setTooltip(Tooltip.create(Component.literal(text)));
+        return addRenderableWidget(b);
+    }
+    private void primary(Button b){UiActions.style(b,UiActions.Tone.PRIMARY,"");}
+    private void label(String s,int x,int y,int w){
+        labels.add(g->Ui.text(g,font,UiKit.fit(font,s,w),x,y,UiKit.muted(),false));
+    }
+    private EditBox field(int x,int y,int w,String key,String value,int max){
+        label(tr(key),x,y-11,w);
+        return addRenderableWidget(UiFields.text(font,x,y,w,20,tr(key),"",max,value,s->{}));
+    }
+    private void tab(String id){
+        tab=id;scroll=0;drawer=false;clock=-1;pausedAt=-1;
+        if(id.equals("folder")){folderDraft="";childFolder=!browser.selected.isEmpty();}
+        if(id.equals("cast")){editingViewer=null;expanded=specific;rosterQuery="";if(specific)roster(false);}
+        if(id.equals("list"))request(id,null);
+        rebuildWidgets();
+    }
+    private int span(){return Math.max(1,doc.length()/zoom);}
+    private int pixel(long ms){return rail+6+(int)((ms-offset)*(width-rail-14)/span());}
+    private int time(double x){return Math.clamp(offset+Math.round((x-rail-6)*span()/(width-rail-14)),0,doc.length());}
+    private int clipColor(Cue q){
+        return switch(q.kind()){
+            case EFFECT -> UiPalette.color(0xFFB88AEC);
+            case TITLE -> UiPalette.color(0xFFE59968);
+            case COMMAND -> UiKit.accent();
+            case SOUND -> UiPalette.color(0xFF53CDAE);
+            case IMAGE -> UiPalette.color(0xFF74AFF4);
+            case FADE -> UiKit.muted();
+        };
+    }
+    private String title(Cue c){
+        if(c.effect()!=null && c.effect().type()==StudioEffect.Type.PACKAGE){
+            var def=StudioSkyShader.definition(c.effect());
+            return def==null?c.effect().binding().file().name():def.name();
+        }
+        if(c.effect()!=null)return tr(c.effect().shape()!=null?"custom":"fx."+c.effect().type());
+        if(c.asset()!=null)return StudioAsset.CHIME.equals(c.asset().name())?tr("chime"):c.asset().name();
+        if(c.command()!=null)return "/"+c.command().line();
+        if(c.kind()==Kind.TITLE)return c.text();
+        var fade=StudioFade.read(c);
+        return tr(fade!=null && fade.color()==0xffffff?"flash":"fade");
+    }
+    private void listItem(int index,String name,String icon,Runnable action){
+        int y=60+(index-scroll)*23;
+        if(y<60 || y+20>deck-6)return;
+        var b=button(6,y,rail-12,name,action);
+        UiActions.style(b,UiActions.Tone.NORMAL,icon);
+        UiActions.leading(UiActions.quiet(b,false));
+    }
+    private int count;
+    private final StudioBrowser browser=new StudioBrowser();
+    private final Map<Button,StudioBrowser.Row> entries=new LinkedHashMap<>();
+    private List<StudioBrowser.Row> visibleRows=List.of();
+    private EditBox search;
+    private String[] mediaNames={},materialNames={};
+    private final Map<String,String> catalogs=new HashMap<>();
+    private long catalogDue;
+    private int capacity,edgeScroll;
+    private long scrollAt;
+    private void scrollBrowser(long now){
+        if(!carrying || edgeScroll==0 || now<scrollAt || search==null)return;
+        scrollAt=now+120;
+        browser.top+=edgeScroll;
+        populate();
+    }
+    private StudioBrowser.Row held;
+    private double grabX,grabY;
+    private boolean carrying;
+    private int dropLane=-1,dropTime;
+    private void refreshFiles(){
+        requested.clear();
+        if(!ServerMenuClient.may("rivet.studio.assets"))return;
+        catalogs.clear();
+        for(String op:List.of("materials","catalog")){
+            String id=UUID.randomUUID().toString();
+            catalogs.put(id,op);
+            var q=new JsonObject();q.addProperty("action","studio");q.addProperty("op",op);
+            q.addProperty("sequence",true);q.addProperty("request",id);
+            ServerMenuClient.request(q);
+        }
+        catalogDue=ClientStudio.now()+15000;
+    }
+    private boolean catalogReply(JsonObject packet){
+        String op=catalogs.remove(Json.opt(packet,"request",""));
+        if(op==null)return false;
+        var data=packet.get(op.equals("materials")?"files":"catalog");
+        var names=data==null?new String[0]:Json.GSON.fromJson(data,String[].class);
+        if(op.equals("catalog"))mediaNames=names;
+        else{
+            materialNames=names;
+            packages=packet.has("packages")?List.of(Json.GSON.fromJson(packet.get("packages"),StudioPackage.Entry[].class)):List.of();
+        }
+        if(minecraft.screen==this && search!=null && held==null)populate();
+        return true;
+    }
+    private void populate(){
+        entries.keySet().forEach(this::removeWidget);entries.clear();
+        browser.clear();
+        browser.add("effects",new StudioBrowser.Item("fx.RIFT",tr("fx.RIFT"),UiIcons.DIMENSION,()->add(Kind.EFFECT,StudioEffect.Type.RIFT)));
+        browser.add("effects",new StudioBrowser.Item("fx.PULSE",tr("fx.PULSE"),UiIcons.TARGET,()->add(Kind.EFFECT,StudioEffect.Type.PULSE)));
+        if(ServerMenuClient.supports("studio-sky"))
+            browser.add("effects",new StudioBrowser.Item("fx.AURORA",tr("fx.AURORA"),UiIcons.CURVE,()->add(Kind.EFFECT,StudioEffect.Type.AURORA)));
+        for(var pack:packages)browser.add("effects",new StudioBrowser.Item("package/"+pack.id(),pack.name(),UiIcons.STAR,()->request("image",pack.file())));
+        browser.add("titles",new StudioBrowser.Item("title",tr("title"),UiIcons.BRUSH,()->add(Kind.TITLE,null)));
+        browser.add("titles",new StudioBrowser.Item("introTitle",tr("introTitle"),UiIcons.CURVE,
+            ()->insert(new StudioMaterial(tr("introTitle"),List.of(StudioStarters.intro(tr("introText")))))));
+        browser.add("transitions",new StudioBrowser.Item("fade",tr("fade"),UiIcons.EYE_OFF,()->add(Kind.FADE,null)));
+        browser.add("transitions",new StudioBrowser.Item("flash",tr("flash"),UiIcons.STAR,
+            ()->insert(new StudioMaterial(tr("flash"),List.of(StudioStarters.flash())))));
+        if(ServerMenuClient.may("rivet.studio.assets"))
+            browser.add("audioBin",new StudioBrowser.Item("chime",tr("chime"),UiIcons.PLAY,()->request("image",StudioAsset.CHIME)));
+        for(String file:mediaNames){
+            boolean audio=file.endsWith(".wav");
+            browser.add(audio?"audioBin":"imagesBin",new StudioBrowser.Item("media/"+file,file,UiIcons.CHEST,()->request("image",file)));
+        }
+        for(String f:materialNames)browser.add("serverFiles",new StudioBrowser.Item("json/"+f,f,UiIcons.STAR,()->request("material",f)));
+        if(ServerMenuClient.may("rivet.studio.execute"))
+            browser.add("actionsBin",new StudioBrowser.Item("command",tr("command"),UiIcons.RIGHT,()->{command=true;drawer=true;rebuildWidgets();}));
+        if(ServerMenuClient.may("rivet.studio.cameras"))
+            browser.add("camera",new StudioBrowser.Item("flight",tr("flight"),UiIcons.EYE,()->minecraft.setScreen(new StudioFlight(this))));
+        visibleRows=browser.rows(doc.library());
+        capacity=Math.max(1,(deck-83)/22);
+        browser.top=Math.clamp(browser.top,0,Math.max(0,visibleRows.size()-capacity));
+        for(int i=browser.top;i<Math.min(visibleRows.size(),browser.top+capacity);i++){
+            var row=visibleRows.get(i);
+            int x=5+Math.min(rail/4,row.depth()*11);
+            int y=81+(i-browser.top)*22;
+            boolean thumbnail=rail>=125 && !row.folder() && row.item().id().startsWith("fx.");
+            if(thumbnail)x+=28;
+            var b=button(x,y,rail-x-(row.folder()?23:8),row.label(),()->{
+                if(row.folder()){
+                    browser.toggle(row.path());
+                    populate();
+                }else row.item().add().run();
+            });
+            UiActions.style(b,UiActions.Tone.NORMAL,row.folder()?row.open()?UiIcons.DOWN:UiIcons.FOLDER:thumbnail?"":row.item().icon());
+            UiActions.leading(UiActions.quiet(b,row.folder() && row.custom() && row.path().equals("/"+browser.selected)));
+            UiActions.iconColor(b,row.folder()?UiKit.muted():row.item().id().startsWith("fx.")?UiPalette.color(0xFFB88AEC):UiKit.accent());
+            String hint=row.folder()?row.label():row.label()+" · "+tr(row.custom()?"shortcutHint":"dragMaterial");
+            b.setTooltip(Tooltip.create(Component.literal(hint)));
+            entries.put(b,row);
+        }
+    }
+    private void materials(){
+        if(tab.equals("list")){
+            count=0;
+            boolean supported=ServerMenuClient.supports("studio-archive");
+            boolean canEdit=supported && ServerMenuClient.may("rivet.studio.edit");
+            button(6,35,rail-12,"‹  "+tr("materials"),()->tab(""));
+            if(!archived)listItem(count++,tr("new"),UiIcons.PLUS,()->{
+                if(pending.isEmpty())leave(()->{load(fresh());rebuildWidgets();});
+            });
+            listItem(count++,tr("export"),UiIcons.SAVE,this::exportProject);
+            if(supported)listItem(count++,tr(archived?"activeProjects":"archived"),UiIcons.FOLDER,()->{
+                if(!pending.isEmpty())return;
+                archived=!archived;projects=new StudioStore.Entry[0];tab("list");
+            });
+            for(var entry:projects){
+                int y=60+(count++-scroll)*23;
+                if(y<60 || y+20>deck-6)continue;
+                var row=button(6,y,rail-(canEdit?35:12),entry.name(),()->{
+                    if(!pending.isEmpty())return;
+                    if(archived){manage(entry,"restore");return;}
+                    leave(()->{opening=entry.id();request("open",null);});
+                });
+                row.active=!archived || canEdit;
+                UiActions.leading(UiActions.quiet(row,false));
+                if(canEdit){
+                    String action=archived?"delete":"archive";
+                    addRenderableWidget(UiActions.tool(Client.tr("studio."+action),
+                        archived?UiIcons.DELETE:UiIcons.DOWN,rail-27,y,()->manage(entry,action)));
+                }
+            }
+            return;
+        }
+        label(tr(rail<125?"shortBin":"materials"),8,41,rail-53);
+        addRenderableWidget(UiActions.tool(Client.tr("studio.addFolder"),UiIcons.PLUS,rail-47,34,()->tab("folder")));
+        addRenderableWidget(UiActions.tool(Client.tr("studio.reloadFiles"),UiIcons.REFRESH,rail-24,34,this::refreshFiles));
+        search=addRenderableWidget(UiFields.text(font,6,57,rail-12,20,tr("findAsset"),tr(rail<125?"shortSearch":"findAsset"),48,browser.query,value->{
+            browser.query=value;browser.top=0;populate();
+        }));
+        populate();
+        if(catalogDue==0)refreshFiles();
+    }
+    private void drawBrowser(GuiGraphics g,int mx,int my){
+        if(search==null)return;
+        if(entries.isEmpty())text(g,tr("noResults"),9,88,rail-18,UiKit.muted());
+        entries.forEach((b,row)->{
+            if(!row.folder()){
+                if(rail>=125 && row.item().id().startsWith("fx.")){
+                    int left=b.getX()-28,top=b.getY()+1;
+                    var type=StudioEffect.Type.valueOf(row.item().id().substring(3));
+                    UiKit.rounded(g,left,top,27,18,3,UiKit.surface(UiKit.Surface.INPUT));
+                    UiCanvas.flush(g);
+                    boolean rift=type==StudioEffect.Type.RIFT;
+                    int tint=type==StudioEffect.Type.PULSE?(UiPalette.light()?0x813700:0xffbc68):0xb086ff;
+                    int ms=b.isMouseOver(mx,my)?(int)(ClientStudio.now()%5000):rift?1300:900;
+                    StudioEffects.draw(g,new StudioEffect.Sample(new StudioEffect(type,88,null),ms,1,tint),left,top,27,18);
+                }
+                return;
+            }
+            text(g,""+row.count(),rail-22,b.getY()+6,20,UiKit.muted());
+            if(carrying && row.custom() && b.isMouseOver(mx,my))UiKit.ring(g,4,b.getY(),rail-10,20,3,UiKit.accent());
+        });
+        if(visibleRows.size()>capacity){
+            int h=capacity*22,n=visibleRows.size();
+            line(g,rail-4,81,2,h,UiKit.border());
+            line(g,rail-4,81+h*browser.top/n,2,Math.max(5,h*capacity/n),UiKit.muted());
+        }
+        if(carrying && held!=null){
+            if(my>=lanes && my<height && mx>rail){
+                int y=lanes+24*((my-lanes)/24);
+                line(g,mx,y,2,20,UiKit.accent());
+                text(g,StudioDesk.time(time(mx)),Math.min(mx+6,width-70),y+5,66,UiKit.accent());
+            }else text(g,held.label(),Math.min(mx+10,width-100),my+8,92,UiKit.accent());
+        }
+    }
+    private boolean beginItem(double x,double y){
+        for(var e:entries.entrySet())if(!e.getValue().folder() && (e.getKey().isMouseOver(x,y)
+                || rail>=125 && e.getValue().item().id().startsWith("fx.") && x>=e.getKey().getX()-28 && x<e.getKey().getX()
+                && y>=e.getKey().getY() && y<e.getKey().getY()+20)){
+            held=e.getValue();grabX=x;grabY=y;carrying=false;setFocused(null);return true;
+        }
+        return false;
+    }
+    private void releaseItem(double x,double y){
+        var row=held;held=null;edgeScroll=0;
+        if(!carrying){row.item().add().run();return;}
+        carrying=false;
+        if(y>=lanes && y<height && x>=rail+5 && x<=width-8){
+            int index=first+(int)(y-lanes)/24;
+            if(index>=32 || index<doc.tracks().size() && doc.tracks().get(index).locked()){status="lockedTrack";return;}
+            if(!pending.isEmpty()){status="preparing";return;}
+            if(row.item().id().equals("flight")){head=time(x);row.item().add().run();return;}
+            dropLane=index;dropTime=time(x);row.item().add().run();return;
+        }
+        for(var e:entries.entrySet())if(e.getValue().folder() && e.getValue().custom() && e.getKey().isMouseOver(x,y)){
+            String path=e.getValue().path().substring(1);
+            var org=doc.library();var folders=new TreeMap<>(org.folders());
+            var refs=new ArrayList<>(folders.get(path));
+            if(!refs.contains(row.item().id()))refs.add(row.item().id());
+            folders.put(path,refs);browser.reveal(path);
+            change(doc.organize(new Organization(org.groups(),folders)));return;
+        }
+    }
+    private boolean specific,expanded;
+    private UUID editingViewer;
+    private final Set<UUID> picked=new HashSet<>();
+    private final Map<UUID,Set<StudioCast.Option>> views=new HashMap<>();
+    private String rosterTicket="",rosterQuery="",rosterCursor="";
+    private final Map<UUID,String> directory=new LinkedHashMap<>();
+    private boolean hasDirectory(){
+        return ServerMenuClient.supports("studio-rfx") && ServerMenuClient.module("players") && ServerMenuClient.supports("players")
+            && ServerMenuClient.may("rivet.studio.direct");
+    }
+    private void roster(boolean next){
+        if(!hasDirectory())return;
+        if(!next){directory.clear();rosterCursor="";scroll=0;}
+        var q=new JsonObject();rosterTicket=UUID.randomUUID().toString();
+        q.addProperty("action","studio");q.addProperty("sequence",true);q.addProperty("op","roster");
+        q.addProperty("request",rosterTicket);q.addProperty("query",rosterQuery);q.addProperty("cursor",rosterCursor);
+        ServerMenuClient.request(q);
+    }
+    private boolean inAudience(UUID id){return specific?picked.contains(id):!excluded.contains(id);}
+    private void viewerPanel(int x,int y,int w,int bottom,String name){
+        var id=editingViewer;
+        label(name,x,y+5,w);
+        int row=y+24;
+        for(var flag:StudioCast.Option.values()){
+            boolean on=views.getOrDefault(id,Set.of()).contains(flag);
+            var choice=button(x,row,w,tr("view"+flag),()->{
+                var flags=views.computeIfAbsent(id,k->EnumSet.noneOf(StudioCast.Option.class));
+                if(!flags.remove(flag))flags.add(flag);
+                if(flags.isEmpty())views.remove(id);
+                rebuildWidgets();
+            });
+            UiActions.leading(UiActions.quiet(choice,on));
+            UiActions.style(choice,UiActions.Tone.NORMAL,on?UiIcons.CHECK:UiIcons.PLUS);
+            row+=24;
+        }
+        primary(button(x,bottom,w,tr("backToCast"),()->{editingViewer=null;rebuildWidgets();}));
+    }
+    private final Set<UUID> excluded=new HashSet<>(),members=new HashSet<>();
+    private String groupName="",groupDraft="",folderDraft="";
+    private boolean childFolder;
+    private int pageSize,popupCount;
+    private boolean popup(){return Set.of("cast","groups","members","folder","audience","compose").contains(tab);}
+    private void closePanel(){
+        if(tab.equals("cast") && editingViewer!=null){editingViewer=null;rebuildWidgets();return;}
+        saved=null;tab="";scroll=0;rebuildWidgets();
+    }
+    private Map<UUID,String> online(){
+        var out=new LinkedHashMap<UUID,String>();
+        minecraft.getConnection().getOnlinePlayers().stream()
+            .sorted(Comparator.comparing(p->p.getProfile().getName(),String.CASE_INSENSITIVE_ORDER))
+            .forEach(p->{
+                var id=p.getProfile().getId();
+                if(!id.equals(minecraft.player.getUUID()))out.put(id,p.getProfile().getName());
+            });
+        return out;
+    }
+    private void selectGroup(String name){
+        groupName=groupDraft=name;
+        members.clear();members.addAll(doc.library().groups().getOrDefault(name,Set.of()));
+        tab("members");
+    }
+    private void saveGroup(){
+        String name=groupDraft.strip();
+        var org=doc.library();var groups=new TreeMap<>(org.groups());
+        if(name.isBlank() || !name.equals(groupName) && groups.containsKey(name)){status="invalidName";return;}
+        groups.remove(groupName);groups.put(name,Set.copyOf(members));
+        var tracks=doc.tracks().stream().map(t->new Track(t.name(),t.locked(),t.muted(),t.clips().stream()
+            .map(c->groupName.equals(c.audience())?new Clip(c.cue(),name):c).toList())).toList();
+        var value=new StudioSequence(2,doc.id(),doc.owner(),doc.revision(),doc.name(),doc.length(),doc.anchored(),
+            doc.anchors(),tracks,doc.camera(),new Organization(groups,org.folders()));
+        change(value);tab("groups");
+    }
+    private void folderPanel(int x,int y,int w,int bottom){
+        var org=doc.library();
+        String path=browser.selected;
+        if(!org.folders().containsKey(path))path="";
+        String parent=path;
+        addRenderableWidget(UiFields.text(font,x,y,w,20,tr("folderName"),tr("folderName"),32,folderDraft,s->folderDraft=s));
+        if(!parent.isEmpty()){
+            button(x,y+24,w,tr(childFolder?"nestedIn":"atRoot")+(childFolder?"  /  "+parent:""),()->{
+                childFolder=!childFolder;rebuildWidgets();
+            });
+            button(x,y+50,w,tr("removeFolder")+"  /  "+parent,()->{
+                var folders=new TreeMap<>(org.folders());
+                folders.remove(parent);browser.selected="";
+                change(doc.organize(new Organization(org.groups(),folders)));closePanel();
+            }).active=org.folders().keySet().stream().noneMatch(k->k.startsWith(parent+"/"));
+        }
+        label(tr("folderHint"),x,bottom-30,w);
+        primary(button(x,bottom,w,tr("addFolder"),()->{
+            String name=folderDraft.strip();
+            var folders=new TreeMap<>(org.folders());
+            String key=childFolder && !parent.isEmpty()?parent+"/"+name:name;
+            if(name.isEmpty() || name.contains("/") || folders.containsKey(key)){status="invalidName";return;}
+            folders.put(key,List.of());
+            change(doc.organize(new Organization(org.groups(),folders)));
+            browser.query="";browser.reveal(key);browser.top=0;closePanel();
+        }));
+    }
+    private int paramIndex;
+    private Runnable addParameterKey;
+    private void parameterPanel(int x,int y,int w,StudioPackage.Definition def){
+        var cue=clip().cue();
+        var fx=cue.effect();
+        var binding=fx.binding()==null?new StudioBinding(null):fx.binding();
+        paramIndex=Math.clamp(paramIndex,0,def.parameters().size()-1);
+        var p=def.parameters().get(paramIndex);
+        int ms=Math.clamp(cue.sourceTime(head),cue.sourceOffset(),cue.sourceOffset()+cue.duration());
+        var keys=binding.keys().stream().filter(k->k.id().equals(p.id())).sorted(Comparator.comparingInt(StudioBinding.Key::ms)).toList();
+        var key=keys.stream().filter(k->k.ms()==ms).findFirst().orElse(null);
+        double value=binding.value(p,ms);
+        boolean color=p.type().equals("color"),toggle=p.type().equals("bool");
+        var pick=button(x,y,w-23,p.label(),()->choices(x,y+21,def.parameters().stream().map(StudioPackage.Parameter::label).toList(),
+            i->{paramIndex=i;rebuildWidgets();}));
+        UiActions.leading(UiActions.style(pick,UiActions.Tone.NORMAL,UiIcons.DOWN));
+        tool(x+w-21,y,"resetParam",UiIcons.REFRESH,()->{
+            var values=new TreeMap<>(binding.values());values.remove(p.id());
+            var list=new ArrayList<>(binding.keys());list.removeAll(keys);
+            updateEffect(fx.bind(new StudioBinding(binding.file(),values,list)));
+        });
+        var input=UiFields.text(font,x,y+22,w-48,20,tr("fxValue"),"",color?6:16,
+            color?String.format("%06X",(int)value):decimal(value),s->{});
+        if(!toggle)addRenderableWidget(input);
+        var curve=key==null?StudioMotion.Curve.of(StudioMotion.Ease.BOTH):key.curve();
+        BiConsumer<Boolean,StudioMotion.Curve> apply=(animate,ease)->{
+            double next=toggle?(animate?value:1-value):color?Integer.parseInt(input.getValue(),16):Double.parseDouble(input.getValue().replace(',','.'));
+            if(!(next>=p.min() && next<=p.max()))throw new IllegalArgumentException();
+            var values=new TreeMap<>(binding.values());
+            var list=new ArrayList<>(binding.keys());
+            if(animate || !keys.isEmpty()){
+                list.remove(key);list.add(new StudioBinding.Key(p.id(),ms,next,ease));
+            }else values.put(p.id(),next);
+            updateEffect(fx.bind(new StudioBinding(binding.file(),values,list)));
+        };
+        if(toggle)button(x,y+22,w-24,tr(value==0?"switchOff":"switchOn"),()->apply.accept(false,curve));
+        else{
+            motionInput=input;motionApply=()->apply.accept(false,curve);
+            tool(x+w-46,y+22,"acceptEdit",UiIcons.CHECK,motionApply);
+        }
+        addParameterKey=()->apply.accept(true,curve);
+        var diamond=tool(x+w-22,y+22,key==null?"key":"removeFxKey",UiIcons.KEY,()->{
+            if(key==null)apply.accept(true,curve);
+            else{
+                var list=new ArrayList<>(binding.keys());list.remove(key);
+                updateEffect(fx.bind(new StudioBinding(binding.file(),binding.values(),list)));
+            }
+        });
+        UiActions.iconColor(diamond,key==null?UiKit.muted():UiKit.accent());
+        if(color){
+            label(tr("color")+" · RRGGBB",x,y+50,w-28);
+            labels.add(g->UiKit.control(g,x+w-26,y+48,24,12,UiPalette.color(0xff000000|(int)value)));
+        }else if(!toggle){
+            var limits=Component.literal(p.label()+" · "+decimal(p.min())+" – "+decimal(p.max()));
+            var slider=addRenderableWidget(UiFields.slider(x,y+44,w,limits,(value-p.min())/(p.max()-p.min()),
+                v->input.setValue(decimal(p.min()+v*(p.max()-p.min()))),()->guard(()->apply.accept(false,curve))));
+            slider.setTooltip(Tooltip.create(limits));
+        }else label(tr("keyHint"),x,y+50,w);
+        var previous=keys.stream().filter(k->k.ms()<ms && k.ms()>=cue.sourceOffset()).reduce((a,b)->b);
+        var next=keys.stream().filter(k->k.ms()>ms && k.ms()<=cue.sourceOffset()+cue.duration()).findFirst();
+        tool(x,y+66,"prevKey",UiIcons.PREV,()->seek(cue.start()+previous.orElseThrow().ms()-cue.sourceOffset())).active=previous.isPresent();
+        tool(x+w-20,y+66,"nextKey",UiIcons.NEXT,()->seek(cue.start()+next.orElseThrow().ms()-cue.sourceOffset())).active=next.isPresent();
+        if(!toggle && key!=null)choice(x+22,y+66,w-44,"ease",curve.ease(),ease->apply.accept(true,StudioMotion.Curve.of(ease)));
+        else label(tr("motionKeys")+" · "+keys.size(),x+24,y+72,w-48);
+    }
+    private void panelHeader(int x,int y,int w,int part,String name,String icon){
+        boolean active=section==part;
+        var header=button(x,y,w,tr(name),()->{section=active?0:part;graph=false;rebuildWidgets();});
+        UiActions.leading(UiActions.quiet(UiActions.style(header,UiActions.Tone.NORMAL,icon),active));
+        UiActions.iconColor(header,active?UiKit.accent():UiKit.muted());
+        labels.add(g->{
+            if(active)line(g,x-4,y+2,2,16,UiKit.accent());
+            else line(g,x,y+20,w,1,UiKit.border());
+            UiIcons.draw(g,active?UiIcons.DOWN:UiIcons.RIGHT,x+w-15,y+4,active?UiKit.accent():UiKit.muted());
+        });
+    }
+    private void panel(){
+        var d=UiDialog.fit(width,height,354,320);
+        int x=d.body().x(),y=d.body().y(),w=d.body().width(),bottom=d.footer().y()+23;
+        String title=switch(tab){case "compose"->"composition";case "folder"->"addFolder";case "groups"->"groups";case "members"->"editGroup";case "audience"->"fxAudience";default->"startShow";};
+        label(tr(title),x,y-24,w-40);
+        button(x+w-24,y-31,24,"×",this::closePanel);
+        if(tab.equals("compose")){composePanel(x,y,w,bottom);return;}
+        if(tab.equals("folder")){folderPanel(x,y,w,bottom);return;}
+        if(tab.equals("audience")){
+            var options=new ArrayList<>(doc.library().groups().keySet());
+            options.addFirst(null);
+            pageSize=Math.max(1,(bottom-y-26)/23);
+            popupCount=options.size();
+            scroll=Math.clamp(scroll,0,Math.max(0,popupCount-pageSize));
+            for(int i=scroll;i<Math.min(popupCount,scroll+pageSize);i++){
+                String name=options.get(i);
+                boolean chosen=Objects.equals(name,clip().audience());
+                var b=button(x,y+(i-scroll)*23,w,name==null?tr("fxAll"):name,()->{
+                    replace(new Clip(clip().cue(),name));closePanel();
+                });
+                UiActions.leading(UiActions.quiet(b,chosen));
+                if(chosen)UiActions.style(b,UiActions.Tone.NORMAL,UiIcons.CHECK);
+            }
+            if(popupCount>pageSize)label(tr("scrollList"),x,bottom-16,w);
+            button(x,bottom,w,tr("groups"),()->tab("groups"));
+            return;
+        }
+        var users=online();
+        boolean show=tab.equals("cast"),groups=tab.equals("groups");
+        if(show){
+            if(editingViewer!=null && directory.containsKey(editingViewer))users.putIfAbsent(editingViewer,directory.get(editingViewer));
+            if(editingViewer!=null && users.containsKey(editingViewer)){
+                viewerPanel(x,y,w,bottom,users.get(editingViewer));return;
+            }
+            boolean open=!specific && ServerMenuClient.supports("studio-rfx");
+            int n=specific?picked.size():(int)users.keySet().stream().filter(this::inAudience).count();
+            boolean eligible=open || n>0 && n<40;
+            int half=(w-4)/2;
+            var all=button(x,y,half,tr("fxAll"),()->{specific=false;tab("cast");});
+            var chosen=button(x+half+4,y,half,tr("specific"),()->{specific=true;tab("cast");});
+            primary(specific?chosen:all);
+            if(users.isEmpty() && !ServerMenuClient.supports("studio-rfx")){
+                label(tr("soloHint"),x,y+36,w);
+                primary(button(x,bottom,w,tr("privateHint"),()->{closePanel();flush(()->request("play",null));}));
+                return;
+            }
+            if(ServerMenuClient.supports("studio-rfx")){
+                var prep=button(x,y+24,half,tr(warming?"stopWarm":"prepare"),()->{
+                    if(warming){warming=false;progress="";rebuildWidgets();}
+                    else flush(()->request("prepare",null));
+                });
+                prep.active=eligible && pending.isEmpty();
+                label(progress,x+half+4,y+30,w-half-4);
+                if(!progress.isBlank())prep.setTooltip(Tooltip.create(Component.literal(progress)));
+                y+=24;
+            }
+            boolean commands=doc.playback().hasCommands() && ServerMenuClient.may("rivet.studio.execute");
+            var launch=button(x,bottom,commands?(w-4)/2:w,tr(commands?"rehearse":"startShow"),()->flush(()->request("play","group")));
+            primary(launch);launch.active=eligible && !(operation.equals("prepare") && !pending.isEmpty());
+            if(commands)button(x+(w+4)/2,bottom,(w-4)/2,tr("goLive"),()->minecraft.setScreen(new UiConfirmDialog(ok->{
+                minecraft.setScreen(this);
+                if(ok)flush(()->request("play","live"));
+            },Client.tr("studio.goLive"),Client.tr("studio.confirmActions")))).active=launch.active;
+            label(open?tr("openAudience"):n>=40?tr("tooMany"):tr("selectedCount")+" "+n,x,bottom-17,w-76);
+            if(!specific){
+                int omitted=excluded.size();
+                button(x,y+24,w,tr("exceptions")+(omitted>0?"  ·  "+omitted:""),()->{expanded=!expanded;scroll=0;if(expanded)roster(false);rebuildWidgets();});
+                if(!expanded){popupCount=0;return;}
+                y+=24;
+            }
+            if(hasDirectory()){
+                addRenderableWidget(UiFields.text(font,x,y+24,w-86,20,tr("findViewer"),tr("findViewer"),32,rosterQuery,s->rosterQuery=s));
+                tool(x+w-84,y+24,"findViewer",UiIcons.SEARCH,()->roster(false));
+                button(x+w-60,y+24,60,tr("next"),()->roster(true)).active=!rosterCursor.isEmpty();
+                users.keySet().removeIf(id->!users.get(id).toLowerCase(Locale.ROOT).contains(rosterQuery.toLowerCase(Locale.ROOT)));
+                directory.forEach((id,name)->users.putIfAbsent(id,name+" · "+tr("offline")));
+                y+=24;
+            }
+        }else if(groups){
+            label(tr("groupHint"),x,y+5,w);
+            if(doc.library().groups().isEmpty())label(tr("noGroups"),x,y+36,w);
+            primary(button(x,bottom,w,tr("newGroup"),()->selectGroup("")));
+        }else{
+            addRenderableWidget(UiFields.text(font,x,y,w,20,tr("groupName"),tr("groupName"),32,groupDraft,s->groupDraft=s));
+            users.put(minecraft.player.getUUID(),tr("myself"));
+            primary(button(x,bottom,(w-4)/2,tr("save"),this::saveGroup));
+            button(x+(w+4)/2,bottom,(w-4)/2,tr("delete"),()->{
+                var org=doc.library();var list=new TreeMap<>(org.groups());list.remove(groupName);
+                change(doc.organize(new Organization(list,org.folders())));tab("groups");
+            }).active=!groupName.isEmpty() && doc.tracks().stream().flatMap(t->t.clips().stream()).noneMatch(c->groupName.equals(c.audience()));
+            label(tr("selectedCount")+" "+members.size(),x,bottom-17,w-76);
+        }
+        pageSize=Math.max(1,(bottom-y-52)/23);
+        popupCount=groups?doc.library().groups().size():users.size();
+        scroll=Math.clamp(scroll,0,Math.max(0,popupCount-pageSize));
+        int i=0;
+        if(groups){
+            for(var entry:doc.library().groups().entrySet()){
+                int j=i++-scroll;if(j<0 || j>=pageSize)continue;
+                UiActions.leading(button(x,y+26+j*23,w,entry.getKey()+"   ·   "+entry.getValue().size(),()->selectGroup(entry.getKey())));
+            }
+        }else for(var entry:users.entrySet()){
+            int j=i++-scroll;if(j<0 || j>=pageSize)continue;
+            var ids=show?(specific?picked:excluded):members;
+            var id=entry.getKey();boolean on=show?inAudience(id):ids.contains(id);
+            if(show){
+                var options=button(x+w-100,y+26+j*23,100,tr(views.containsKey(id)?"customView":"viewOptions"),()->{
+                    editingViewer=id;rebuildWidgets();
+                });
+                options.active=on;
+            }
+            var b=button(x,y+26+j*23,show?w-104:w,entry.getValue(),()->{
+                if(!ids.remove(id))ids.add(id);
+                rebuildWidgets();
+            });
+            UiActions.leading(UiActions.quiet(b,on));UiActions.style(b,UiActions.Tone.NORMAL,on?UiIcons.CHECK:UiIcons.PLUS);
+        }
+        if(popupCount>pageSize){
+            button(x+w-64,bottom-24,30,"‹",()->{scroll-=pageSize;rebuildWidgets();}).active=scroll>0;
+            button(x+w-32,bottom-24,32,"›",()->{scroll+=pageSize;rebuildWidgets();}).active=scroll+pageSize<popupCount;
+        }
+    }
+    private boolean command;
+    private EditBox commandField;
+    private final List<Button> choices=new ArrayList<>();
+    private int suggestion,suggestionTop;
+    private List<String> suggestions=List.of();
+    private void suggest(EditBox input,int x,int y,int w){
+        commandField=input;
+        for(int i=0;i<Math.min(16,((drawer?height:deck)-y)/23);i++){
+            int index=i;
+            var option=button(x,y+i*23,w,"",()->complete(index));
+            UiActions.leading(option);option.visible=false;
+            choices.add(option);
+        }
+        input.setResponder(this::refreshSuggestions);
+        refreshSuggestions(input.getValue());
+    }
+    private void complete(int index){
+        String value=choices.get(index).getMessage().getString();
+        commandField.setValue(value);
+        commandField.moveCursorToEnd(false);
+        setFocused(commandField);
+    }
+    private void refreshSuggestions(String raw){
+        var input=commandField;
+        String line=raw.startsWith("/")?raw.substring(1):raw;
+        suggestion=suggestionTop=0;
+        var list=new TreeSet<String>();
+        var dispatcher=minecraft.getConnection().getCommands();
+        String root=line.split(" ",-1)[0];
+        if(!line.contains(" ")){
+            for(var commandName:StudioCommand.roots()){
+                String name=commandName+" ";
+                if(name.startsWith(line) && StudioCommand.allowedPrefix(name))list.add("/"+name);
+            }
+        }else if(StudioCommand.allowedPrefix(line)){
+            int word=line.lastIndexOf(' ')+1;
+            var targets=new ArrayList<>(List.of("@a"));
+            minecraft.getConnection().getOnlinePlayers().forEach(info->targets.add(info.getProfile().getName()));
+            for(String target:targets){
+                String value=line.substring(0,word)+target+" ";
+                if(value.startsWith(line) && StudioCommand.allowedPrefix(value) && !root.equals("say") && !root.equals("me"))
+                    list.add("/"+value);
+            }
+            if(dispatcher.getRoot().getChild(root)==null){showSuggestions(list);return;}
+            var parse=dispatcher.parse(line,minecraft.getConnection().getSuggestionsProvider());
+            dispatcher.getCompletionSuggestions(parse).thenAccept(result->minecraft.execute(()->{
+                if(commandField!=input || !input.getValue().equals(raw))return;
+                for(var entry:result.getList()){
+                    String value=entry.apply(line);
+                    if(!value.equals(line) && StudioCommand.allowedPrefix(value))list.add("/"+value);
+                }
+                showSuggestions(list);
+            }));
+        }
+        showSuggestions(list);
+    }
+    private void showSuggestions(Set<String> list){
+        suggestions=List.copyOf(list);
+        displayChoices();
+    }
+    private void moveChoice(int delta){
+        if(suggestions.isEmpty())return;
+        int target=suggestionTop+suggestion;
+        target=Math.floorMod(target+delta,suggestions.size());
+        suggestionTop=Math.clamp(suggestionTop,Math.max(0,target-choices.size()+1),target);
+        suggestion=target-suggestionTop;
+        displayChoices();
+    }
+    private void displayChoices(){
+        var values=suggestions.listIterator(suggestionTop);
+        for(var button:choices){
+            button.visible=values.hasNext();
+            if(!button.visible)button.setMessage(Component.empty());
+            if(button.visible){
+                var value=Component.literal(values.next());
+                button.setMessage(value);
+                String command=value.getString();
+                String hint=command.endsWith("@a ")?"audienceTarget":"serverTarget";
+                button.setTooltip(Tooltip.create(Component.literal(command+" · "+tr(hint))));
+            }
+        }
+        highlightChoice();
+    }
+    private void highlightChoice(){
+        for(int i=0;i<choices.size();i++)UiActions.quiet(choices.get(i),i==suggestion);
+    }
+    private boolean graph,basic,repeat,snapping=true;
+    private int section=1,controlPoint;
+    private UUID inspected;
+    private StudioMotion.Channel channel=StudioMotion.Channel.SCALE;
+    private StudioMotion.Curve draftCurve;
+    private StudioMotion.Key movingKey;
+    private StudioBinding.Key movingParameter;
+    private String selectedParameter(Cue q){
+        if(section!=4 || q.effect()==null || q.effect().binding()==null)return "";
+        var def=StudioSkyShader.definition(q.effect());
+        return def==null || paramIndex>=def.parameters().size()?"":def.parameters().get(paramIndex).id();
+    }
+    private int draftMs,graphKey;
+    private StudioMotion.Key copiedKey;
+    private long editTime(Cue q){
+        return graph && section==3?graphKey:q.sourceTime(head);
+    }
+    private void adjacentKey(int direction){
+        var q=clip().cue();
+        long from=editTime(q);
+        int nearest=Integer.MAX_VALUE;
+        for(var k:q.animation().keys()){
+            int delta=(int)(k.ms()-from)*direction;
+            if(k.channel()==channel && k.ms()>=q.sourceOffset() && k.ms()<=q.sourceOffset()+q.duration()
+                && delta>0 && delta<nearest)nearest=delta;
+        }
+        if(nearest==Integer.MAX_VALUE)return;
+        graphKey=(int)from+direction*nearest;
+        seek(q.start()+graphKey-q.sourceOffset());
+    }
+    private Button tool(int x,int y,String name,String icon,Runnable run){
+        var b=addRenderableWidget(UiActions.tool(Client.tr("studio."+name),icon,x,y,()->guard(run)));
+        return UiActions.quiet(b,false);
+    }
+    private void choices(int x,int y,List<String> labels,IntConsumer select){
+        var items=new ArrayList<UiContextPopup.Item>();
+        for(int i=0;i<labels.size();i++){
+            int index=i;
+            items.add(new UiContextPopup.Item(Component.literal(labels.get(i)),()->guard(()->select.accept(index)),false));
+        }
+        minecraft.setScreen(new UiContextPopup(this,x,y,items));
+    }
+    private <T extends Enum<T>> Button choice(int x,int y,int w,String prefix,T current,Consumer<T> select){
+        T[] options=current.getDeclaringClass().getEnumConstants();
+        var labels=Arrays.stream(options).map(opt->tr(prefix+opt.name())).toList();
+        var b=button(x,y,w,labels.get(current.ordinal()),()->choices(x,y+21,labels,i->select.accept(options[i])));
+        UiActions.style(b,UiActions.Tone.NORMAL,UiIcons.DOWN);
+        return b;
+    }
+    private void animate(StudioMotion value){
+        var c=clip();
+        if(c==null || doc.tracks().get(lane).locked()){status="lockedTrack";return;}
+        replace(new Clip(c.cue().animate(value),c.audience()));
+    }
+    private void edge(boolean exit,StudioMotion.Edge edge){
+        if(edge.style()==StudioMotion.Style.NONE || edge.ms()==0)graph=false;
+        animate(clip().cue().animation().edge(exit,edge));
+    }
+    private void timing(boolean exit,int ms){
+        var q=clip().cue();var motion=q.animation();
+        var e=exit?motion.out():motion.in();
+        int max=q.sourceLength()-(exit?motion.in():motion.out()).ms();
+        int length=Math.clamp(ms,0,max);
+        var style=length==0?StudioMotion.Style.NONE:e.style()==StudioMotion.Style.NONE?StudioMotion.Style.FADE:e.style();
+        edge(exit,new StudioMotion.Edge(style,length,e.curve()));
+    }
+    private StudioMotion.Key currentKey(){
+        if(clip()==null)return null;
+        var q=clip().cue();
+        for(var k:q.animation().keys())if(k.ms()==editTime(q) && k.channel()==channel)return k;
+        return null;
+    }
+    private void putKey(double value,StudioMotion.Curve curve){
+        var c=clip();
+        if(c==null || c.cue().command()!=null)return;
+        var q=c.cue();int at=q.start()+(int)editTime(q)-q.sourceOffset();
+        if(at<q.start() || at>q.start()+q.duration()){status="cutHint";return;}
+        animate(q.animation().key(currentKey(),new StudioMotion.Key(channel,(int)q.sourceTime(at),value,curve)));
+    }
+    private void keyAtHead(){
+        if(clip()==null || clip().cue().command()!=null){status="cutHint";return;}
+        if(section==4 && addParameterKey!=null){addParameterKey.run();return;}
+        var q=clip().cue();section=3;graph=false;
+        if(currentKey()==null)putKey(q.animation().value(channel,q.sourceTime(head)),StudioMotion.Curve.of(StudioMotion.Ease.BOTH));
+        if(properties==0)drawer=true;
+        rebuildWidgets();
+    }
+    private void setCurve(StudioMotion.Curve curve){
+        if(section==3){
+            var k=currentKey();
+            if(k!=null)putKey(k.value(),curve);
+            return;
+        }
+        var e=currentEdge();
+        edge(section==2,new StudioMotion.Edge(e.style(),e.ms(),curve));
+    }
+    private StudioMotion.Edge currentEdge(){
+        var m=clip().cue().animation();
+        return section==2?m.out():m.in();
+    }
+    private StudioMotion.Curve currentCurve(){
+        return draftCurve!=null?draftCurve:section==3 && currentKey()!=null?currentKey().curve():currentEdge().curve();
+    }
+    private void motionPanel(int x,int y,int w,Clip c){
+        var q=c.cue();var m=q.animation();
+        boolean locked=doc.tracks().get(lane).locked();
+        var def=q.effect()==null?null:StudioSkyShader.definition(q.effect());
+        boolean parameters=def!=null && !def.parameters().isEmpty() && ServerMenuClient.supports("studio-rfx");
+        if(!Objects.equals(inspected,q.id())){
+            inspected=q.id();section=parameters && !locked?4:1;paramIndex=0;
+            graph=false;channel=q.sound()==null?StudioMotion.Channel.SCALE:StudioMotion.Channel.OPACITY;
+        }
+        int z=y-6;
+        var open=button(x,z,w,tr("transformTime"),()->{drawer=true;basic=true;graph=false;rebuildWidgets();});
+        UiActions.leading(UiActions.style(open,UiActions.Tone.NORMAL,UiIcons.TARGET));z+=24;
+        if(parameters){
+            panelHeader(x,z,w,4,"parameters",UiIcons.BRUSH);z+=22;
+            if(section==4){
+                if(locked){label(tr("lockedTrack"),x,z+6,w);z+=22;}
+                else{parameterPanel(x+3,z+1,w-6,def);z+=90;}
+            }
+        }
+        for(int i=1;i<=3;i++){
+            int part=i;boolean exit=i==2,expanded=section==i;
+            var e=exit?m.out():m.in();
+            panelHeader(x,z,w,i,i==1?"entrance":i==2?"departure":"motionKeys",i==1?UiIcons.NEXT:i==2?UiIcons.PREV:UiIcons.KEY);
+            String summary=i==3?""+m.keys().size():seconds(e.ms());
+            if(!expanded && font.width(tr(i==1?"entrance":i==2?"departure":"motionKeys"))+font.width(summary)+52<w)
+                label(summary,x+w-20-font.width(summary),z+6,font.width(summary)+1);
+            z+=22;
+            if(!expanded)continue;
+            int left=Math.min(60,w/2-2),a=x+left,b=w-left;
+            if(i<=2){
+                label(tr("transitionKind"),x+3,z+6,left-3);
+                choice(a,z,b,"style",e.style(),style->edge(exit,new StudioMotion.Edge(style,
+                    style==StudioMotion.Style.NONE?0:e.ms()==0?Math.min(q.sourceLength()/4,q.sourceLength()-(exit?m.in():m.out()).ms()):e.ms(),e.curve()))).active=!locked;
+                z+=22;
+                label(tr("timeSeconds"),x+3,z+6,left-3);
+                var input=addRenderableWidget(UiFields.text(font,a,z,b-23,20,tr("timeSeconds"),"",8,decimal(e.ms()/1000d),s->{}));
+                Runnable apply=()->timing(exit,(int)Math.round(1000*Double.parseDouble(input.getValue().replace(',','.'))));
+                tool(x+w-21,z,"acceptEdit",UiIcons.CHECK,apply).active=!locked;
+                input.setEditable(!locked);
+                motionInput=input;motionApply=apply;
+                z+=22;
+                label(tr("easing"),x+3,z+6,left-3);
+                choice(a,z,b,"ease",e.curve().ease(),kind->{
+                    if(kind==StudioMotion.Ease.CUSTOM){graph=true;drawer=false;}
+                    setCurve(StudioMotion.Curve.of(kind));rebuildWidgets();
+                }).active=!locked;
+                z+=22;
+            }else{
+                tool(x,z,"prevKey",UiIcons.PREV,()->adjacentKey(-1)).active=!live;
+                if(q.sound()==null)choice(x+22,z,w-44,"channel",channel,v->{graph=false;channel=v;rebuildWidgets();});
+                else label(tr("volume"),x+25,z+6,w-48);
+                tool(x+w-20,z,"nextKey",UiIcons.NEXT,()->adjacentKey(1)).active=!live;
+                z+=22;
+                var k=currentKey();
+                var input=addRenderableWidget(UiFields.text(font,x,z,w-48,20,tr("keyValue"),"",12,
+                    decimal(m.value(channel,editTime(q))),s->{}));
+                input.setEditable(!locked);
+                motionInput=input;
+                motionApply=()->putKey(Double.parseDouble(input.getValue().replace(',','.')),k==null?StudioMotion.Curve.of(StudioMotion.Ease.BOTH):k.curve());
+                tool(x+w-46,z,"setKey",UiIcons.KEY,motionApply).active=!locked;
+                tool(x+w-22,z,"delete",UiIcons.DELETE,()->animate(m.key(k,null))).active=!locked && k!=null;
+                z+=22;
+                if(k!=null)choice(x,z,w,"ease",k.curve().ease(),v->setCurve(StudioMotion.Curve.of(v))).active=!locked;
+                else label(tr("keyHint"),x,z+6,w);
+                z+=22;
+            }
+            var curve=button(x,z,w,tr(graph?"toTracks":"motionCurve"),()->{
+                if(!graph && part==3)graphKey=(int)q.sourceTime(head);
+                graph=!graph;drawer=false;
+                rebuildWidgets();
+            });
+            UiActions.style(curve,UiActions.Tone.NORMAL,UiIcons.CURVE);UiActions.iconColor(curve,UiKit.accent());
+            curve.active=!locked && (i==3?currentKey()!=null:e.ms()>0 && e.style()!=StudioMotion.Style.NONE);
+            if(!curve.active && !locked && i!=3)curve.setTooltip(Tooltip.create(Client.tr("studio.transitionFirst")));
+            z+=23;
+        }
+        panelHeader(x,z,w,5,"playSettings",UiIcons.PLAY);z+=22;
+        if(section!=5)return;
+        var pause=button(x,z,w,tr("pauseMode")+" · "+tr("pause"+m.pause()),()->choices(x,y,
+            Arrays.stream(StudioMotion.Pause.values()).map(v->tr("pause"+v)).toList(),
+            i->animate(new StudioMotion(m.in(),m.out(),StudioMotion.Pause.values()[i],m.keys()))));
+        UiActions.leading(UiActions.quiet(pause,false));pause.active=!locked;z+=22;
+        var cast=button(x,z,w,tr("fxAudience")+" · "+(c.audience()==null?tr("fxAll"):c.audience()),()->{graph=false;tab("audience");});
+        UiActions.leading(UiActions.quiet(cast,false));cast.active=!locked;z+=22;
+        var trigger=button(x,z,w,tr("startMode")+" · "+(q.pad()==null?tr("timeline"):tr("hotAction")+" "+q.pad()),()->{
+            var options=new ArrayList<String>();options.add(tr("timeline"));
+            for(int i=1;i<=9;i++)options.add(tr("hotAction")+" "+i);
+            choices(x,y,options,i->{
+                var json=Json.GSON.toJsonTree(q).getAsJsonObject();
+                if(i==0)json.remove("pad");else json.addProperty("pad",i);
+                replace(new Clip(Json.GSON.fromJson(json,Cue.class),c.audience()));
+            });
+        });
+        UiActions.leading(UiActions.quiet(trigger,false));trigger.active=!locked;
+    }
+    private EditBox motionInput;
+    private Runnable motionApply;
+    private String decimal(double v){return java.math.BigDecimal.valueOf(Math.round(v*1000)/1000d).stripTrailingZeros().toPlainString();}
+    private String seconds(int ms){return decimal(ms/1000d)+" "+tr("secondUnit");}
+    private void curveTools(){
+        button(6,deck+4,100,tr("toTracks"),()->{graph=false;rebuildWidgets();});
+        button(width-126,deck+4,120,tr("fromClip"),()->{
+            var q=clip().cue();
+            head=section==2?q.start()+Math.max(0,q.duration()-q.animation().out().ms()-500):q.start();
+            pausedAt=-1;clock=ClientStudio.now()-head;rebuildWidgets();
+        }).active=!live;
+        int n=Math.max(1,(height-deck-34)/22);
+        int i=0;
+        if(n<StudioMotion.Ease.values().length){
+            choice(6,deck+30,100,"ease",currentCurve().ease(),kind->setCurve(StudioMotion.Curve.of(kind)));
+            i++;
+        }
+        for(var kind:StudioMotion.Ease.values()){
+            if(i>=n)break;
+            if(n<StudioMotion.Ease.values().length && kind==currentCurve().ease())continue;
+            var b=button(6,deck+30+i++*22,100,tr("ease"+kind),()->setCurve(StudioMotion.Curve.of(kind)));
+            UiActions.leading(UiActions.quiet(b,currentCurve().ease()==kind));
+        }
+    }
+    private int plotWidth(){return width-171;}
+    private int plotHeight(){return height-deck-64;}
+    private int plotX(double v){return 144+(int)Math.round(v*plotWidth());}
+    private int plotY(double v){return height-20-(int)Math.round(v*plotHeight());}
+    private void plot(GuiGraphics g){
+        var curve=currentCurve();
+        int left=plotX(0),bottom=plotY(0);
+        text(g,tr("motionCurve")+"  ·  "+tr("ease"+curve.ease()),116,deck+10,width-250,UiKit.text());
+        for(int i=0;i<=4;i++){
+            int x=plotX(i*.25),y=plotY(i*.25);
+            line(g,x,plotY(1),1,plotHeight(),UiKit.border());
+            line(g,left,y,plotWidth(),1,UiKit.border());
+            text(g,i*25+"%",111,y-4,31,UiKit.muted());
+            int duration=currentEdge().ms();
+            if(section==3 && currentKey()!=null){
+                int t=currentKey().ms();var q=clip().cue();
+                duration=q.animation().keys().stream().filter(k->k.channel()==channel && k.ms()>t).mapToInt(StudioMotion.Key::ms).min().orElse(q.sourceLength())-t;
+            }
+            text(g,seconds(duration*i/4),x-8,bottom+5,35,UiKit.muted());
+        }
+        int last=bottom;
+        for(int i=1;i<=plotWidth();i++){
+            int y=plotY(Math.clamp(curve.at((double)i/plotWidth()),-.1,1.1));
+            UiIcons.line(g,left+i-1,last,left+i,y,UiKit.accent());last=y;
+        }
+        for(int i=0;i<2;i++){
+            int x=plotX(i==0?curve.x1():curve.x2()),y=plotY(i==0?curve.y1():curve.y2());
+            UiIcons.line(g,plotX(i),plotY(i),x,y,UiKit.muted());
+            UiKit.rounded(g,x-4,y-4,9,9,5,UiPalette.color(0xFFBD9DEE));
+        }
+    }
+    private void motionDrag(double x){
+        var q=clip().cue();var m=q.animation();
+        int elapsed=Math.clamp(time(x)-q.start(),0,q.duration());
+        draftMs=switch(drag){
+            case 12 -> Math.min(elapsed,q.duration()-m.out().ms());
+            case 13 -> Math.min(q.duration()-elapsed,q.duration()-m.in().ms());
+            default -> elapsed+q.sourceOffset();
+        };
+    }
+    private void editCurve(double x,double y){
+        var c=currentCurve();
+        double a=Math.clamp((x-144)/plotWidth(),0,1),v=Math.clamp((height-20-y)/plotHeight(),0,1);
+        draftCurve=controlPoint==0?new StudioMotion.Curve(StudioMotion.Ease.CUSTOM,a,v,c.x2(),c.y2()):
+            new StudioMotion.Curve(StudioMotion.Ease.CUSTOM,c.x1(),c.y1(),a,v);
+    }
+    private void editGate(Anchor a,Gate gate){
+        var marks=new ArrayList<>(doc.anchors());
+        marks.set(mark,new Anchor(a.ms(),a.name(),a.stop(),gate));
+        change(doc.edit(doc.tracks(),marks));
+    }
+    private void gatePanel(Anchor a,int x,int y,int w){
+        var g=a.gate();
+        var labels=new ArrayList<String>();labels.add(tr("noGate"));
+        for(var test:Condition.values())labels.add(tr("gate"+test));
+        button(x,y,w,labels.get(g==null?0:g.condition().ordinal()+1),()->choices(x,y,labels,i->{
+            if(i==0){editGate(a,null);return;}
+            var test=Condition.values()[i-1];
+            var p=minecraft.player;
+            var center=test==Condition.ANY || test==Condition.ALL?
+                new StudioPoint(p.level().dimension().location().toString(),p.getX(),p.getY(),p.getZ()):null;
+            editGate(a,new Gate(test,test==Condition.TIMER?3000:center!=null?6:1,
+                test==Condition.SCORE?"studio":test==Condition.SIGNAL?"rivet":null,center,g==null?null:g.target()));
+        }));
+        if(g==null){label(tr("moveFlag"),x,y+32,w);return;}
+        var targets=doc.anchors().stream().filter(t->t.ms()!=a.ms()).toList();
+        var options=new ArrayList<String>();options.add(tr("followTimeline"));
+        for(var t:targets)options.add(StudioDesk.time(t.ms())+"  "+t.name());
+        button(x,y+23,w,g.target()==null?tr("followTimeline"):tr("jumpAnchor")+"  "+StudioDesk.time(g.target()),()->
+            choices(x,y,options,i->editGate(a,g.target(i==0?null:targets.get(i-1).ms()))));
+        if(g.condition()==Condition.DIRECTOR)return;
+        int split=(w-4)/2;
+        var source=g.source()==null?null:field(x,y+58,split,"gateSource",g.source(),32);
+        var amount=field(source==null?x:x+split+4,y+58,(source==null?w:split)-24,
+            g.point()!=null?"radius":g.condition()==Condition.TIMER?"duration":"gateValue",""+g.value(),8);
+        tool(x+w-21,y+58,"acceptEdit",UiIcons.CHECK,()->editGate(a,new Gate(g.condition(),Integer.parseInt(amount.getValue()),
+            source==null?null:source.getValue(),g.point(),g.target())));
+        if(g.point()!=null)button(x,y+82,w,tr("useLocation"),()->{
+            var p=minecraft.player;
+            editGate(a,new Gate(g.condition(),Integer.parseInt(amount.getValue()),null,new StudioPoint(
+                p.level().dimension().location().toString(),p.getX(),p.getY(),p.getZ()),g.target()));
+        });
+    }
+    private void option(int x,int y,int w,boolean[] options,int id,String on,String off){
+        var b=UiActions.button(Client.tr("studio."+(options[id]?on:off)),UiActions.Tone.NORMAL,"",button->{
+            options[id]=!options[id];
+            button.setMessage(Client.tr("studio."+(options[id]?on:off)));
+        }).bounds(x,y,w,20).build();
+        addRenderableWidget(b);
+    }
+    private void inspect(int x,int y,int w){
+        int half=(w-4)/2;
+        if(command){
+            var line=field(x,y,w,"command","/",181);
+            suggest(line,x,y+48,w);
+            setInitialFocus(line);
+            button(x,y+24,w,tr("insert"),()->{
+                var action=Cue.action(0,200,StudioCommand.parse(line.getValue()));
+                insert(new StudioMaterial(tr("command"),List.of(action)));
+                command=drawer=false;rebuildWidgets();
+            });return;
+        }
+        if(mark>=0){
+            var a=doc.anchors().get(mark);
+            var name=field(x,y,w,"anchor",a.name(),48);
+            var start=field(x,y+36,w,"start",""+a.ms(),7);
+            var mode=new Stop[]{a.stop()};
+            final int idx=mark;
+            button(x,y+60,w,tr("stop"+a.stop()),()->{
+                mode[0]=Stop.values()[(mode[0].ordinal()+1)%3];
+                var values=new ArrayList<>(doc.anchors());
+                values.set(idx,new Anchor(a.ms(),a.name(),mode[0],a.gate()));
+                change(doc.edit(doc.tracks(),values));
+            });
+            button(x,y+84,half,tr("acceptEdit"),()->{
+                int ms=Integer.parseInt(start.getValue());
+                var moved=doc.relocateAnchor(idx,ms);
+                if(ms!=a.ms() && moved==doc)throw new IllegalArgumentException();
+                var list=new ArrayList<>(moved.anchors());
+                var updated=new Anchor(ms,name.getValue(),mode[0],a.gate());
+                for(int n=0;n<list.size();n++)if(list.get(n).ms()==ms)list.set(n,updated);
+                var next=StudioSequence.decode(moved.edit(moved.tracks(),list).json());mark=list.indexOf(updated);head=updated.ms();reveal();change(next);
+            });
+            button(x+half+4,y+84,half,tr("delete"),this::deleteAnchor);
+            gatePanel(a,x,y+109,w);
+            return;
+        }
+        var c=clip();
+        if(c==null){
+            var name=field(x,y,w,"project",doc.name(),48);
+            var length=field(x,y+36,w,"totalMs",""+doc.length(),7);
+            Consumer<Boolean> apply=mode->change(new StudioSequence(2,doc.id(),doc.owner(),doc.revision(),name.getValue(),
+                Integer.parseInt(length.getValue()),mode,doc.anchors(),doc.tracks(),doc.camera(),doc.organization()));
+            button(x,y+60,w,tr(doc.anchored()?"byAnchor":"freePlay"),()->apply.accept(!doc.anchored()))
+                .setTooltip(Tooltip.create(Client.tr("studio.anchorHint")));
+            button(x,y+84,w,tr("acceptEdit"),()->apply.accept(doc.anchored()));
+            var t=doc.tracks().get(lane);
+            if(y+162< (drawer?height:deck)){
+                var trackName=field(x,y+120,w,"lane",t.name(),48);
+                addRenderableWidget(UiActions.tool(Client.tr("studio.removeLane"),UiIcons.DELETE,x+w-21,y+144,()->deleteTrack(lane))).active=!t.locked();
+                button(x,y+144,w-24,tr("rename"),()->{
+                    var tracks=new ArrayList<>(doc.tracks());
+                    tracks.set(lane,new Track(trackName.getValue(),t.locked(),t.muted(),t.clips()));
+                    change(doc.edit(tracks,doc.anchors()));
+                });
+            }
+            return;
+        }
+        var item=c.cue();boolean locked=doc.tracks().get(lane).locked();
+        if(item.command()==null && item.kind()!=Kind.FADE && !basic){
+            motionPanel(x,y,w,c);return;
+        }
+        var start=field(x,y,half,"start",""+item.start(),7);
+        var duration=field(x+half+4,y,w-half-4,"duration",""+item.duration(),7);
+        int row=y+36;
+        EditBox text=item.command()!=null?field(x,row,w,"command","/"+item.command().line(),181):
+            item.kind()==Kind.TITLE?field(x,row,w,"text",item.text(),160):null;
+        if(text!=null)row+=24;
+        var fade=StudioFade.read(item);
+        var fields=new ArrayList<EditBox>();
+        if(fade!=null){
+            fields.add(field(x,row,half,"color",String.format("%06X",fade.color()),6));
+            fields.add(field(x+half+4,row,half,"fadeLevel",""+fade.opacity(),3));
+            fields.add(field(x,row+36,half,"fadeInMs",""+fade.inMs(),7));
+            fields.add(field(x+half+4,row+36,half,"fadeOutMs",""+fade.outMs(),7));
+            row+=60;
+        }
+        var mixer=item.mixer();
+        boolean[] sound={mixer.repeat(),mixer.speech(),mixer.origin()!=null};
+        if(item.sound()!=null){
+            var settings=mixer.settings();
+            int third=(w-8)/3;
+            fields.add(field(x,row,third,"volume",""+mixer.gain(),3));
+            fields.add(field(x+third+4,row,third,"audioSpeed",""+settings.speed(),3));
+            fields.add(field(x+2*(third+4),row,third,"audioDuck",""+settings.duck(),3));
+            fields.add(field(x,row+36,w,"caption",mixer.caption(),160));
+            option(x,row+60,half,sound,0,"loopOn","loopOff");
+            option(x+half+4,row+60,half,sound,1,"speech","music");
+            option(x,row+94,half,sound,2,"audioPoint","audioListener");
+            fields.add(field(x+half+4,row+96,half,"audioRadius",""+settings.radius(),3));
+            var p=mixer.origin();
+            var pos=minecraft.player.position();
+            fields.add(field(x,row+132,third,"axisx",decimal(p==null?pos.x:p.x()),14));
+            fields.add(field(x+third+4,row+132,third,"axisy",decimal(p==null?pos.y:p.y()),14));
+            fields.add(field(x+2*(third+4),row+132,third,"axisz",decimal(p==null?pos.z:p.z()),14));
+            row+=156;
+        }
+        var effect=item.effect();
+        var numbers=new ArrayList<EditBox>();
+        if(effect!=null){
+            var t=effect.placement();var p=effect.anchor();
+            if(p!=null){
+                double[] values={p.x(),p.y(),p.z(),t.width(),t.height(),t.roll(),t.yaw(),t.pitch()};
+                String[] keys={"x","y","z","width","height","roll","yaw","pitch"};
+                int third=(w-8)/3;
+                for(int i=0;i<8;i++){
+                    numbers.add(field(x+(i%3)*(third+4),row+36*(i/3),third,"axis"+keys[i],
+                        String.valueOf(Math.round(values[i]*100)/100d),14));
+                }
+                row+=96;
+            }else{
+                numbers.add(field(x,row,w,"fxSize",""+effect.size(),3));row+=24;
+            }
+        }
+        if(item.command()==null){
+            String audience=tr("fxAudience")+" · "+(c.audience()==null?tr("fxAll"):c.audience());
+            button(x,row,w,audience,()->tab("audience")).active=!locked;
+            row+=24;
+        }
+        primary(button(x,row,half,tr("acceptEdit"),()->{
+            var json=Json.GSON.toJsonTree(item).getAsJsonObject();
+            json.addProperty("start",Integer.parseInt(start.getValue()));json.addProperty("duration",Integer.parseInt(duration.getValue()));
+            if(fade!=null){
+                int length=Integer.parseInt(duration.getValue());
+                var transition=new StudioFade(Integer.parseInt(fields.get(0).getValue(),16),Integer.parseInt(fields.get(1).getValue()),
+                    Integer.parseInt(fields.get(2).getValue()),Integer.parseInt(fields.get(3).getValue()));
+                if(!transition.equals(fade) || item.keys()!=null && length!=item.duration())
+                    json.add("keys",Json.GSON.toJsonTree(transition.keys(length)));
+            }
+            if(item.command()!=null)json.add("command",Json.GSON.toJsonTree(StudioCommand.parse(text.getValue())));
+            else if(text!=null)json.addProperty("text",text.getValue());
+            if(item.sound()!=null){
+                var dimension=mixer.origin()==null?minecraft.level.dimension().location().toString():mixer.origin().dimension();
+                var point=sound[2]?new StudioPoint(dimension,Double.parseDouble(fields.get(5).getValue()),
+                    Double.parseDouble(fields.get(6).getValue()),Double.parseDouble(fields.get(7).getValue())):null;
+                var playback=new StudioMix.Playback(Integer.parseInt(fields.get(1).getValue()),
+                    Integer.parseInt(fields.get(4).getValue()),Integer.parseInt(fields.get(2).getValue()));
+                json.add("mix",Json.GSON.toJsonTree(new StudioMix(Integer.parseInt(fields.get(0).getValue()),
+                    sound[0],sound[1],fields.get(3).getValue(),point,playback.equals(StudioMix.DEFAULT.settings())?null:playback)));
+            }
+            if(effect!=null){
+                var fx=json.getAsJsonObject("effect");
+                if(numbers.size()==1)fx.addProperty("size",Integer.parseInt(numbers.getFirst().getValue()));
+                else{
+                    double[] v=numbers.stream().mapToDouble(box->Double.parseDouble(box.getValue())).toArray();
+                    fx.add("anchor",Json.GSON.toJsonTree(new StudioPoint(effect.anchor().dimension(),v[0],v[1],v[2])));
+                    fx.add("transform",Json.GSON.toJsonTree(new StudioEffect.Transform(v[3],v[4],v[6],v[7],v[5])));
+                }
+            }
+            replace(new Clip(Json.GSON.fromJson(json,Cue.class),c.audience()));
+        }));
+        button(x+half+4,row,half,tr("delete"),()->replace(null)).active=!locked;
+        if(effect!=null){
+            boolean world=effect.anchor()!=null;
+            button(x,row+24,w,tr(world?"toScreen":"toWorld"),()->updateEffect(world?
+                new StudioEffect(effect.type(),effect.size(),null,effect.audience(),null,effect.shape(),effect.binding()):placed(effect)))
+                .setTooltip(Tooltip.create(Client.tr("studio.placeHint")));
+        }
+        if(item.command()!=null && !locked)suggest(text,x,row+24,w);
+        if(locked)status="lockedTrack";
+    }
+    private int movingTrack;
+    private int trackAt(double x,double y){
+        if(x<0 || x>=width || y<lanes || y>=height)return -1;
+        int row=(int)(y-lanes)/24;
+        return row<rows && first+row<doc.tracks().size()?first+row:-1;
+    }
+    private void deleteTrack(int index){
+        var t=doc.tracks().get(index);
+        if(t.locked()){status="lockedTrack";return;}
+        Runnable remove=()->{
+            lane=Math.min(index,Math.max(0,doc.tracks().size()-2));
+            mark=-1;selected=null;change(doc.removeTrack(index));
+        };
+        if(t.clips().isEmpty()){remove.run();return;}
+        minecraft.setScreen(new UiConfirmDialog(ok->{
+            minecraft.setScreen(this);
+            if(ok)guard(remove);
+        },Client.tr("studio.removeLane"),Component.literal(t.name()+" · "+tr("clipCount")+" "+t.clips().size())));
+    }
+    private void toggleTrack(int i,boolean lock){
+        var items=new ArrayList<>(doc.tracks());var t=items.get(i);
+        items.set(i,new Track(t.name(),lock?!t.locked():t.locked(),lock?t.muted():!t.muted(),t.clips()));
+        change(doc.edit(items,doc.anchors()));
+    }
+    @Override protected void init(){
+        if(doc==null)load(fresh());
+        if(audienceScreen)return;
+        if(solo>=doc.tracks().size())solo=-1;
+        if(solo>=0)soloIds=doc.tracks().get(solo).clips().stream().map(c->c.cue().id()).collect(java.util.stream.Collectors.toSet());
+        if(selected==null || !multi.contains(selected))multi.clear();
+        if(!multi.isEmpty())multi.retainAll(selection().stream().map(Cue::id).toList());
+        if(!drawer)basic=false;
+        if(clip()==null || !Objects.equals(inspected,selected) || drawer || popup() || hidden || section==3 && currentKey()==null)graph=false;
+        motionInput=null;motionApply=null;addParameterKey=null;draftCurve=null;
+        commandField=null;choices.clear();suggestions=List.of();labels.clear();entries.clear();held=null;search=null;carrying=false;drag=0;ghost=null;guide=dragTime=-1;invalidDrop=false;placement=null;draftEffect=null;
+        rail=hidden?0:Math.clamp(leftSize==0?width*23/100:leftSize,108,Math.min(260,width/3+8));
+        deck=height-Math.clamp(deckSize==0?height/3:deckSize,106,Math.max(106,height-175));
+        properties=!UiWorkspace.fit(width,height).compact() && width>=580 && deck>=320 && !hidden?Math.clamp(rightSize==0?width/4:rightSize,154,Math.max(154,width-rail-230)):0;
+        lanes=deck+64;rows=Math.max(1,(height-lanes-4)/24);
+        first=Math.clamp(first,0,Math.max(0,doc.tracks().size()-rows));
+        offset=Math.clamp(offset,0,doc.length()-span());
+        if(popup()){panel();return;}
+        if(drawer){
+            int w=Math.min(248,width-20);
+            button(width-31,5,24,"×",()->{drawer=command=false;rebuildWidgets();});
+            inspect(width-w+10,43,w-20);return;
+        }
+        if(!hidden)materials();
+        if(properties>0)inspect(width-properties+8,68,properties-16);
+        boolean narrow=width<500;
+        if(narrow)addRenderableWidget(UiActions.tool(Client.tr("server.menu"),UiIcons.HOME,6,5,this::exitToMenu));
+        else button(6,5,106,Client.text("server.menu"),this::exitToMenu);
+        var projectsButton=button(narrow?30:116,5,narrow?60:76,tr("library"),()->{
+            hidden=false;leave(()->{archived=false;projects=new StudioStore.Entry[0];tab("list");});
+        });
+        UiActions.quiet(projectsButton,false);
+        int action=width-(narrow?196:252);
+        if(narrow)addRenderableWidget(UiActions.tool(Client.tr("studio.save"),UiIcons.SAVE,action,5,()->flush(()->{})));
+        else button(action,5,76,tr("save"),()->flush(()->{}));
+        var preview=button(width-172,5,82,tr(live?"publishEdit":"onlyMe"),()->flush(()->request(live?"apply":"play",null)));
+        preview.active=live || ClientStudio.canPreview();
+        preview.setTooltip(Tooltip.create(Client.tr(live?"studio.updateHint":preview.active?"studio.privateHint":"studio.previewDenied")));
+        var console=button(width-86,5,80,tr(live?"stop":"showTo"),()->{
+            if(live)StudioConsole.control("stop");else {hidden=false;tab("cast");}
+        });
+        console.active=live || ServerMenuClient.may("rivet.studio.direct");
+        console.setTooltip(Tooltip.create(Client.tr(live?"studio.stop":console.active?"studio.launchHint":"studio.launchDenied")));
+        UiActions.style(console,live?UiActions.Tone.DANGER:UiActions.Tone.PRIMARY,"");
+        int a=rail+6,end=width-properties-6;
+        addRenderableWidget(UiActions.tool(Client.tr(hidden?"studio.showPanels":"studio.hidePanels"),
+            hidden?UiIcons.EYE_OFF:UiIcons.EYE,end-20,34,()->{hidden=!hidden;rebuildWidgets();}));
+        if(!live && end-a>=202){
+            String name=previewViewer==null?tr("allLayers"):online().getOrDefault(previewViewer,tr("myself"));
+            var view=button(a,34,Math.min(end-a-57,115),name,()->viewerMenu(a,55));
+            UiActions.leading(UiActions.quiet(UiActions.style(view,UiActions.Tone.NORMAL,UiIcons.EYE),previewViewer!=null));
+            view.setTooltip(Tooltip.create(Client.tr("studio.fromView")));
+            if(worldSelection() && end-a>=232)worldTools(a+118,end-46);
+            UiActions.quiet(tool(end-44,34,"thirds",UiIcons.TARGET,()->{thirds=!thirds;rebuildWidgets();}),thirds);
+        }
+        int mid=(a+end)/2,y=deck-26;
+        tool(mid-39,y,"prevAnchor",UiIcons.PREV,()->transport("previous"));
+        boolean play=live?paused:clock<0;
+        var toggle=tool(mid-10,y,play?"transport":"pause",play?UiIcons.PLAY:UiIcons.PAUSE,()->transport(play?"resume":"pause"));
+        UiActions.iconColor(toggle,UiKit.text());
+        tool(mid+19,y,"nextAnchor",UiIcons.NEXT,()->transport("next"));
+        if(end-a>145)UiActions.quiet(tool(end-22,y,"loopPlay",UiIcons.REFRESH,()->{repeat=!repeat;rebuildWidgets();}),repeat);
+        if(graph){curveTools();return;}
+        if(rail>0 && !doc.anchors().isEmpty()){
+            var menu=button(5,deck+31,rail-10,tr("anchorList"),()->{
+                var anchors=doc.anchors();
+                var labels=anchors.stream().map(anchor->StudioDesk.time(anchor.ms())+"   "+anchor.name()).toList();
+                choices(5,deck+30,labels,i->{
+                    if(!doc.anchors().equals(anchors))return;
+                    mark=i;selected=null;drawer=properties==0;seek(anchors.get(i).ms());
+                });
+            });
+            UiActions.leading(UiActions.quiet(UiActions.style(menu,UiActions.Tone.NORMAL,UiIcons.DOWN),false));
+            menu.active=!live;
+        }
+        int x=5;
+        var plus=button(x,deck+4,88,tr("lane"),()->{
+            var tracks=new ArrayList<>(doc.tracks());tracks.add(track(tracks.size()+1));
+            var next=StudioSequence.decode(doc.edit(tracks,doc.anchors()).json());
+            lane=tracks.size()-1;first=Math.max(0,lane-rows+1);selected=null;mark=-1;change(next);
+        });
+        UiActions.style(plus,UiActions.Tone.NORMAL,UiIcons.PLUS);x+=91;
+        if(properties==0){tool(x,deck+4,"properties",UiIcons.BRUSH,()->{drawer=true;rebuildWidgets();});x+=23;}
+        if(width>=500){
+            tool(x,deck+4,"undo",UiIcons.UNDO,()->history(false)).active=!undo.isEmpty();x+=23;
+            tool(x,deck+4,"redo",UiIcons.REDO,()->history(true)).active=!redo.isEmpty();x+=25;
+        }
+        tool(x,deck+4,"split",UiIcons.CUT,this::split).setTooltip(Tooltip.create(Client.tr("studio.splitHint")));x+=23;
+        if(width>=500){
+            tool(x,deck+4,"duplicateClip",UiIcons.DIMENSION,()->{
+                var c=clip();if(c!=null)paste(c,c.cue().start()+c.cue().duration());
+            }).active=clip()!=null;x+=23;
+            tool(x,deck+4,"delete",UiIcons.DELETE,this::erase);x+=25;
+        }
+        UiActions.quiet(tool(x,deck+4,"magnet",UiIcons.MAGNET,()->{snapping=!snapping;rebuildWidgets();}),snapping);x+=23;
+        if(width>=500){
+            UiActions.quiet(UiActions.style(button(x,deck+4,72,"+ "+tr("anchor"),this::anchor),UiActions.Tone.NORMAL,UiIcons.FLAG),false);x+=75;
+        }else{tool(x,deck+4,"anchor",UiIcons.FLAG,this::anchor);x+=23;}
+        tool(x,deck+4,"setKey",UiIcons.KEY,this::keyAtHead).active=clip()!=null && clip().cue().command()==null && clip().cue().kind()!=Kind.FADE;x+=23;
+        if(width>=590)UiActions.quiet(button(x,deck+4,68,tr("groups"),()->tab("groups")),false);
+        else tool(x,deck+4,"groups",UiIcons.TARGET,()->tab("groups"));
+        button(width-54,deck+4,22,"−",()->{zoom/=2;reveal();rebuildWidgets();}).active=zoom>1;
+        button(width-28,deck+4,22,"+",()->{zoom*=2;reveal();rebuildWidgets();}).active=zoom<64;
+        for(int i=first;i<Math.min(doc.tracks().size(),first+rows);i++){
+            int index=i,yy=lanes+24*(i-first);var t=doc.tracks().get(i);
+            if(rail>0){
+                String trackLabel=rail<145 && t.name().startsWith(tr("lane")+" ")?"#"+t.name().substring(tr("lane").length()+1):t.name();
+                UiActions.leading(UiActions.quiet(button(UiDragHandle.WIDTH,yy,rail-72,trackLabel,()->{
+                    lane=index;selected=null;mark=-1;drawer=properties==0;rebuildWidgets();
+                }),index==lane));
+                addRenderableWidget(UiActions.tool(Client.tr(t.muted()?"studio.enableAction":"studio.disableAction"),
+                    t.muted()?UiIcons.EYE_OFF:UiIcons.EYE,rail-46,yy,()->toggleTrack(index,false)));
+                var pin=addRenderableWidget(UiActions.tool(Client.tr(t.locked()?"studio.unlock":"studio.lock"),
+                    t.locked()?UiIcons.LOCK:UiIcons.UNLOCK,rail-23,yy,()->toggleTrack(index,true)));
+                UiActions.quiet(pin,t.locked());
+                UiActions.iconColor(pin,t.locked()?UiKit.accent():UiKit.muted());
+            }
+        }
+    }
+    private void text(GuiGraphics g,String value,int x,int y,int w,int color){
+        if(w>6)Ui.text(g,font,UiKit.fit(font,value,w),x,y,color,false);
+    }
+    private void line(GuiGraphics g,int x,int y,int w,int h,int color){UiKit.surface(g,x,y,w,h,color);}
+    @Override public void renderBackground(GuiGraphics g,int mx,int my,float delta){
+        if(audienceScreen){
+            StudioFrame.compose(g,preview(),head,0,0,pausedTime(),0,0,width,height);
+            if(!running() || head<1800)g.drawCenteredString(font,Client.tr("studio.rehearsalKeys"),width/2,height-18,UiKit.text());
+            return;
+        }
+        int panel=UiKit.surface(UiKit.Surface.PANEL),canvas=UiKit.surface(UiKit.Surface.CANVAS);
+        int right=width-properties;
+        var run=ClientStudio.active();
+        int t=live && run!=null?(int)ClientStudio.position(run):head;
+        line(g,0,0,width,30,panel);line(g,0,30,rail,deck-30,panel);line(g,right,30,properties,deck-30,panel);
+        line(g,rail,30,right-rail,28,canvas);line(g,rail,deck-32,right-rail,32,canvas);
+        if(deck>90)StudioFrame.compose(g,live && run!=null?run.scene():preview(),t,live && run!=null?run.pad():0,live && run!=null?ClientStudio.padTime(run):0,live && run!=null?ClientStudio.paused(run):pausedTime(),rail,58,right-rail,deck-90);
+        if(thirds && !live)for(int i=1;i<=2;i++){
+            line(g,rail+(right-rail)*i/3,58,1,deck-90,0x55ffffff);
+            line(g,rail,58+(deck-90)*i/3,right-rail,1,0x55ffffff);
+        }
+        line(g,0,deck,width,height-deck,canvas);line(g,0,deck,width,28,panel);line(g,0,deck+28,rail,height-deck-28,panel);
+        line(g,0,29,width,1,UiKit.border());line(g,0,deck,width,1,UiKit.border());
+        line(g,rail,30,1,deck-30,UiKit.border());line(g,right-1,30,1,deck-30,UiKit.border());
+        int tx=width<500?96:198;
+        text(g,doc.name(),tx,11,width-tx-(width<500?196:258),UiKit.text());
+        boolean bottomClock=!live && right-rail>=214;
+        int available=bottomClock?(right-rail)/2-52:right-rail-38;
+        String timer=StudioDesk.time(t),total=StudioDesk.time(doc.length());
+        String current=(live?tr("onAir")+"  ":"")+timer;
+        int timerY=bottomClock?deck-20:40;
+        text(g,current,rail+10,timerY,available,UiKit.accent());
+        if(font.width(current+" / "+total)<=available)
+            text(g," / "+total,rail+10+font.width(current),timerY,available-font.width(current),UiKit.muted());
+        if(drag>=12){
+            text(g,seconds(draftMs),width-125,deck+10,65,UiKit.accent());
+        }else if(dragTime>=0 || invalidDrop){
+            text(g,invalidDrop?tr("blockedDrop"):StudioDesk.time(dragTime),width-173,deck+10,114,UiKit.accent());
+        }else if(live && !ClientStudio.commands.isEmpty()){
+            text(g,ClientStudio.commands,width-180,deck+10,120,UiKit.accent());
+        }else if(!status.isBlank()){
+            if(width>=560)text(g,tr(status),width-180,deck+10,120,UiKit.accent());
+            else if(!Set.of("saved","unsaved").contains(status)){
+                line(g,rail+2,30,right-rail-28,27,canvas);text(g,tr(status),rail+8,40,right-rail-36,UiKit.accent());
+            }
+        }
+        if(properties>0 && clip()!=null){
+            var q=clip().cue();
+            line(g,right,30,properties,29,UiTheme.mix(panel,clipColor(q),.13f));
+            line(g,right,30,3,29,clipColor(q));
+            UiIcons.draw(g,q.pad()!=null?UiIcons.FLAG:UiIcons.STAR,right+8,38,clipColor(q));
+            text(g,seconds(q.start())+"  +  "+seconds(q.duration()),right+26,48,properties-38,UiKit.muted());
+        }
+        if(properties>0)text(g,clip()!=null?title(clip().cue()):tr(mark>=0?"anchor":"properties"),right+(clip()==null?10:26),clip()==null?41:36,properties-34,UiKit.text());
+        if(graph){
+            plot(g);drawBrowser(g,mx,my);labels.forEach(label->label.accept(g));return;
+        }
+        if(rail>0 && doc.anchors().isEmpty())text(g,tr("timeline"),9,deck+36,rail-14,UiKit.muted());
+        int scale=width-rail-14;
+        int step=1;
+        while(step* (long)scale<54L*span())step*=step==1 || step==10 || step==100 || step==1000 || step==10000 || step==100000?5:2;
+        for(int ms=offset+(step-offset%step)%step;ms<offset+span();ms+=step){
+            int x=pixel(ms);
+            text(g,StudioDesk.time(ms).substring(0,step>=1000?5:8),x+2,deck+35,width-x-6,UiKit.muted());
+            line(g,x,lanes-6,1,height-lanes,UiKit.border());
+        }
+        var view=ghost==null?doc:ghost;
+        for(int i=first;i<first+rows;i++){
+            int y=lanes+24*(i-first);
+            line(g,rail+6,y,scale,21,UiKit.surface(UiKit.Surface.INPUT));
+            if(i>=view.tracks().size())continue;
+            var track=view.tracks().get(i);
+            if(rail>0){
+                if(solo==i)line(g,0,y,2,20,UiKit.accent());
+                UiDragHandle.draw(g,0,y-1,drag==10 && movingTrack==i);
+                if(!popup() && !drawer && mx<UiDragHandle.WIDTH && trackAt(mx,my)==i)
+                    setTooltipForNextRenderPass(Client.tr(track.locked()?"studio.lockedTrack":"studio.layerHint"));
+            }
+            for(var c:track.clips()){
+                var q=c.cue();int x=Math.max(rail+6,pixel(q.start())),end=Math.min(width-8,Math.max(pixel(q.start())+5,pixel(q.start()+q.duration())));
+                if(end<=x)continue;
+                int color=track.muted() || solo>=0 && solo!=i?UiKit.muted():clipColor(q);
+                boolean active=q.id().equals(selected);
+                UiKit.control(g,x,y,end-x,20,UiTheme.mix(UiKit.surface(),color,active?.46f:.24f));
+                line(g,x,y+2,2,16,color);
+                if(q.sound()!=null){
+                    var pcm=StudioTextures.samples(q.sound());
+                    if(pcm!=null)for(int px=x+3;px<end-2;px+=2){
+                        int peak=pcm.normalizedPeak((int)Math.max(0,q.mixer().sampleTime(q.sourceTime(time(px)))));
+                        line(g,px,y+10-peak,1,peak*2+1,UiTheme.mix(UiKit.surface(),color,.64f));
+                    }
+                }
+                if(active || multi.contains(q.id()))UiKit.ring(g,x,y,end-x,20,4,UiKit.text());
+                if(active && q.command()==null && q.kind()!=Kind.FADE && q.source()==null){
+                    var m=q.animation();
+                    int in=drag==12?draftMs:m.in().ms(),out=drag==13?draftMs:m.out().ms();
+                    for(int side=0;side<2;side++){
+                        if((side==0?in:out)==0)continue;
+                        int start=pixel(q.start()+(side==0?0:q.duration()));
+                        int pos=pixel(q.start()+(side==0?in:q.duration()-out));
+                        if(pos<x || pos>end)continue;
+                        UiIcons.line(g,Math.clamp(start,x,end),y+17,pos,y+2,UiTheme.mix(color,UiKit.text(),.35f));
+                        UiKit.rounded(g,pos-2,y,5,4,1,UiKit.text());
+                    }
+                }
+                if(active && !selectedParameter(q).isEmpty()){
+                    var id=selectedParameter(q);
+                    for(var key:q.effect().binding().keys())if(key.id().equals(id)){
+                        int ms=drag==16 && key.equals(movingParameter)?draftMs:key.ms();
+                        if(ms<q.sourceOffset() || ms>q.sourceOffset()+q.duration())continue;
+                        int px=pixel(q.start()+ms-q.sourceOffset());
+                        if(px<x || px>end)continue;
+                        for(int d=-3;d<=3;d++)line(g,px-3+Math.abs(d),y+16+d,7-2*Math.abs(d),1,UiKit.accent());
+                    }
+                }else if(q.motion()!=null)for(var key:q.motion().keys()){
+                    int ms=active && drag==14 && key.equals(movingKey)?draftMs:key.ms();
+                    int px=pixel(q.start()+ms-q.sourceOffset());
+                    if(px<x || px>=end)continue;
+                    for(int d=-2;d<=2;d++)line(g,px-2+Math.abs(d),y+16+d,5-2*Math.abs(d),1,key.channel()==channel?UiKit.text():color);
+                }
+                if(q.pad()!=null)UiIcons.draw(g,UiIcons.FLAG,x+2,y+4,UiKit.accent());
+                text(g,title(q),x+(q.pad()==null?7:16),y+5,end-x-(q.pad()==null?12:19),UiKit.text());
+                if(q.keys()!=null)for(var key:q.keys()){
+                    int k=pixel(q.start()+key.ms()-q.sourceOffset());
+                    if(k>=x && k<=end-3)line(g,k,y+16,3,3,color);
+                }
+            }
+        }
+        if(drag==15)UiKit.ring(g,Math.min(boxX,mx),Math.min(boxY,my),Math.abs(mx-boxX),Math.abs(my-boxY),1,UiKit.accent());
+        if(drag==10){
+            int dest=trackAt(mx,my);
+            if(dest>=0 && dest!=movingTrack)
+                line(g,0,lanes+(dest-first)*24+(dest>movingTrack?21:-2),width,2,UiKit.accent());
+        }
+        var marks=drag==8?doc.relocateAnchor(mark,anchorTime):doc;
+        int hover=anchorAt(mx,my);
+        for(var a:marks.anchors()){
+            int x=pixel(a.ms());
+            if(x<rail+6 || x>width-8)continue;
+            boolean hot=drag==8?a.ms()==anchorTime:
+                mark>=0 && doc.anchors().get(mark).ms()==a.ms() || hover>=0 && doc.anchors().get(hover).ms()==a.ms();
+            int color=hot?UiKit.text():UiKit.accent();
+            int space=Math.min(width-x-15,pixel(marks.next(a.ms(),false))-17-x);
+            String name=drag==8 && hot?StudioDesk.time(anchorTime):a.name();
+            if(hot)line(g,x-2,lanes-17,Math.min(width-x,16+Math.min(font.width(name),Math.max(0,space))),15,
+                UiTheme.mix(UiKit.surface(),UiKit.accent(),.27f));
+            line(g,x,lanes-6,1,6,UiKit.accent());
+            UiIcons.draw(g,UiIcons.FLAG,x-2,lanes-16,color);
+            if(space>font.width("…")+7)text(g,name,x+12,lanes-14,space,color);
+            if(hot && drag==0 && hover>=0 && doc.anchors().get(hover).ms()==a.ms() && !popup() && !drawer)
+                setTooltipForNextRenderPass(Component.literal(StudioDesk.time(a.ms())+" · "+name));
+        }
+        if(doc.tracks().stream().allMatch(track->track.clips().isEmpty()) && !carrying)
+            text(g,tr("emptyTimeline"),rail+16,lanes+6,width-rail-30,UiKit.muted());
+        if(zoom>1){
+            int length=Math.max(5,scale/zoom);
+            line(g,rail+6,height-4,scale,3,UiKit.border());
+            line(g,rail+6+(int)((long)offset*(scale-length)/(doc.length()-span())),height-4,length,3,UiKit.accent());
+        }
+        if(guide>=0 && pixel(guide)>=rail && pixel(guide)<width-6)
+            line(g,pixel(guide),deck+29,2,height-deck-34,UiKit.accent());
+        if(invalidDrop && my>=lanes && my<height)
+            UiKit.ring(g,rail+6,lanes+(my-lanes)/24*24,scale,21,3,UiKit.accent());
+        if(live && paused && head!=t){
+            int draft=pixel(head);
+            if(draft>=rail+6 && draft<=width-8)line(g,draft,lanes-5,1,height-lanes,UiKit.accent());
+        }
+        int x=pixel(t);
+        if(x>=rail+6 && x<=width-8){line(g,x,deck+31,1,height-deck-31,UiKit.accent());UiKit.control(g,x-3,deck+29,7,6,UiKit.accent());}
+        drawBrowser(g,mx,my);
+        if(popup()){
+            var d=UiDialog.fit(width,height,354,320);
+            UiDialog.surface(g,d.frame().x(),d.frame().y(),d.frame().width(),d.frame().height());
+            if(!status.isBlank() && !Set.of("saved","unsaved","saving").contains(status))
+                text(g,tr(status),d.body().x()+112,d.header().y()+6,d.body().width()-142,UiKit.accent());
+        }
+        if(drawer){
+            int w=Math.min(248,width-20);
+            UiDialog.surface(g,width-w,0,w,height);
+            text(g,tr(status.equals("invalid")?"invalid":command?"command":"properties"),width-w+10,10,w-50,UiKit.text());
+        }
+        labels.forEach(label->label.accept(g));
+    }
+    private void pan(double x){
+        offset=Math.clamp(timeAtFraction(x)-span()/2,0,doc.length()-span());
+    }
+    private int timeAtFraction(double x){
+        return (int)Math.round((x-rail-6)*doc.length()/(width-rail-14));
+    }
+    @Override public boolean mouseClicked(double x,double y,int key){
+        if(audienceScreen)return true;
+        if(graph && y>=deck){
+            if(key==0 && y>=deck+28 && x>=120){
+                var c=currentCurve();
+                controlPoint=Math.hypot(x-plotX(c.x1()),y-plotY(c.y1()))<Math.hypot(x-plotX(c.x2()),y-plotY(c.y2()))?0:1;
+                drag=11;editCurve(x,y);return true;
+            }
+            return super.mouseClicked(x,y,key);
+        }
+        int targetRow=trackAt(x,y);
+        if(!popup() && !drawer && targetRow>=0 && x>=rail && (key==1 || key==0 && hasShiftDown())){
+            for(var c:doc.tracks().get(targetRow).clips()){
+                var q=c.cue();int ms=time(x);
+                if(ms<q.start() || ms>=q.start()+q.duration())continue;
+                if(key==0){
+                    if(selected!=null)multi.add(selected);
+                    if(!multi.add(q.id()) && !q.id().equals(selected)){multi.remove(q.id());rebuildWidgets();return true;}
+                }else if(!multi.contains(q.id()))multi.clear();
+                lane=targetRow;selected=q.id();mark=-1;rebuildWidgets();
+                if(key==1)clipMenu((int)x,(int)y);
+                return true;
+            }
+        }
+        if(!popup() && !drawer && key==0 && targetRow==lane && clip()!=null && x>=rail && !doc.tracks().get(lane).locked()){
+            var q=clip().cue();int dy=(int)y-lanes-(lane-first)*24;
+            if(q.command()==null && q.kind()!=Kind.FADE){
+                var m=q.animation();
+                String param=selectedParameter(q);
+                if(!param.isEmpty()){
+                    for(var keyframe:q.effect().binding().keys())if(keyframe.id().equals(param) && dy>=12
+                        && keyframe.ms()>=q.sourceOffset() && keyframe.ms()<=q.sourceOffset()+q.duration()
+                        && Math.abs(pixel(q.start()+keyframe.ms()-q.sourceOffset())-x)<=4){
+                        drag=16;movingParameter=keyframe;draftMs=keyframe.ms();clock=-1;pausedAt=-1;return true;
+                    }
+                }else for(var k:m.keys())if(dy>=12 && Math.abs(pixel(q.start()+k.ms()-q.sourceOffset())-x)<=4
+                    && k.ms()>=q.sourceOffset() && k.ms()<=q.sourceOffset()+q.duration()){
+                    drag=14;movingKey=k;draftMs=k.ms();clock=-1;pausedAt=-1;return true;
+                }
+                if(dy<=5 && q.source()==null){
+                    if(m.in().ms()>0 && Math.abs(x-pixel(q.start()+m.in().ms()))<5){drag=12;draftMs=m.in().ms();clock=-1;pausedAt=-1;return true;}
+                    if(m.out().ms()>0 && Math.abs(x-pixel(q.start()+q.duration()-m.out().ms()))<5){drag=13;draftMs=m.out().ms();clock=-1;pausedAt=-1;return true;}
+                }
+            }
+        }
+        if(!popup() && !drawer && x<rail && targetRow>=0){
+            if(key==1){
+                int index=targetRow;
+                choices((int)x,(int)y,List.of(tr(solo==index?"allLayers":"soloTrack"),tr("rename"),tr("removeLane")),which->{
+                    if(which==0)listen(index);
+                    else if(which==1){lane=index;mark=-1;selected=null;drawer=properties==0;rebuildWidgets();}
+                    else deleteTrack(index);
+                });
+                return true;
+            }
+            if(key==0 && x<UiDragHandle.WIDTH){
+                if(doc.tracks().get(targetRow).locked()){status="lockedTrack";return true;}
+                movingTrack=targetRow;drag=10;return true;
+            }
+        }
+        if(key==1 && search!=null){
+            for(var e:entries.entrySet())if(e.getKey().isMouseOver(x,y) && e.getValue().custom()){
+                var row=e.getValue();
+                String path=row.path().substring(1);
+                if(row.folder()){browser.selected=path;tab("folder");}
+                else{
+                    var org=doc.library();var folders=new TreeMap<>(org.folders());
+                    var refs=new ArrayList<>(folders.get(path));
+                    refs.remove(row.item().id());folders.put(path,refs);
+                    change(doc.organize(new Organization(org.groups(),folders)));
+                }
+                return true;
+            }
+        }
+        if(key==0)for(int i=0;i<choices.size();i++)if(choices.get(i).visible && choices.get(i).isMouseOver(x,y)){
+            complete(i);return true;
+        }
+        if(popup() || drawer || key!=0)return super.mouseClicked(x,y,key);
+        if(zoom>1 && y>=height-6 && x>=rail+6){clock=-1;pausedAt=-1;drag=9;pan(x);return true;}
+        if(beginItem(x,y))return true;
+        if(monitor(x,y) && movable() && beginPlacement(x,y))return true;
+        if(y>=30 && y<deck && !hidden){
+            if(Math.abs(x-rail)<3)drag=1;
+            else if(properties>0 && Math.abs(x-width+properties)<3)drag=2;
+        }
+        if(Math.abs(y-deck)<3)drag=3;
+        if(drag!=0)return true;
+        if(y<deck+28 || x<rail+4)return super.mouseClicked(x,y,key);
+        setFocused(null);clock=-1;pausedAt=-1;mark=-1;
+        if(y>=lanes)selected=null;
+        if(y<lanes){
+            int hit=anchorAt(x,y);
+            if(hit>=0){
+                selected=null;mark=hit;head=doc.anchors().get(hit).ms();rebuildWidgets();
+                anchorGrab=x;anchorTime=head;drag=8;
+                return true;
+            }
+        }else{
+            int index=first+(int)(y-lanes)/24;
+            if(index<doc.tracks().size()){
+                lane=index;
+                for(var c:doc.tracks().get(lane).clips()){
+                    int a=pixel(c.cue().start()),b=pixel(c.cue().start()+c.cue().duration());
+                    if(x>=a && x<Math.max(a+5,b)){
+                        selected=c.cue().id();copying=hasAltDown();origin=time(x);
+                        int mode=b-a<16?5:x<a+5?6:x>=b-5?7:5;
+                        rebuildWidgets();drag=mode;return true;
+                    }
+                }
+            }
+        }
+        if(y>=lanes && hasShiftDown()){
+            boxX=(int)x;boxY=(int)y;rebuildWidgets();drag=15;return true;
+        }
+        head=time(x);rebuildWidgets();drag=4;return true;
+    }
+    @Override public boolean mouseDragged(double x,double y,int key,double dx,double dy){
+        if(audienceScreen)return true;
+        if(held!=null){
+            carrying|=Math.hypot(x-grabX,y-grabY)>3;
+            edgeScroll=x>=rail?0:y<82?-1:y>deck-10?1:0;
+            return true;
+        }
+        if(placement!=null){
+            var fx=clip().cue().effect();
+            guard(()->draftEffect=placement.drag(fx,x,y,worldTool,axis));
+            return true;
+        }
+        if(drag==0)return super.mouseDragged(x,y,key,dx,dy);
+        if(drag==15)return true;
+        if(drag==11){editCurve(x,y);return true;}
+        if(drag>=12){motionDrag(x);return true;}
+        if(drag==10)return true;
+        if(drag==8){moveAnchor(x,y);return true;}
+        if(drag<=3){
+            int mode=drag;
+            if(mode==1)leftSize=(int)x;
+            if(mode==2)rightSize=width-(int)x;
+            if(mode==3)deckSize=height-(int)y;
+            rebuildWidgets();drag=mode;
+        }else if(drag==4)head=time(x);
+        else if(drag==9)pan(x);
+        else previewDrag(x,y);
+        return true;
+    }
+    @Override public boolean mouseReleased(double x,double y,int key){
+        if(audienceScreen)return true;
+        if(held!=null){guard(()->releaseItem(x,y));return true;}
+        if(placement!=null){
+            placement=null;
+            if(monitor(x,y))guard(()->updateEffect(draftEffect));
+            draftEffect=null;return true;
+        }
+        if(drag==15){
+            drag=0;
+            if(y>=lanes && y<height && x>=rail && x<width){
+                for(int i=first;i<Math.min(first+rows,doc.tracks().size());i++){
+                    int top=lanes+24*(i-first);
+                    if(top+20<Math.min(boxY,y) || top>Math.max(boxY,y))continue;
+                    for(var c:doc.tracks().get(i).clips()){
+                        var q=c.cue();
+                        if(pixel(q.start())<=Math.max(boxX,x) && pixel(q.start()+q.duration())>=Math.min(boxX,x)){
+                            multi.add(q.id());selected=q.id();lane=i;
+                        }
+                    }
+                }
+            }
+            rebuildWidgets();return true;
+        }
+        if(drag==11){
+            drag=0;var curve=draftCurve;draftCurve=null;
+            if(y>=deck+28 && x>=115 && x<width && y<height)guard(()->setCurve(curve));
+            return true;
+        }
+        if(drag>=12){
+            int mode=drag;drag=0;
+            if(trackAt(x,y)!=lane || x<rail)return true;
+            if(mode==16){
+                var q=clip().cue();var fx=q.effect();var binding=fx.binding();
+                var keys=new ArrayList<>(binding.keys());
+                keys.remove(movingParameter);
+                keys.add(new StudioBinding.Key(movingParameter.id(),draftMs,movingParameter.value(),movingParameter.curve()));
+                guard(()->{
+                    var replacement=new StudioBinding(binding.file(),binding.values(),keys);
+                    head=q.start()+draftMs-q.sourceOffset();
+                    updateEffect(fx.bind(replacement));rebuildWidgets();
+                });
+            }else if(mode==14){
+                var m=clip().cue().animation();
+                var k=movingKey;
+                channel=k.channel();section=3;head=clip().cue().start()+draftMs-clip().cue().sourceOffset();
+                guard(()->animate(m.key(k,new StudioMotion.Key(k.channel(),draftMs,k.value(),k.curve()))));
+                if(properties==0)drawer=true;
+                rebuildWidgets();
+            }else guard(()->timing(mode==13,draftMs));
+            return true;
+        }
+        if(drag==10){
+            drag=0;
+            int dest=trackAt(x,y);
+            if(dest>=0 && dest!=movingTrack){
+                lane=dest;mark=-1;selected=null;
+                guard(()->change(doc.moveTrack(movingTrack,dest)));
+            }
+            return true;
+        }
+        if(drag==0)return super.mouseReleased(x,y,key);
+        if(drag==8){
+            moveAnchor(x,y);drag=0;
+            guard(()->{
+                var next=doc.relocateAnchor(mark,anchorTime);
+                if(next!=doc){
+                    StudioSequence.decode(next.json());
+                    mark=0;while(next.anchors().get(mark).ms()!=anchorTime)mark++;
+                    head=anchorTime;change(next);
+                }else if(properties==0 && Math.abs(x-anchorGrab)<2){drawer=true;rebuildWidgets();}
+            });
+            return true;
+        }
+        if(drag==9 || drag==4){drag=0;rebuildWidgets();return true;}
+        if(ghost!=null && drag==5 && first+(int)(y-lanes)/24>=doc.tracks().size())ghost=null;
+        if(ghost!=null && y>=lanes && y<height && x>=rail && x<width){
+            var value=ghost;
+            guard(()->{
+                StudioSequence.decode(value.json());
+                if(drag==5)for(int i=0;i<value.tracks().size();i++)if(value.tracks().get(i).clips().stream().anyMatch(c->c.cue().id().equals(selected)))lane=i;
+                change(value);
+            });
+        }
+        drag=0;ghost=null;guide=dragTime=-1;invalidDrop=false;return true;
+    }
+    @Override public boolean isPauseScreen(){return false;}
+    @Override public boolean mouseScrolled(double x,double y,double dx,double dy){
+        if(audienceScreen)return true;
+        if(dy!=0 && !suggestions.isEmpty() && choices.stream().anyMatch(option->option.isMouseOver(x,y))){
+            moveChoice(dy>0?-1:1);return true;
+        }
+        if(drag==10){
+            first=Math.clamp(first-(int)Math.signum(dy),0,Math.max(0,doc.tracks().size()-rows));
+            rebuildWidgets();drag=10;return true;
+        }
+        if(drag!=0 || placement!=null)return true;
+        if(drawer)return super.mouseScrolled(x,y,dx,dy);
+        if(!popup() && y>=deck+28 && x>=rail && (dx!=0 || hasShiftDown())){
+            offset=Math.clamp(offset-Math.round((dx!=0?dx:dy)*span()/8d),0,doc.length()-span());
+            return true;
+        }
+        if(dy==0)return super.mouseScrolled(x,y,dx,dy);
+        if(monitor(x,y) && movable() && placement==null){
+            var fx=clip().cue().effect();
+            guard(()->updateEffect(new StudioEffect(fx.type(),fx.size(),fx.anchor(),fx.audience(),
+                StudioPlacement.adjust(fx.placement(),dy,hasShiftDown()),fx.shape(),fx.binding())));
+            return true;
+        }
+        int step=dy<0?1:-1;
+        if(popup()){
+            if(tab.equals("folder"))return false;
+            scroll=Math.clamp(scroll+step,0,Math.max(0,popupCount-pageSize));rebuildWidgets();return true;
+        }
+        if(search!=null && x<rail && y<deck){
+            browser.top+=step;populate();return true;
+        }
+        if(y>=deck+28 && x>=rail){
+            int center=time(x);
+            zoom=Math.clamp(step>0?zoom/2:zoom*2,1,64);
+            offset=Math.clamp(center-(int)((x-rail-6)*span()/(width-rail-14)),0,doc.length()-span());
+        }else if(y>=deck)first+=step;
+        else if(x<rail)scroll=Math.clamp(scroll+step,0,Math.max(0,count-Math.max(1,(deck-63)/23 - 1)));
+        else return false;
+        rebuildWidgets();return true;
+    }
+    @Override public boolean keyPressed(int key,int scan,int mods){
+        if(audienceScreen){
+            if(key==GLFW.GLFW_KEY_ESCAPE)endRehearsal();
+            else if(key==GLFW.GLFW_KEY_SPACE)transport(running()?"pause":"resume");
+            return true;
+        }
+        if(motionInput!=null && motionInput.isFocused() && (key==GLFW.GLFW_KEY_ENTER || key==GLFW.GLFW_KEY_KP_ENTER)){
+            guard(motionApply);return true;
+        }
+        if(commandField!=null && commandField.isFocused()){
+            int n=(int)choices.stream().filter(v->v.visible).count();
+            if(n>0 && key==GLFW.GLFW_KEY_TAB){complete(suggestion);return true;}
+            if(n>0 && (key==GLFW.GLFW_KEY_UP || key==GLFW.GLFW_KEY_DOWN)){
+                moveChoice(key==GLFW.GLFW_KEY_UP?-1:1);return true;
+            }
+        }
+        if(popup())return super.keyPressed(key,scan,mods);
+        if(search!=null && search.isFocused() && key==GLFW.GLFW_KEY_ESCAPE){
+            if(!search.getValue().isEmpty())search.setValue("");else setFocused(null);
+            return true;
+        }
+        if(held!=null || drag!=0 || placement!=null){
+            if(key==GLFW.GLFW_KEY_ESCAPE)rebuildWidgets();
+            return true;
+        }
+        if(search!=null && hasControlDown() && key==GLFW.GLFW_KEY_F){
+            setFocused(search);search.moveCursorToEnd(false);search.setHighlightPos(0);return true;
+        }
+        if(!drawer && !(getFocused() instanceof EditBox)){
+            if(!hasControlDown() && worldSelection()){
+                switch(key){
+                    case GLFW.GLFW_KEY_W -> {selectTool(StudioPlacement.Tool.MOVE);return true;}
+                    case GLFW.GLFW_KEY_E -> {selectTool(StudioPlacement.Tool.ROTATE);return true;}
+                    case GLFW.GLFW_KEY_R -> {selectTool(StudioPlacement.Tool.SCALE);return true;}
+                    case GLFW.GLFW_KEY_X -> {constrain(StudioPlacement.Constraint.X);return true;}
+                    case GLFW.GLFW_KEY_Y -> {constrain(StudioPlacement.Constraint.Y);return true;}
+                    case GLFW.GLFW_KEY_Z -> {constrain(StudioPlacement.Constraint.Z);return true;}
+                }
+            }
+            if(clip()!=null && section==3 && hasControlDown() && hasShiftDown()){
+                if(key==GLFW.GLFW_KEY_C && currentKey()!=null){copiedKey=currentKey();status="keyCopied";return true;}
+                if(key==GLFW.GLFW_KEY_V && copiedKey!=null){
+                    if(copiedKey.channel()==channel)guard(()->putKey(copiedKey.value(),copiedKey.curve()));
+                    else status="wrongChannel";
+                    return true;
+                }
+            }
+            if(key==GLFW.GLFW_KEY_HOME || key==GLFW.GLFW_KEY_END){seek(key==GLFW.GLFW_KEY_HOME?0:doc.length());return true;}
+            if(key==GLFW.GLFW_KEY_LEFT || key==GLFW.GLFW_KEY_RIGHT){
+                int sign=key==GLFW.GLFW_KEY_LEFT?-1:1;
+                seek(hasControlDown()?(sign<0?doc.previous(head):doc.next(head,false)):head+sign*(hasShiftDown()?1000:50));
+                return true;
+            }
+            if(key==GLFW.GLFW_KEY_S && !hasControlDown() || key==GLFW.GLFW_KEY_K && hasControlDown()){
+                guard(this::split);return true;
+            }
+            if(key==GLFW.GLFW_KEY_DELETE && mark>=0){deleteAnchor();return true;}
+            if(key==GLFW.GLFW_KEY_SPACE){transport((live?paused:clock<0)?"resume":"pause");return true;}
+            if(key==GLFW.GLFW_KEY_M){guard(this::anchor);return true;}
+            if(key==GLFW.GLFW_KEY_DELETE && clip()!=null){guard(this::erase);return true;}
+            if(key==GLFW.GLFW_KEY_DELETE){deleteTrack(lane);return true;}
+            if(hasControlDown()){
+                if(key==GLFW.GLFW_KEY_E && hasShiftDown()){exportProject();return true;}
+                if(key==GLFW.GLFW_KEY_S){flush(()->{});return true;}
+                if(key==GLFW.GLFW_KEY_Z){history(hasShiftDown());return true;}
+                if((key==GLFW.GLFW_KEY_C || key==GLFW.GLFW_KEY_X) && clip()!=null){
+                    clipboard=clip();
+                    if(key==GLFW.GLFW_KEY_X)guard(()->replace(null));
+                    return true;
+                }
+                if(key==GLFW.GLFW_KEY_V){guard(()->paste(clipboard,head));return true;}
+                if(key==GLFW.GLFW_KEY_D && clip()!=null){
+                    var q=clip().cue();
+                    guard(()->paste(clip(),q.start()+q.duration()));return true;
+                }
+            }
+        }
+        return super.keyPressed(key,scan,mods);
+    }
+    String capture(StudioPath.Pose pose){
+        try{
+            var shots=doc.camera()==null?new ArrayList<StudioPath.Shot>():new ArrayList<>(doc.camera().shots());
+            shots.removeIf(s->s.ms()==head);
+            shots.add(new StudioPath.Shot(UUID.randomUUID(),head,pose));shots.sort(Comparator.comparingInt(StudioPath.Shot::ms));
+            var path=new StudioPath(minecraft.level.dimension().location().toString(),shots,0);
+            change(new StudioSequence(2,doc.id(),doc.owner(),doc.revision(),doc.name(),doc.length(),doc.anchored(),doc.anchors(),doc.tracks(),path,doc.organization()));
+            return tr("shot")+" "+StudioDesk.time(head);
+        }catch(RuntimeException invalid){return tr("invalid");}
+    }
+    void previewFlight(){flush(()->request("play",null));}
+    private void exitToMenu(){
+        clock=-1;pausedAt=-1;
+        leave(()->{
+            if(parent!=null)UiNavigation.back(this,parent);
+            else ServerMenuClient.open();
+        });
+    }
+    @Override public void onClose(){
+        if(audienceScreen){endRehearsal();return;}
+        if(placement!=null || drag!=0){rebuildWidgets();return;}
+        if(graph){graph=false;rebuildWidgets();return;}
+        if(popup()){closePanel();return;}
+        if(drawer){dropLane=-1;command=drawer=false;rebuildWidgets();return;}
+        clock=-1;pausedAt=-1;
+        if(parent!=null)exitToMenu();
+        else leave(()->minecraft.setScreen(ClientStudio.director && ClientStudio.active()!=null?new HudInteractionScreen(false,null):null));
+    }
+}

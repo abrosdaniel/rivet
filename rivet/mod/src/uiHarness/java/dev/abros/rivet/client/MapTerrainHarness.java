@@ -146,7 +146,7 @@ public final class MapTerrainHarness {
     mc.setScreen(new PauseScreen(false));
     check(!Minimap.visible(),"Minimap must not submit work during the page race");
     // Cold HUD caches and a late source invalidation must not depend on earlier fixture frames.
-    for(String cache:List.of("images","overview"))((Map<WorldMapClient.TileKey,?>)field(MapTerrainCache.class,cache)).keySet().removeIf(k->!k.dimension().equals(DIM));
+    for(String cache:List.of("images","overview"))for(var key:List.copyOf(((Map<WorldMapClient.TileKey,?>)field(MapTerrainCache.class,cache)).keySet()))if(!key.dimension().equals(DIM))MapTerrainCache.forget(key);
     MapTerrainCache.changed(new WorldMapClient.TileKey(DIM,31,31));
     phase=13;ticks=0;
    }else if(phase==13){

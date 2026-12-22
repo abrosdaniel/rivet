@@ -54,6 +54,24 @@ class ModRelease(unittest.TestCase):
         with self.assertRaises(ValueError):
             m.package(self.root, self.root / "absent", self.root / "out")
 
+    def test_provenance_cannot_name_another_bundle(self):
+        proof = dict(artifact='other.jar', sha256='0' * 64, bytes=1)
+        with self.assertRaisesRegex(ValueError, 'not the requested release'):
+            m.package(self.root, self.artifact, self.root / 'out', proof)
+        self.assertFalse((self.root / 'out').exists())
+
+    def test_copied_bundle_is_checked_against_provenance_before_descriptors(self):
+        bundle = next(self.artifact.glob('*.jar'))
+        proof = dict(artifact=bundle.name, sha256=hashlib.sha256(bundle.read_bytes()).hexdigest(), bytes=bundle.stat().st_size)
+        original_copy = m.shutil.copyfile
+        def changed_copy(source, target):
+            original_copy(source, target)
+            Path(target).write_bytes(b'changed after verification')
+        with patch.object(m.shutil, 'copyfile', side_effect=changed_copy):
+            with self.assertRaisesRegex(ValueError, 'Copied release bundle differs'):
+                m.package(self.root, self.artifact, self.root / 'out', proof)
+        self.assertFalse((self.root / 'out/core.json').exists())
+
     def test_published_version_is_never_overwritten(self):
         with patch.dict(os.environ, GITHUB_REPOSITORY="owner/repo", GITHUB_SHA="a"*40), patch.object(m, "run", side_effect=["a"*40, json.dumps([[dict(tag_name="v1.0.0", draft=False)]])]) as command:
             m.publish(self.root, self.artifact, self.root / "out")

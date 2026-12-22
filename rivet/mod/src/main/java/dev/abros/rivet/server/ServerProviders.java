@@ -28,11 +28,11 @@ public final class ServerProviders {
  }
  public static void start(MinecraftServer server){
   stop();WaystonesAdapter.CAPABILITY.reset();registry=new IntegrationRegistry();reader=registry.owner("rivet");
-  identities=new PlayerDirectory(server);
+  var directory=new PlayerDirectory(server);identities=directory;
   owner("rivet").register(IntegrationApi.IDENTITY,"rivet",new IntegrationApi.Identity(){
-   public Optional<IntegrationApi.Player> byName(String name){thread(server);return identities.byName(name).map(p->new IntegrationApi.Player(p.getId(),p.getName()));}
-   public Optional<IntegrationApi.Player> byId(UUID id){thread(server);return identities.byId(id).map(p->new IntegrationApi.Player(p.getId(),p.getName()));}
-   public Optional<UUID> verifiedAlias(UUID id){thread(server);return identities.verifiedAlias(id);}
+   public Optional<IntegrationApi.Player> byName(String name){thread(server);return directory.byName(name).map(p->new IntegrationApi.Player(p.getId(),p.getName()));}
+   public Optional<IntegrationApi.Player> byId(UUID id){thread(server);return directory.byId(id).map(p->new IntegrationApi.Player(p.getId(),p.getName()));}
+   public Optional<UUID> verifiedAlias(UUID id){thread(server);return directory.verifiedAlias(id);}
   });
   owner("waystones").register(IntegrationApi.WAYSTONES,"waystones",new IntegrationApi.Waystones(){
    public boolean available(){return WaystonesAdapter.CAPABILITY.available();}
@@ -59,9 +59,10 @@ public final class ServerProviders {
   });
  }
  public static void registerAction(MinecraftServer server,CompatibilityAdapter adapter,IntegrationApi.Service<IntegrationApi.Actions> type){
+  var identity=find(IntegrationApi.IDENTITY,"rivet").orElseThrow();
   owner(adapter.id().replace('-','_')).register(type,adapter.id().replace('-','_'),(id,request)->{
    var player=actor(server,id);var input=json(request);
-   var operation=(dev.abros.rivet.core.OptionalIntegration.Operation<JsonObject>)()->adapter.execute(player,input,find(IntegrationApi.IDENTITY,"rivet").orElseThrow());
+   var operation=(dev.abros.rivet.core.OptionalIntegration.Operation<JsonObject>)()->adapter.execute(player,input,identity);
    boolean diagnostic=type.equals(IntegrationApi.DIAGNOSTICS)&&Set.of("snapshot","alerts").contains(Json.opt(input,"op","snapshot"));
    return data(diagnostic?operation.run():adapter.lifecycle().required(operation));
   });

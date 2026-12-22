@@ -1,0 +1,87 @@
+{
+  "schema": 1,
+  "minecraft": "1.21.1",
+  "neoforge": "21.1.250",
+  "fixtures": [
+    {
+      "id": "brewin-and-chewin",
+      "projectId": "hIu9KJTT",
+      "versionId": "MbcR48Ou",
+      "version": "4.5.0+1.21.1-neoforge",
+      "filename": "BrewinAndChewin-neoforge-4.5.0+1.21.1.jar",
+      "url": "https://cdn.modrinth.com/data/hIu9KJTT/versions/MbcR48Ou/BrewinAndChewin-neoforge-4.5.0%2B1.21.1.jar",
+      "size": 1575450,
+      "sha512": "2d4d264564d12784f5425177fb1b88b5ec0d1672c0957d6a78eb1e12ffa5e0e31a7f85f8beb9c02df0489043f5d2ae5889fc3f589e8e5f8ee7971a458ba0f34d",
+      "license": {
+        "id": "LicenseRef-All-Rights-Reserved",
+        "name": "",
+        "url": null
+      },
+      "projectUrl": "https://modrinth.com/mod/brewin-and-chewin",
+      "dependencies": [],
+      "sides": [
+        "server",
+        "client"
+      ],
+      "embeddedLicense": "MIT",
+      "embeddedDependencies": [
+        {
+          "identifier": {
+            "group": "house.greenhouse",
+            "artifact": "greenhouseconfig"
+          },
+          "version": {
+            "range": "[2.2.3+1.21.1-neoforge,)",
+            "artifactVersion": "2.2.3+1.21.1-neoforge"
+          },
+          "path": "META-INF/jarjar/greenhouseconfig-2.2.3+1.21.1-neoforge.jar",
+          "isObfuscated": false
+        },
+        {
+          "identifier": {
+            "group": "house.greenhouse",
+            "artifact": "greenhouseconfig_toml"
+          },
+          "version": {
+            "range": "[1.1.0,)",
+            "artifactVersion": "1.1.0"
+          },
+          "path": "META-INF/jarjar/greenhouseconfig_toml-1.1.0.jar",
+          "isObfuscated": false
+        }
+      ],
+      "requiredMods": [
+        {
+          "id": "farmersdelight",
+          "versionRange": "[1.3.2,)"
+        },
+        {
+          "id": "greenhouseconfig",
+          "versionRange": "[2.2.3,)",
+          "bundled": true
+        }
+      ]
+    },
+    {
+      "id": "farmers-delight",
+      "projectId": "R2OftAxM",
+      "versionId": "XTVZDOol",
+      "version": "1.21.1-1.3.4",
+      "filename": "FarmersDelight-1.21.1-1.3.4.jar",
+      "url": "https://cdn.modrinth.com/data/R2OftAxM/versions/XTVZDOol/FarmersDelight-1.21.1-1.3.4.jar",
+      "size": 3160490,
+      "sha512": "1f6f8796469f747cff36f477b4f589a3d69613882399f9ee7f86db36c7bca9aa4828731f43db15dc6c7f5a4c1bbe3d4092a232e8cef010b09cec0581848fda90",
+      "license": {
+        "id": "MIT",
+        "name": "MIT License",
+        "url": null
+      },
+      "projectUrl": "https://modrinth.com/mod/farmers-delight",
+      "dependencies": [],
+      "sides": [
+        "server",
+        "client"
+      ]
+    }
+  ]
+}

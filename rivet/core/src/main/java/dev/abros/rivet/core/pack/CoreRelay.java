@@ -17,5 +17,6 @@ public final class CoreRelay implements AutoCloseable {
   var update=SignedUpdates.update(proof,"1.21.1",loader).orElseThrow();if(!update.version().equals(version)||!Files.isRegularFile(bundle,LinkOption.NOFOLLOW_LINKS)||Files.size(bundle)!=update.artifact().size()||!Hashes.sha256(bundle).equals(update.artifact().sha256()))throw new java.io.IOException("Running bundle does not match signed release");synchronized(this){if(closed)throw new java.io.IOException("Update relay stopped");snapshot=new Snapshot(update,bundle.toRealPath());}
  }
  public Snapshot snapshot(){return snapshot;}
+ public boolean terminated(){return worker.isTerminated();}
  public void close(){synchronized(this){closed=true;snapshot=null;}worker.shutdownNow();try{if(!worker.awaitTermination(5,TimeUnit.SECONDS))System.getLogger(CoreRelay.class.getName()).log(System.Logger.Level.WARNING,"Update relay worker is still stopping");}catch(InterruptedException e){Thread.currentThread().interrupt();}}
 }

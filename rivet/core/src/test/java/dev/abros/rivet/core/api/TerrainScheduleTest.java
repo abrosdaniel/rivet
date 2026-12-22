@@ -11,6 +11,20 @@ import static org.junit.jupiter.api.Assertions.*;
 class TerrainScheduleTest {
  @TempDir Path root;
  TerrainJournal.Chunk chunk(int x){return new TerrainJournal.Chunk("minecraft:overworld",x,0);}
+ @Test void forcedShutdownCompletesQueuedSaveButRetainsTheUnfinishedWriter()throws Exception{
+  var journal=new TerrainJournal(root);var entered=new CountDownLatch(1);var release=new CountDownLatch(1);
+  var field=TerrainJournal.class.getDeclaredField("worker");field.setAccessible(true);var worker=(ExecutorService)field.get(journal);
+  worker.execute(()->{entered.countDown();while(release.getCount()!=0)try{release.await();}catch(InterruptedException ignored){}});
+  try{
+   assertTrue(entered.await(3,TimeUnit.SECONDS));
+   var save=journal.save(new TerrainJournal.State(1,"g",List.of(),List.of(),false));
+   journal.close();assertFalse(journal.terminated());
+   assertThrows(ExecutionException.class,()->save.get(1,TimeUnit.SECONDS));
+   assertThrows(ExecutionException.class,()->journal.save(new TerrainJournal.State(1,"g",List.of(),List.of(),false)).get());
+   assertFalse(Files.exists(root.resolve("schedule.json")));
+  }finally{release.countDown();assertTrue(worker.awaitTermination(3,TimeUnit.SECONDS));journal.close();}
+  assertTrue(journal.terminated());
+ }
  @Test void debounceAndChangesDuringRenderRemainPending(){var q=new TerrainDirtyQueue();q.mark(chunk(1),0);q.mark(chunk(1),10);assertEquals(1,q.size());assertNull(q.poll(19));var first=q.poll(20);q.mark(chunk(1),21);q.complete(first);assertEquals(1,q.size());var second=q.poll(21);q.complete(second);assertEquals(0,q.size());}
  @Test void boundedOverflowRequestsSweepAndRetryAllowsOtherWork(){var q=new TerrainDirtyQueue();for(int x=0;x<4100;x++)q.mark(chunk(x),0);assertEquals(4096,q.size());assertTrue(q.sweep());var first=q.poll(20);q.retry(first,20);assertNotEquals(first.chunk(),q.poll(21).chunk());var copy=new TerrainDirtyQueue();copy.restore(q.snapshot(),q.sweep());assertEquals(4096,copy.size());assertTrue(copy.sweep());}
  @Test void acknowledgedJobsAndDirtyLeasesSurviveReopen()throws Exception{

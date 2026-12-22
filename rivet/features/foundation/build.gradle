@@ -1,0 +1,6 @@
+dependencies {
+    api 'com.google.code.gson:gson:2.10.1'
+}
+ext.domainFiles = 'Json Hashes Messages LocalizedText PerformanceMetrics WireProtocols WorkerShutdown IngressBudget CommunityLocation LegacyText skins.PngPixels skins.SkinSettings'
+ext.gameFiles = 'network.Ingress network.DimensionLabels'
+ext.domainTests = 'WorkerShutdownTest'

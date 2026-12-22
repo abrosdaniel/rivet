@@ -50,7 +50,7 @@ for(int i=0;i<entities.size();i++){var e=entities.get(i);e.setId(1900000000+i);e
   else if(stage==5){if(++tick<25)return;capture("radar");mc.getWindow().setWindowed(1280,1024);mc.options.guiScale().set(2);mc.resizeDisplay();mc.setScreen(new Portraits());stage=7;tick=0;}
   else if(stage==7){if(++tick<20)return;capture("portraits");restore();done=true;System.out.println("RIVET_MAP_MODULE_OK checks="+checks+" frames="+frame+" radar=true export=true settings=true");mc.stop();}
  }catch(Throwable e){done=true;System.out.println("RIVET_MAP_MODULE_FAILED stage="+stage+" frame="+frame);e.printStackTrace();restore();mc.stop();}}
- private static final class Portraits extends Screen {
+ private static final class Portraits extends Screen implements RivetUiScreen {
   Portraits(){super(net.minecraft.network.chat.Component.literal("Проверка иконок радара"));}
   @Override public void render(net.minecraft.client.gui.GuiGraphics g,int mx,int my,float d){g.fill(0,0,width,height,0xff20262a);g.drawString(font,title,20,16,0xffffffff);int n=0;for(var e:entities){if(e instanceof ItemEntity)continue;int x=70+(n%5)*115,y=75+(n/5)*140;g.pose().pushPose();g.pose().translate(x,y,0);g.pose().scale(4,4,1);if(!MapRadar.portrait(g,e,0,0))throw new IllegalStateException("Missing fixture portrait: "+e.getType());g.pose().popPose();MapRadar.portrait(g,e,x,y+42);g.drawCenteredString(font,e.getDisplayName(),x,y+60,0xffffffff);n++;}}
  }

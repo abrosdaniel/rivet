@@ -1,4 +1,10 @@
 dependencies { api project(':api') }
+tasks.named('processTestResources') {
+    from(project(':api').file('src/compatibility')) {
+        include '**/consumer.jar', '**/provenance.json'
+        into 'compatibility'
+    }
+}
 dependencies { api 'com.google.code.gson:gson:2.10.1' }
 
 

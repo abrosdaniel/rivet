@@ -1,0 +1,104 @@
+{
+  "schema": 1,
+  "minecraft": "1.21.1",
+  "neoforge": "21.1.250",
+  "fixtures": [
+    {
+      "id": "create",
+      "projectId": "LNytGWDc",
+      "versionId": "UjX6dr61",
+      "version": "6.0.10+mc1.21.1",
+      "filename": "create-1.21.1-6.0.10.jar",
+      "url": "https://cdn.modrinth.com/data/LNytGWDc/versions/UjX6dr61/create-1.21.1-6.0.10.jar",
+      "size": 19123767,
+      "sha512": "11cc8fc049d2f67f6548c7abfada6b82a3adb5c7ca410a742de04bbca76e03862c518721b88d806f6e6d768a4d68531fdb903a85859b25d1484d550cc7bafd4b",
+      "license": {
+        "id": "LicenseRef-Create-Mod-License",
+        "name": "",
+        "url": "https://github.com/Creators-of-Create/Create/blob/HEAD/LICENSE.md"
+      },
+      "projectUrl": "https://modrinth.com/mod/create",
+      "dependencies": [],
+      "sides": [
+        "server",
+        "client"
+      ]
+    },
+    {
+      "id": "luckperms",
+      "projectId": "Vebnzrzj",
+      "versionId": "dKAPoPGd",
+      "version": "v5.4.150-neoforge",
+      "filename": "LuckPerms-NeoForge-5.4.150.jar",
+      "url": "https://cdn.modrinth.com/data/Vebnzrzj/versions/dKAPoPGd/LuckPerms-NeoForge-5.4.150.jar",
+      "size": 1433955,
+      "sha512": "26de0e74d87b91acf3b71050ed1880a50ffd1809b3a1309a2e24bee5413193f27a5056e13b69d8f39085e28711244c02bc5fc329be13174abb520008a0ca9682",
+      "license": {
+        "id": "MIT",
+        "name": "MIT License",
+        "url": "https://github.com/LuckPerms/LuckPerms/blob/master/LICENSE.txt"
+      },
+      "projectUrl": "https://modrinth.com/mod/luckperms",
+      "dependencies": [],
+      "sides": [
+        "server"
+      ]
+    },
+    {
+      "id": "copycats",
+      "projectId": "UT2M39wf",
+      "versionId": "bPYeUWZx",
+      "version": "3.0.9+mc.1.21.1-neoforge",
+      "filename": "copycats-3.0.9+mc.1.21.1-neoforge.jar",
+      "url": "https://cdn.modrinth.com/data/UT2M39wf/versions/bPYeUWZx/copycats-3.0.9%2Bmc.1.21.1-neoforge.jar",
+      "size": 1799381,
+      "sha512": "432b5cde473976476b0729172710d32805576d0c3a5fd66d21f882d96cef0c4eef1b85e4e3a1a316e2adc473784b11e156b0265b0f62bcfd5b035a6ff7dfcc6e",
+      "license": {
+        "id": "LicenseRef-All-Rights-Reserved",
+        "name": "",
+        "url": null
+      },
+      "projectUrl": "https://modrinth.com/mod/copycats",
+      "dependencies": [
+        {
+          "version_id": null,
+          "project_id": "u6dRKJwZ",
+          "file_name": null,
+          "dependency_type": "optional"
+        },
+        {
+          "version_id": null,
+          "project_id": "LNytGWDc",
+          "file_name": null,
+          "dependency_type": "required"
+        }
+      ],
+      "sides": [
+        "client",
+        "server"
+      ]
+    },
+    {
+      "id": "indexor",
+      "projectId": "1423454",
+      "versionId": "8750617",
+      "version": "1.0.3",
+      "embeddedVersion": "1.0.0",
+      "embeddedLicense": "MIT",
+      "filename": "Indexor_neoforge-1.0.3.jar",
+      "url": "https://www.cursemaven.com/curse/maven/indexor-ledger-1423454/8750617/indexor-ledger-1423454-8750617.jar",
+      "size": 12068205,
+      "sha512": "e8dfde8890589e8721084a229b9a13978cde28a11027abf861b011536b6a510511969938ef13c18cf6ee4b5f437831b74ed9d4edf9ab650401dc82e7702dd404",
+      "license": {
+        "id": "LicenseRef-Indexor-Custom",
+        "url": "https://www.curseforge.com/minecraft/mc-mods/indexor-ledger/license"
+      },
+      "projectUrl": "https://www.curseforge.com/minecraft/mc-mods/indexor-ledger/files/8750617",
+      "dependencies": [],
+      "sides": [
+        "server"
+      ],
+      "pinnedClassHashes": 6
+    }
+  ]
+}

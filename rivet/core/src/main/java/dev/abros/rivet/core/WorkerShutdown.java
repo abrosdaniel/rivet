@@ -7,6 +7,11 @@ import java.util.concurrent.TimeUnit;
 /** Two bounded phases, each sharing one deadline across all module workers. */
 public final class WorkerShutdown {
  private WorkerShutdown(){}
+ /** A completed wait or a cancelled future alone does not establish termination. */
+ public static boolean terminated(ExecutorService... workers){
+  for(var worker:workers)if(worker!=null&&!worker.isTerminated())return false;
+  return true;
+ }
  public static boolean stop(Duration grace,Duration forced,ExecutorService... workers){
   long graceNanos=grace.toNanos(),forcedNanos=forced.toNanos();
   if(graceNanos<0||forcedNanos<0)throw new IllegalArgumentException("Negative shutdown timeout");

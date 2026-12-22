@@ -1,0 +1,27 @@
+{
+  "format": 1,
+  "id": "pulse",
+  "name": "Импульс",
+  "author": "Rivet",
+  "duration": 8000,
+  "width": 10,
+  "height": 9,
+  "parameters": [
+    {
+      "id": "speed",
+      "label": "Скорость",
+      "type": "number",
+      "min": 0,
+      "max": 4,
+      "value": 1
+    },
+    {
+      "id": "spread",
+      "label": "Радиус",
+      "type": "number",
+      "min": 0.2,
+      "max": 1,
+      "value": 1
+    }
+  ]
+}

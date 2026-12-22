@@ -1,0 +1,7 @@
+dependencies {
+    implementation project(':feature-foundation')
+    implementation project(':feature-http')
+}
+ext.domainFiles = 'skins.CapeImage skins.MojangSkins skins.SkinImage skins.SkinLayout skins.SkinProfileLookup skins.SkinTransfers'
+ext.gameFiles = 'network.SkinWire client.SkinDecodeBudget client.SkinPipelineMetrics client.SkinTextureDecoder client.SkinWorkQueue'
+ext.domainTests = 'skins.SkinTransfersTest'

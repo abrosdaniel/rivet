@@ -9,7 +9,7 @@ public final class AdminDashboardView {
  public static JsonObject filter(JsonObject input,Access access){
   var out=new JsonObject();copy(input,out,List.of("kind","request"));
   if(access.reports())copy(input,out,List.of("openReports","unassignedReports","highReports","attentionReports"));
-  if(access.diagnostics())copy(input,out,List.of("databaseLatencyMs","databaseHealthy","latencyHistory","recentErrors","retention","storageQueue","readQueue"));
+  if(access.diagnostics())copy(input,out,List.of("databaseLatencyMs","databaseHealthy","databaseDetailsUnavailable","latencyHistory","recentErrors","retention","storageQueue","readQueue","queues","outbox","passwordWork","trade"));
   if(access.pack())copy(input,out,List.of("packReady","packStatus"));
   if(access.map())copy(input,out,List.of("pendingPublications","attentionPublications"));
   if(access.restart())copy(input,out,List.of("restartAt"));

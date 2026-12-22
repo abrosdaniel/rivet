@@ -10,7 +10,9 @@ import java.time.*;
 
 
 /** Paged server lists; response routing stays bound to the requesting screen. */
-final class FeatureListScreen extends ScrollScreen {
+final class FeatureListScreen extends ScrollScreen implements MenuView {
+    @Override public dev.abros.rivet.core.MenuViewLease.Topic menuTopic(){return new dev.abros.rivet.core.MenuViewLease.Topic(kind,"");}
+    @Override public void menuChanged(JsonObject hint){invalidate();}
     private final dev.abros.rivet.core.PagedMenuController controller;
     private JsonObject selectedPlayer;
     void leavePage(){controller.leave();ServerMenuClient.cancelReads(this);}

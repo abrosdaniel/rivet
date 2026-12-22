@@ -87,7 +87,7 @@ public final class TabLayoutHarness {
   var found=new boolean[1];component.visit((style,part)->{if(part.contains(text)&&style.getColor()!=null&&style.getColor().getValue()==colour&&style.isBold()==bold&&style.isItalic()==italic)found[0]=true;return Optional.empty();},net.minecraft.network.chat.Style.EMPTY);return found[0];
  }
  private static void check(boolean valid,String message){if(!valid)throw new IllegalStateException(message);}
- private static final class Preview extends Screen{
+ private static final class Preview extends Screen implements RivetUiScreen {
   final List<PlayerInfo> players=new ArrayList<>();final boolean scrolled;
   Preview(int count,boolean scrolled){super(Component.literal("TAB layout regression"));this.scrolled=scrolled;for(int i=0;i<count;i++)players.add(new PlayerInfo(new com.mojang.authlib.GameProfile(UUID.nameUUIDFromBytes(("tab-player-"+i).getBytes(java.nio.charset.StandardCharsets.UTF_8)),"LongPlayerName"+i),false){@Override public int getLatency(){return 10000;}});for(var player:players){var data=new com.google.gson.JsonObject();data.addProperty("prefix","<#9147FF>&l[Очень длинный префикс администратора]&r");data.addProperty("suffix","<#1E90FF>&oОчень длинный суффикс игрока&r");SocialClient.players.put(player.getProfile().getId(),data);}}
   @Override public void render(GuiGraphics graphics,int x,int y,float delta){RivetTab.draw(graphics,x,y,players);}

@@ -30,7 +30,7 @@ final class TradeAdminScreen extends ScrollScreen {
   var footer=workspace.footer();UiActions.command(UiActions.Command.BACK,new dev.abros.rivet.core.NativeLayout.Box(footer.right()-80,footer.y(),80,20),this::addRenderableWidget,this::onClose);
  }
  private void enableActions(){if(freeze!=null)freeze.active=!reason.isBlank()&&data.get("freeze").getAsBoolean();if(cancel!=null)cancel.active=!reason.isBlank()&&data.get("cancel").getAsBoolean();}
- @Override public void tick(){if(!ServerMenuClient.may("rivet.trade.view"))onClose();if(loading&&System.currentTimeMillis()-requestedAt>10000)loading=false;}
+ @Override public void tick(){if(!ServerMenuClient.may("rivet.trade.view")){minecraft.setScreen(new ServerMenuScreen(null,"admin"));return;}if(loading&&System.currentTimeMillis()-requestedAt>10000)loading=false;}
  @Override public void onClose(){if(!mode().equals("list"))TradeClient.command("rivet tradeadmin");else minecraft.setScreen(new ServerMenuScreen(null,"admin"));}
  @Override public void renderBackground(GuiGraphics g,int x,int y,float dt){workspace.draw(g);}
  @Override public void render(GuiGraphics g,int mx,int my,float dt){super.render(g,mx,my,dt);workspace.heading(g,font,id().isEmpty()?title:Component.literal(Json.str(data,"name")));var area=workspace.page();UiCanvas.text(g,font,UiKit.fit(font,id().isEmpty()?Client.text("trade.admin.title"):Json.str(data,"name"),Math.max(1,area.width()-100)),area.x()+100,area.y()+1,UiKit.text(),false);if(!mode().equals("list"))UiCanvas.text(g,font,UiKit.fit(font,TradeCard.created(data),Math.max(1,area.width()-100)),area.x()+100,area.y()+13,UiKit.muted(),false);

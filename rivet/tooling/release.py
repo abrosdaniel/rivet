@@ -83,9 +83,11 @@ def version(root):
     return values[0]
 
 
-def package(root, artifact, output):
+def package(root, artifact, output, provenance=None):
     number = version(root)
     name = f"rivet-{number}-mc1.21.1-neoforge.jar"
+    if provenance is not None and provenance.get('artifact') != name:
+        raise ValueError('Recorded artifact is not the requested release bundle')
     jars = list(artifact.rglob(name))
     if len(jars) != 1:
         raise ValueError(f"Expected exactly one tested {name}, found {len(jars)}")
@@ -98,6 +100,11 @@ def package(root, artifact, output):
             raise ValueError("Invalid bundled protocol versions")
     output.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(jars[0], output / name)
+    if provenance is not None:
+        with (output / name).open('rb') as stream:
+            copied = hashlib.file_digest(stream, 'sha256').hexdigest()
+        if copied != provenance.get('sha256') or (output / name).stat().st_size != provenance.get('bytes'):
+            raise ValueError('Copied release bundle differs from the verified build')
     repository = os.environ.get("GITHUB_REPOSITORY", "abrosdaniel/rivet")
     neo = re.search(r"^neoVersion=(.+)$", (root / "gradle.properties").read_text(), re.M)
     if neo is None:
@@ -122,7 +129,7 @@ def validate_protocol_change(current, previous):
             raise ValueError("Network protocols changed within the same A. Increase the major version A before publishing.")
 
 
-def publish(root, artifact, output, signed_updates=False):
+def publish(root, artifact, output, signed_updates=False, provenance=None):
     number = version(root)
     tag = "v" + number
     repository = os.environ["GITHUB_REPOSITORY"]
@@ -133,7 +140,7 @@ def publish(root, artifact, output, signed_updates=False):
     existing = next((r for r in available if r["tag_name"] == tag), None)
     if existing and not existing["draft"]:
         if signed_updates:
-            package(root, artifact, output)
+            package(root, artifact, output, provenance)
             published = json.loads(run("gh", "release", "download", tag, "--repo", repository, "--pattern", "core.json", "--output", "-"))
             if published != json.loads((output / "core.json").read_text()):
                 raise ValueError("Published release differs from the tested bundle; refusing mirror replacement")
@@ -152,7 +159,7 @@ def publish(root, artifact, output, signed_updates=False):
     notes = root / "rivet/RELEASE_NOTES.md"
     if not notes.is_file() or not notes.read_text(encoding="utf-8").strip():
         raise ValueError("Fill rivet/RELEASE_NOTES.md before publishing")
-    files = package(root, artifact, output)
+    files = package(root, artifact, output, provenance)
     if signed_updates:
         from update_catalog import signed_release
         files.append(signed_release(root, output))
@@ -193,12 +200,19 @@ def main():
     parser.add_argument("--output", type=Path, default=Path("dist"))
     parser.add_argument("--publish", action="store_true")
     parser.add_argument("--signed-updates", action="store_true")
+    parser.add_argument("--require-provenance", action="store_true",
+                        help="Verify the recorded build inputs, CI run and artifact bytes before publication")
     args = parser.parse_args()
     root = Path.cwd()
+    provenance = None
+    if args.require_provenance:
+        from build_provenance import verify
+        provenance = verify(root, args.artifact, os.environ.get("RIVET_TEST_RUN"),
+                            f"rivet-{version(root)}-mc1.21.1-neoforge.jar")
     if args.publish:
-        publish(root, args.artifact, args.output, args.signed_updates)
+        publish(root, args.artifact, args.output, args.signed_updates, provenance)
     else:
-        package(root, args.artifact, args.output)
+        package(root, args.artifact, args.output, provenance)
 
 
 if __name__ == "__main__":

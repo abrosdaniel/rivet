@@ -87,11 +87,24 @@ public final class EnvelopeBindings {
   return CAPABILITY.call(()->{Object data=entries(known).get(player.getScoreboardName());return data==null||((GameProfile)access.profile.invoke(data)).getId().equals(player.getUUID());},()->false);
  }
  public static Optional<?> serviceAddress(Object service,Object address){return CAPABILITY.call(()->defaultAddress(access.players.invoke(service),address),Optional::empty);}
- public static void stop(){generation++;server=null;ready=busy=journalDirty=false;next=0;legacy.clear();conflicts.clear();if(io!=null)io.shutdownNow();io=null;access=null;CAPABILITY.reset();}
+ public static String storageState(){return io==null||io.isTerminated()?"STOPPED":io.isShutdown()?"STOPPING":"RUNNING";}
+ public static void stop(){
+  generation++;server=null;ready=busy=journalDirty=resolving=false;next=0;legacy.clear();conflicts.clear();
+  // A cancelled future does not prove the filesystem write stopped. Keep the
+  // owner until termination, or an old journal write could replace a new one.
+  if(io!=null){
+   if(WorkerShutdown.stop(java.time.Duration.ofSeconds(2),java.time.Duration.ofSeconds(1),io))io=null;
+   else com.mojang.logging.LogUtils.getLogger().warn("Rivet Envelope storage worker still stopping; next owner cannot start");
+  }
+  access=null;CAPABILITY.reset();
+ }
  /** Startup-only read, completed before Envelope begins ticking deliveries. */
  public static void start(MinecraftServer current){
-  if(!CAPABILITY.available())return;if(io!=null)io.shutdownNow();server=current;generation++;ready=busy=journalDirty=false;legacy.clear();conflicts.clear();next=0;
-  io=Executors.newSingleThreadExecutor(r->{var t=new Thread(r,"Rivet Envelope storage");t.setDaemon(true);return t;});
+  if(io!=null&&!io.isTerminated()){
+   CAPABILITY.call(()->{throw new OptionalIntegration.NotReadyException("Previous Envelope storage owner is still stopping");},()->false);return;
+  }
+  if(!CAPABILITY.available())return;server=current;generation++;ready=busy=journalDirty=resolving=false;legacy.clear();conflicts.clear();next=0;
+  io=new ThreadPoolExecutor(1,1,0,TimeUnit.MILLISECONDS,new ArrayBlockingQueue<>(1),r->{var t=new Thread(r,"Rivet Envelope storage");t.setDaemon(true);return t;},new ThreadPoolExecutor.AbortPolicy());
   CAPABILITY.call(()->{Path path=file();if(Files.exists(path)){if(Files.size(path)>4*1024*1024)throw new IllegalStateException("Envelope identity journal too large");Json.parse(Files.readString(path)).entrySet().forEach(entry->legacy.put(entry.getKey(),UUID.fromString(entry.getValue().getAsString())));}ready=true;return true;},()->false);
  }
  public static void tick(MinecraftServer current){
@@ -120,13 +133,14 @@ public final class EnvelopeBindings {
   var journal=new JsonObject();legacy.forEach((name,id)->journal.addProperty(name,id.toString()));
   CompoundTag backup=changes.isEmpty()?null:((SavedData)known).save(new CompoundTag(),current.registryAccess()).copy();
   Path path=file();long epoch=generation;busy=true;
-  io.execute(()->{try{
+  try{io.execute(()->{try{
    Files.createDirectories(path.getParent());if(backup!=null){Path backups=path.getParent().resolve("envelope-backups");Files.createDirectories(backups);NbtIo.writeCompressed(backup,backups.resolve(System.currentTimeMillis()+"-"+UUID.randomUUID()+".nbt"));}
    Json.write(path,journal);
    current.execute(()->{if(epoch!=generation||server!=current)return;journalDirty=false;try{
     for(var change:changes){if(entries.get(change.from)!=change.previous||entries.containsKey(change.to))continue;var profile=(GameProfile)access.profile.invoke(change.previous);if(api.byId(profile.getId()).map(IntegrationApi.Player::name).filter(change.to::equals).isEmpty())continue;entries.remove(change.from);entries.put(change.to,change.replacement);((SavedData)known).setDirty();}
-   }catch(Exception failure){com.mojang.logging.LogUtils.getLogger().error("Cannot apply Envelope identity migration; original records retained",failure);}finally{busy=false;}});
-  }catch(Exception failure){com.mojang.logging.LogUtils.getLogger().error("Cannot persist Envelope identity migration; original records retained",failure);current.execute(()->{if(epoch==generation)busy=false;});}});
+   }catch(Exception failure){com.mojang.logging.LogUtils.getLogger().error("Cannot apply Envelope identity migration; original records retained ({})",failure.getClass().getSimpleName());}finally{busy=false;}});
+  }catch(Exception|LinkageError failure){com.mojang.logging.LogUtils.getLogger().error("Cannot persist Envelope identity migration; original records retained ({})",failure.getClass().getSimpleName());current.execute(()->{if(epoch==generation&&server==current)busy=false;});}});}
+  catch(RejectedExecutionException rejected){busy=false;throw rejected;}
  }
  private EnvelopeBindings(){}
 }

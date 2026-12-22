@@ -7,6 +7,7 @@ from pathlib import Path
 import platform
 import shutil
 import subprocess
+import time
 
 TOKEN = '@RIVET_RUNTIME@'
 PARTS = ('mod/classes/java/main', 'mod/resources/main', 'mod/classes/java/uiHarness',
@@ -33,7 +34,40 @@ def revision(root):
     return subprocess.check_output(['git', '-C', str(root), 'rev-parse', 'HEAD'], text=True).strip()
 
 
+def runtime_inputs(root):
+    """A local dirty tree is not identified by HEAD; include new and deleted build inputs."""
+    names = subprocess.check_output(['git', '-C', str(root), 'ls-files', '-z',
+                                    '--cached', '--others', '--exclude-standard']).split(b'\0')
+    digest = hashlib.sha256()
+    for name in sorted(set(names) - {b''}):
+        relative = Path(os.fsdecode(name))
+        if not (relative.parts[0] in ('gradle', 'licenses')
+                or relative.as_posix() == 'rivet/tooling/architecture-policy.json'
+                or relative.name in ('build.gradle', 'settings.gradle', 'gradle.properties', 'gradlew', 'gradlew.bat', 'LICENSE')
+                or relative.suffix == '.lockfile'
+                or relative.parts[0] == 'rivet' and 'tooling' not in relative.parts and (len(relative.parts) == 2 or 'src' in relative.parts)):
+            continue
+        path = root / relative
+        digest.update(name + b'\0')
+        if path.is_symlink():
+            digest.update(b'link\0' + os.fsencode(os.readlink(path)))
+        elif path.is_file():
+            with path.open('rb') as stream:
+                digest.update(hashlib.file_digest(stream, 'sha256').digest())
+        else:
+            digest.update(b'missing')
+    return digest.hexdigest()
+
+
+def identity(root):
+    return dict(schema=2, commit=revision(root), inputs=runtime_inputs(root),
+                system=platform.system(), machine=platform.machine())
+
+
 def export(root, work, target):
+    expected = json.loads((work / 'build-inputs.json').read_text())
+    if identity(root) != expected:
+        raise ValueError('Build inputs changed after preparation; rebuild before exporting the runtime')
     if target.exists():
         raise ValueError('Runtime export requires a new directory')
     target.mkdir(parents=True)
@@ -62,7 +96,8 @@ def export(root, work, target):
             if not (target / source.relative_to(work)).exists():
                 raise ValueError('Missing exported runtime dependency: ' + value)
             continue
-        digest = hashlib.sha256(source.read_bytes()).hexdigest()
+        with source.open('rb') as stream:
+            digest = hashlib.file_digest(stream, 'sha256').hexdigest()
         relative = Path('dependencies') / digest / source.name
         destination = target / relative
         destination.parent.mkdir(parents=True, exist_ok=True)
@@ -87,14 +122,16 @@ def export(root, work, target):
         for old, new in sorted(replacements.items(), key=lambda pair: -len(pair[0])):
             text = text.replace(old, new)
         (out / source.name).write_text(text)
-    (target / 'runtime.json').write_text(json.dumps(dict(commit=revision(root), system=platform.system(), machine=platform.machine())))
+    if identity(root) != expected:
+        raise ValueError('Build inputs changed during runtime export')
+    (target / 'runtime.json').write_text(json.dumps(expected))
 
 
 def restore(root, source, work):
     manifest = json.loads((source / 'runtime.json').read_text())
-    expected = dict(commit=revision(root), system=platform.system(), machine=platform.machine())
+    expected = identity(root)
     if manifest != expected:
-        raise ValueError('Prepared runtime does not match this commit/platform')
+        raise ValueError('Prepared runtime does not match this commit/platform/build inputs')
     # Per-suite classes and run arguments, shared immutable libraries/assets.
     shutil.copytree(source / 'build', work / 'build', dirs_exist_ok=True)
     for path in (work / 'build/mod/moddev').iterdir():
@@ -109,19 +146,32 @@ def restore(root, source, work):
             path.write_text(text)
 
 
-def build_or_restore(root, work, init, server_only=False):
+def build_or_restore(root, work, init, server_only=False, extra_tasks=()):
     prepared = os.environ.get('RIVET_TEST_RUNTIME')
     if prepared:
+        if extra_tasks:
+            raise ValueError('Verification/export must build its own runtime, not reuse another artifact')
         restore(root, Path(prepared).resolve(), work)
         (work / 'prepare.log').write_text('Using commit-bound prepared runtime\n')
         return
     tasks = [':mod:classes', ':mod:compileUiHarnessJava', ':mod:prepareServerRun']
     if not server_only:
         tasks.append(':mod:prepareClientRun')
-    with (work / 'prepare.log').open('w') as log:
-        subprocess.run([str(root / 'gradlew'), '-I', str(init), '--project-cache-dir', str(work / 'gradle'),
-                        '-PrivetUiHarness', *tasks, '--no-daemon', '--console=plain'], cwd=root,
-                       stdout=log, stderr=subprocess.STDOUT, check=True, timeout=900)
+    tasks.extend(extra_tasks)
+    expected = identity(root)
+    started, status = time.monotonic(), 'failed'
+    try:
+        with (work / 'prepare.log').open('w') as log:
+            subprocess.run([str(root / 'gradlew'), '-I', str(init), '--project-cache-dir', str(work / 'gradle'),
+                            '-PrivetUiHarness', *tasks, '--no-daemon', '--console=plain'], cwd=root,
+                           stdout=log, stderr=subprocess.STDOUT, check=True, timeout=1800 if 'build' in tasks else 900)
+        if identity(root) != expected:
+            raise ValueError('Build inputs changed during preparation; rebuild before using the runtime')
+        (work / 'build-inputs.json').write_text(json.dumps(expected))
+        status = 'success'
+    finally:
+        (work / 'prepare-metrics.json').write_text(json.dumps(dict(schema=1, mode='build',
+            seconds=time.monotonic() - started, status=status, gradleInvocations=1, tasks=tasks)) + '\n')
 
 
 def main():
@@ -129,18 +179,20 @@ def main():
     parser.add_argument('action', choices=['prepare', 'export', 'restore'])
     parser.add_argument('work', type=Path)
     parser.add_argument('runtime', type=Path)
+    parser.add_argument('--verify', action='store_true', help='Build, test and prepare in one Gradle invocation')
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[2]
     work, runtime = args.work.resolve(), args.runtime.resolve()
+    if args.verify and args.action != 'prepare':
+        parser.error('--verify is only valid for prepare')
     if args.action == 'restore':
         restore(root, runtime, work)
         return
     if args.action == 'prepare':
         from map_network import prepare
         init = prepare(root, work, 5432, 'rivet_test', 25579)
-        build_or_restore(root, work, init)
-        subprocess.run([str(root / 'gradlew'), '-I', str(init), '-PrivetUiHarness',
-                        ':mod:compatibilityTestJar', '--no-daemon'], cwd=root, check=True)
+        tasks = [':mod:compatibilityTestJar'] + (['build'] if args.verify else [])
+        build_or_restore(root, work, init, extra_tasks=tasks)
     export(root, work, runtime)
 
 

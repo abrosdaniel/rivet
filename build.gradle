@@ -1,4 +1,5 @@
 plugins { id 'base' }
+apply from: 'gradle/dependency-policy.gradle'
 allprojects {
     group = 'dev.abros.rivet'
     version = rootProject.property('rivetVersion')
@@ -28,5 +29,7 @@ subprojects {
         testImplementation 'org.junit.jupiter:junit-jupiter'
         testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
     }
-    tasks.withType(Test).configureEach { useJUnitPlatform(); testLogging { events "failed"; exceptionFormat "full" } }
+    tasks.withType(Test).configureEach { useJUnitPlatform(); testLogging { events "failed"; exceptionFormat = "full" } }
 }
+apply from: 'gradle/compiled-architecture.gradle'
+apply from: 'gradle/features.gradle'

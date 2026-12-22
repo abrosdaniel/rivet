@@ -1,0 +1,14 @@
+{
+  "format": 1,
+  "id": "eclipse",
+  "name": "Eclipse",
+  "author": "Rivet",
+  "duration": 12000,
+  "width": 15,
+  "height": 15,
+  "parameters": [
+    {"id":"speed","label":"Скорость","type":"number","min":0,"max":3,"value":1},
+    {"id":"rim","label":"Корона","type":"color","value":16753460},
+    {"id":"dust","label":"Звёзды","type":"bool","value":1}
+  ]
+}

@@ -105,5 +105,6 @@ var model=materials==null||ids[i]==0?java.util.Optional.<dev.abros.rivet.api.Ter
   }
   var result=textured.image();if(topDown)for(int z=0;z<256;z++)for(int x=0;x<256;x++)if(!settings.visible(tile.dimension(),tile.x()*16+x/16,tile.z()*16+z/16))result.setRGB(x,z,0);return result;
  }
+ public boolean terminated(){return worker.isTerminated()&&tiles.terminated();}
  @Override public void close(){closed=true;for(var f:pending)f.completeExceptionally(new ApiException(ApiException.Code.UNAVAILABLE,"Renderer stopped"));worker.shutdownNow();WorkerShutdown.stop(java.time.Duration.ZERO,java.time.Duration.ofSeconds(3),worker);tiles.close();}
 }

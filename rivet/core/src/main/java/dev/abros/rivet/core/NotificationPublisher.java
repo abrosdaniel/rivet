@@ -130,6 +130,8 @@ public final class NotificationPublisher implements AutoCloseable {
     }
 
     /** Accepted in-flight writes may finish; queued calls are rejected and saved history is retained. */
+    public boolean terminated() { return worker.isTerminated(); }
+
     public void close() {
         synchronized (this) {
             if (closed) return;

@@ -1,0 +1,15 @@
+float t=time*speed;
+float cycle=fract(t*.48);
+float radius=.12+.76*spread*(1.0-pow(1.0-cycle,2.4));
+float r=length(p);
+vec2 dir=p/max(.002,r);
+float flow=cloud(dir*5.0+vec2(t*.3,r*4.0-t));
+float wavelet=cloud(dir*14.0+vec2(t,-t*.5)+flow*2.0);
+float d=r-radius+.11*(flow-.5)+.043*(wavelet-.5);
+float ring=exp(-abs(d)/(.009+px));
+float trail=exp(-abs(d+.052)*12.0)*smoothstep(.18,.83,wavelet);
+float shine=pow(max(0.0,flow),3.0)*2.1;
+float halo=exp(-r*5.0)*(1.0-smoothstep(.0,.42,cycle));
+vec3 rgb=hue*(.72+trail*.45)+vec3(.9,.83,.62)*ring+shine*vec3(.6,.4,.22);
+float a=clamp(ring*1.25+trail*.78+halo,.0,1.0);
+return vec4(rgb,a*(1.0-smoothstep(.48,1.0,cycle))*(1.0-smoothstep(.91,1.0,r)));

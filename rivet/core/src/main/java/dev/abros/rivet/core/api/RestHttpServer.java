@@ -121,6 +121,7 @@ public final class RestHttpServer implements AutoCloseable {
         }
     }
     private static void closeSocket(Socket socket){try{socket.close();}catch(IOException ignored){}}
+    public boolean terminated(){return WorkerShutdown.terminated(acceptor,workers,deadlines);}
     private void closeListener(){active=false;if(listener!=null)try{listener.close();}catch(IOException ignored){}}
     @Override public void close(){
         closeListener();for(var client:clients)client.cancel(true);

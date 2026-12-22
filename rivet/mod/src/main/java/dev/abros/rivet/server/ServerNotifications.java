@@ -41,7 +41,7 @@ final class ServerNotifications {
     static boolean available(){return publisher!=null;}
     static void stop() {
         var previous=publisher;publisher=null;store=null;
-        if(previous!=null)previous.close();maintenance=null;
+        if(previous!=null){ModuleWorkers.retain(previous,previous::terminated);previous.close();}maintenance=null;
     }
     private ServerNotifications(){}
 }

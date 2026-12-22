@@ -125,7 +125,7 @@ class NotificationStorePostgresTest {
             return null;
         });
         var policy = ServerSettings.parse(FeatureModulesTest.disabled("events", "tasks", "storage", "board", "polls", "ideas")).modules();
-        var disabled = new CommunityStore(database, CommunityStore.defaults(), TaskLimits.defaults(), policy);
+        var disabled = new CommunityStore(database, CommunityStore.defaults(), policy);
         var actor = new CommunityStore.Actor(owner, "Owner", true, true);
         var list = Json.parse("{\"section\":\"notifications\",\"op\":\"list\"}");
         var entries = disabled.request(actor, list).getAsJsonArray("entries");

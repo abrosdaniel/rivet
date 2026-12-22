@@ -6,7 +6,7 @@ import net.minecraft.client.gui.components.*;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 import java.util.List;
-final class PrivacyScreen extends Screen implements CommunityScreen.Receiver {
+final class PrivacyScreen extends Screen implements CommunityScreen.Receiver, RivetUiScreen {
  private final Screen parent;private String mode="public",notice="";private boolean statistics=true,loaded,busy;private final RequestSession session=new RequestSession();
  PrivacyScreen(Screen parent){super(Client.tr("ui.profile_visibility_4e183428"));this.parent=parent;}
  private int top(){return UiDialog.top(height,200);}private int bottom(){return height-top();}private int w(){return Math.min(380,width-32);}private int x(){return (width-w())/2;}

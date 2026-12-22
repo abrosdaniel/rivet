@@ -11,10 +11,10 @@ import java.util.*;
 import java.util.concurrent.*;
 
 final class ServerCommands {
- static final List<String> RIGHTS=List.of("rivet.stats.edit","rivet.stats.view","rivet.announce","rivet.maintenance","rivet.restart","rivet.reports","rivet.diagnostics","rivet.trade.view","rivet.trade.freeze","rivet.trade.cancel");
+ static final List<String> RIGHTS=List.of("rivet.studio.access","rivet.studio.create","rivet.studio.edit","rivet.studio.preview","rivet.studio.direct","rivet.studio.execute","rivet.studio.assets","rivet.studio.cameras","rivet.stats.edit","rivet.stats.view","rivet.announce","rivet.maintenance","rivet.restart","rivet.reports","rivet.diagnostics","rivet.trade.view","rivet.trade.freeze","rivet.trade.cancel");
  static boolean allowed(CommandSourceStack s,String right){return s.getEntity() instanceof ServerPlayer p?allowed(p,right):s.getEntity()==null&&s.hasPermission(4);}
  static boolean allowed(ServerPlayer p,String right){if(!p.connection.getConnection().isConnected()||!AuthServer.authenticated(p))return false;if(p.hasPermissions(2))return true;if(!ServerIntegration.luckPermsEnabled())return false;var caps=ServerPermissions.profile(p).getAsJsonObject("capabilities");return caps.has("rivet.admin")&&caps.get("rivet.admin").getAsBoolean()||caps.has(right)&&caps.get(right).getAsBoolean();}
- static boolean staff(ServerPlayer p){return ServerFeatures.admin(p)||RIGHTS.stream().filter(k->!k.startsWith("rivet.stats.")).anyMatch(k->allowed(p,k));}
+ static boolean staff(ServerPlayer p){return ServerFeatures.admin(p)||RIGHTS.stream().filter(k->MenuAccess.staffRight(k,ServerDatabase.settings().modules()::enabled)).anyMatch(k->allowed(p,k));}
  static void reply(CommandSourceStack s,String text){s.sendSuccess(()->Component.literal(text),false);}
  static void error(CommandSourceStack s,Exception ex){try(var locale=Messages.locale(s.getEntity() instanceof ServerPlayer player?player.clientInformation().language():"ru_ru")){errorLocalized(s,ex);}}
  static void errorLocalized(CommandSourceStack s,Exception ex){s.sendFailure(Component.literal(ex instanceof IllegalArgumentException?ex.getMessage():dev.abros.rivet.core.Messages.text("rivet.core.could_not_perform_the_action_check_dfd9dd25")));if(!(ex instanceof IllegalArgumentException))com.mojang.logging.LogUtils.getLogger().warn("Rivet command failed ({})",ex.getClass().getSimpleName());}
@@ -24,6 +24,7 @@ final class ServerCommands {
  }
  static void register(com.mojang.brigadier.CommandDispatcher<CommandSourceStack> dispatcher){
   var root=Commands.literal("rivet");
+  ServerStudio.commands(root);
   root.then(Commands.literal("help").executes(c->help(c.getSource(),""))
    .then(Commands.argument("section",StringArgumentType.word()).suggests((c,b)->SharedSuggestionProvider.suggest(sections(c.getSource()),b)).executes(c->help(c.getSource(),StringArgumentType.getString(c,"section")))));
   var stats=Commands.literal("stats").requires(s->allowed(s,"rivet.stats.view")||allowed(s,"rivet.stats.edit"));
@@ -53,7 +54,11 @@ final class ServerCommands {
    }catch(Exception ex){source.getServer().execute(Messages.capture(()->error(source,ex)));}});return 1;
   }catch(Exception ex){error(source,ex);return 0;}
  }
- private static List<String> sections(CommandSourceStack s){var out=new ArrayList<String>();out.add("menu");if(access(s,false))out.add("stats");for(String key:List.of("announce","maintenance","restart","reports","diagnostics"))if(allowed(s,"rivet."+key))out.add(key);if(AuthServer.enabled()&&(s.getEntity()==null&&s.hasPermission(4)||s.getEntity() instanceof ServerPlayer p&&AuthServer.mayReset(p)||AuthServer.mayRename(s)))out.add("auth");return out;}
+ static boolean available(CommandSourceStack source,String key){
+  String right="rivet."+key;
+  return MenuAccess.enabled(right,ServerDatabase.settings().modules()::enabled) && allowed(source,right);
+ }
+ private static List<String> sections(CommandSourceStack s){var out=new ArrayList<String>();out.add("menu");if(s.getEntity() instanceof ServerPlayer && ServerDatabase.settings().flag("studio.enabled") && allowed(s,"rivet.studio.access"))out.add("studio");if(access(s,false))out.add("stats");for(String key:List.of("announce","maintenance","restart","reports","diagnostics"))if(available(s,key))out.add(key);if(AuthServer.enabled()&&(s.getEntity()==null&&s.hasPermission(4)||s.getEntity() instanceof ServerPlayer p&&AuthServer.mayReset(p)||AuthServer.mayRename(s)))out.add("auth");return out;}
  private static int help(CommandSourceStack s,String section){try(var locale=Messages.locale(s.getEntity() instanceof ServerPlayer player?player.clientInformation().language():"ru_ru")){return helpLocalized(s,section);}}
  private static int helpLocalized(CommandSourceStack s,String section){var available=sections(s);if(!section.isEmpty()&&!available.contains(section)){s.sendFailure(Component.translatable("rivet.core.section_unavailable_rivet_help_738432bc"));return 0;}
   var lines=new ArrayList<String>();for(String key:available){if(!section.isEmpty()&&!section.equals(key))continue;lines.add(switch(key){
@@ -62,7 +67,8 @@ final class ServerCommands {
    case "maintenance" -> dev.abros.rivet.core.Messages.text("rivet.core.rivet_maintenance_on_minutes_reason_0_5323986d");
    case "restart" -> dev.abros.rivet.core.Messages.text("rivet.core.rivet_restart_seconds_reason_rivet_restart_b86ecdf4");
    case "reports" -> dev.abros.rivet.core.Messages.text("rivet.core.rivet_reports_reports_c8ce6def");
-   case "diagnostics" -> "/rivet status · /rivet project status";
+   case "studio" -> "/rivet studio · /rivet studio reset · /rivet studio take";
+   case "diagnostics" -> "/rivet status · /rivet status export · /rivet project status";
    case "auth" -> (AuthServer.mayRename(s)?"/rivet auth rename <player> <newName>\n":"")+dev.abros.rivet.core.Messages.text("rivet.core.rivet_auth_reset_player_24808553")+(s.getEntity()==null?dev.abros.rivet.core.Messages.text("rivet.core.rivet_auth_reserve_block_unblock_player_06752364"):"");
    default -> dev.abros.rivet.core.Messages.text("rivet.core.rivet_server_menu_rivet_help_section_d8a52605");});}reply(s,String.join("\n\n",lines));return 1;
  }

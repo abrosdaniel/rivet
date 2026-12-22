@@ -8,6 +8,10 @@ public final class MenuChangeBatch {
  public static List<JsonObject> hints(JsonArray events,String recipient,String section,String target){
   return hints(events,recipient,topic->section.equals(topic)||section.equals("home")&&Set.of("home","groups","players").contains(topic),target);
  }
+ /** Reports are staff-only even when a stale or forged subscription names that topic. */
+ public static List<JsonObject> hints(JsonArray events,String recipient,String section,String target,boolean reports){
+  return hints(events,recipient,topic->(!topic.equals("reports")||reports)&&(section.equals(topic)||section.equals("home")&&(Set.of("home","groups","players").contains(topic)||reports&&topic.equals("reports"))),target);
+ }
  public static List<JsonObject> hudHints(JsonArray events,String recipient){
   return hints(events,recipient,Set.of("home","groups","notifications")::contains,"");
  }

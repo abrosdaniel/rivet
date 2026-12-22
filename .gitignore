@@ -2,6 +2,7 @@
 **/build/
 **/run/
 **/runs/
+/logs/
 .idea/
 *.iml
 .DS_Store

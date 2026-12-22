@@ -4,7 +4,7 @@ import dev.abros.rivet.core.Json;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.*;
 import net.minecraft.client.gui.screens.*;
-final class ReportDetailScreen extends Screen implements CommunityScreen.Receiver {
+final class ReportDetailScreen extends Screen implements CommunityScreen.Receiver, RivetUiScreen {
     private final TextDraft draft;private final Screen parent;private final JsonObject report;private final boolean editable;private final ContentPane pane=new ContentPane();private MultiLineEditBox reply;private Button sendButton,statusButton,manageButton;private boolean resolved,busy;private String status="";private final dev.abros.rivet.core.RequestSession session=new dev.abros.rivet.core.RequestSession();private JsonObject attempted;
     ReportDetailScreen(Screen parent,JsonObject report,boolean editable){super(Client.tr("ui.player_report_7d86043d"));this.parent=parent;this.report=report;this.draft=new TextDraft("report-reply:"+Json.str(report,"id"));this.editable=editable;resolved=Json.opt(report,"status","open").equals("resolved");attempted=draft.pending();if(!draft.pendingReadable)status=Client.text("ui.could_not_restore_the_pending_submission_3b3a7f68");if(attempted!=null)resolved=attempted.get("resolved").getAsBoolean();}
     void updateReport(JsonObject value){for(var entry:value.entrySet())report.add(entry.getKey(),entry.getValue().deepCopy());}

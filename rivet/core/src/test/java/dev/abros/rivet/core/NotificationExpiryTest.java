@@ -68,7 +68,7 @@ class NotificationExpiryTest {
         db.transaction(()->{
             try(var q=db.connection().createStatement()) {
                 q.execute("ALTER TABLE notices DROP COLUMN expires_at CASCADE");
-                q.execute("DROP TABLE auth_backup_codes,auth_factors");q.execute("ALTER TABLE skin_profiles DROP COLUMN undo_active,DROP COLUMN undo_slim,DROP COLUMN undo_available");q.execute("DELETE FROM schema_versions WHERE version>=10");
+                q.execute("DROP TABLE auth_backup_codes,auth_factors");q.execute("ALTER TABLE skin_profiles DROP COLUMN undo_active,DROP COLUMN undo_slim,DROP COLUMN undo_available");q.execute("DROP INDEX community_events_delivered_expiry");q.execute("DELETE FROM schema_versions WHERE version>=10");
                 q.execute("INSERT INTO notices(recipient,body,read) VALUES('legacy','{\"title\":\"Saved\"}',1)");
             }
             DatabaseMigrations.apply(db);DatabaseMigrations.apply(db);

@@ -11,7 +11,7 @@ public final class UiTheme {
  private static final ThreadLocal<Screen> RENDER_SCREEN=new ThreadLocal<>();
  static void rendering(Screen screen,Runnable render){Screen previous=RENDER_SCREEN.get();RENDER_SCREEN.set(screen);try{render.run();}finally{if(previous==null)RENDER_SCREEN.remove();else RENDER_SCREEN.set(previous);}}
  public static boolean stylesButtons(Screen s,net.minecraft.client.gui.components.AbstractButton widget){if(widget instanceof CoreVersionButton)return false;if(RENDER_SCREEN.get()!=null)s=RENDER_SCREEN.get();return s instanceof TradeScreen trade?trade.rivetStyle():owns(s);}
- public static boolean owns(Screen s){return s!=null&&!(s instanceof TradeScreen)&&s.getClass().getPackageName().equals("dev.abros.rivet.client");}
+ public static boolean owns(Screen s){return s instanceof RivetUiScreen;}
  static boolean keyboardFocus(AbstractWidget w){return w.active&&w.visible&&w.isFocused()&&Minecraft.getInstance().getLastInputType().isKeyboard()&&(RENDER_SCREEN.get()==null||RENDER_SCREEN.get()==Minecraft.getInstance().screen);}
  static boolean highlighted(AbstractWidget w){return w.active&&w.visible&&(w.isHovered()||keyboardFocus(w));}
  static float hover(AbstractWidget w){float target=highlighted(w)?1:0;if(!AccessibilityScreen.animations())return target;long now=System.nanoTime();var state=motion.get(w);if(state==null){motion.put(w,new HoverState(target,now));return target;}float elapsed=Math.min(.1f,Math.max(0,(now-state.at)/1000000000f));state.at=now;float blend=1-(float)Math.exp(-elapsed*4600/AccessibilityScreen.motionMillis());state.value+=(target-state.value)*blend;if(Math.abs(target-state.value)<.002f)state.value=target;return state.value;}

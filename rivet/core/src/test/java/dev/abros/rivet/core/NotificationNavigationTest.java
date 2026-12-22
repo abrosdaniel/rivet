@@ -19,6 +19,20 @@ class NotificationNavigationTest {
         var create=Json.parse("{\"section\":\"groups\",\"op\":\"create\",\"title\":\"Team\",\"description\":\"Description\",\"type\":\"Команда\"}");
         return UUID.fromString(Json.str(store.request(owner,create).getAsJsonObject("detail"),"id"));
     }
+    @Test void quickActionAcceptsOwnedGroupInvitationButNeverRevivesAnEvent() throws Exception {
+        var db=TestDatabase.database(root);var store=new CommunityStore(db,CommunityStore.defaults());
+        var owner=new CommunityStore.Actor(UUID.randomUUID().toString(),"Owner",false,false);
+        var reader=new CommunityStore.Actor(UUID.randomUUID().toString(),"Reader",false,false);store.seen(owner);store.seen(reader);
+        UUID group=group(store,owner);var invite=Json.parse("{\"section\":\"groups\",\"op\":\"invite\"}");invite.addProperty("id",group.toString());invite.addProperty("target",reader.id());store.request(owner,invite);
+        long id=db.communityTransaction(()->{try(var q=db.connection().prepareStatement("SELECT id FROM notices WHERE recipient=? AND body->>'event'='invite'")){q.setString(1,reader.id());try(var rows=q.executeQuery()){assertTrue(rows.next());return rows.getLong(1);}}});
+        var action=request("noticeAction",id,0);assertThrows(CommunityFailure.class,()->store.request(owner,action));
+        assertTrue(store.request(reader,action).get("noticeActionApplied").getAsBoolean());
+        assertTrue(store.chatMembers(group.toString(),owner.id()).contains(reader.id()));assertEquals(0,store.unread(reader.id()));
+        var archived=Json.parse("{\"section\":\"events\",\"event\":\"plusEventInvite\",\"title\":\"Historical invitation\"}");archived.addProperty("target",UUID.randomUUID().toString());
+        long old=db.communityTransaction(()->new NotificationStore(db).append(reader.id(),archived));
+        assertEquals(CommunityFailure.Code.UNAVAILABLE,assertThrows(CommunityFailure.class,()->store.request(reader,request("noticeAction",old,0))).code());
+        assertEquals(1,store.unread(reader.id()));assertEquals("Historical invitation",Json.str(db.communityTransaction(()->new NotificationStore(db).owned(reader.id(),old)),"title"));
+    }
     @Test void freshOpenAndNavigationRejectForeignStaleExpiredAndDisabledTargets() throws Exception {
         var db=TestDatabase.database(root);var store=new CommunityStore(db,CommunityStore.defaults());
         var actor=new CommunityStore.Actor(UUID.randomUUID().toString(),"Reader",false,false);
@@ -46,7 +60,7 @@ class NotificationNavigationTest {
             db.transaction(()->{try(var q=db.connection().prepareStatement("SELECT count(*) FROM community_relations WHERE document=? AND actor=? AND kind='members'")) {
                 q.setString(1,group.toString());q.setString(2,actor.id());try(var rows=q.executeQuery()){rows.next();assertEquals(0,rows.getInt(1));}
             }return null;});
-            var disabled=new CommunityStore(db,CommunityStore.defaults(),TaskLimits.defaults(),ServerSettings.parse(FeatureModulesTest.disabled("groups")).modules());
+            var disabled=new CommunityStore(db,CommunityStore.defaults(),ServerSettings.parse(FeatureModulesTest.disabled("groups")).modules());
             assertThrows(CommunityFailure.class,()->disabled.request(actor,navigate));
             db.transaction(()->{try(var q=db.connection().prepareStatement("UPDATE documents SET body=jsonb_set(body,'{status}','\"hidden\"') WHERE id=?")){q.setString(1,group.toString());q.executeUpdate();}return null;});
             assertThrows(CommunityFailure.class,()->store.request(actor,navigate));
@@ -68,7 +82,7 @@ class NotificationNavigationTest {
         assertEquals("Legacy",Json.str(fresh,"title"));assertTrue(fresh.get("canNavigate").getAsBoolean());
         var navigate=request("noticeNavigate",id,0);navigate.addProperty("target",UUID.randomUUID().toString());
         assertEquals(group.toString(),Json.str(store.request(actor,navigate).getAsJsonObject("noticeRoute"),"id"));
-        var disabled=new CommunityStore(db,CommunityStore.defaults(),TaskLimits.defaults(),ServerSettings.parse(FeatureModulesTest.disabled("groups")).modules());
+        var disabled=new CommunityStore(db,CommunityStore.defaults(),ServerSettings.parse(FeatureModulesTest.disabled("groups")).modules());
         assertThrows(CommunityFailure.class,()->disabled.request(actor,navigate));
         // Turning off the destination does not hide the player's saved history.
         assertEquals("Legacy",Json.str(disabled.request(actor,request("noticeOpen",id,0)).getAsJsonObject("notice"),"title"));
@@ -88,7 +102,7 @@ class NotificationNavigationTest {
             var legacy=Json.parse("{\"section\":\"help\",\"title\":\"Reply\"}");legacy.addProperty("target",report);
             long id=db.communityTransaction(()->new NotificationStore(db).append(actor.id(),legacy));
             assertEquals(report,Json.str(store.request(actor,request("noticeNavigate",id,0)).getAsJsonObject("noticeRoute"),"id"));
-            var disabled=new CommunityStore(db,CommunityStore.defaults(),TaskLimits.defaults(),ServerSettings.parse(FeatureModulesTest.disabled("reports")).modules());
+            var disabled=new CommunityStore(db,CommunityStore.defaults(),ServerSettings.parse(FeatureModulesTest.disabled("reports")).modules());
             assertThrows(Exception.class,()->disabled.request(actor,request("noticeNavigate",own.id(),own.revision())));
         }
     }
@@ -134,7 +148,7 @@ class NotificationNavigationTest {
         assertTrue(store.request(actor,request("noticeOpen",id,0)).getAsJsonObject("notice").get("canNavigate").getAsBoolean());
         var route=store.request(actor,request("noticeNavigate",id,0)).getAsJsonObject("noticeRoute");
         assertEquals("server",Json.str(route,"section"));assertEquals("",Json.str(route,"id"));
-        var disabled=new CommunityStore(db,CommunityStore.defaults(),TaskLimits.defaults(),ServerSettings.parse(FeatureModulesTest.disabled("server")).modules());
+        var disabled=new CommunityStore(db,CommunityStore.defaults(),ServerSettings.parse(FeatureModulesTest.disabled("server")).modules());
         assertThrows(CommunityFailure.class,()->disabled.request(actor,request("noticeNavigate",id,0)));
         assertEquals("Announcement",Json.str(disabled.request(actor,request("noticeOpen",id,0)).getAsJsonObject("notice"),"title"));
     }

@@ -4,7 +4,6 @@ import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.context.CommandContext;
 import dev.abros.rivet.api.ApiException;
-import dev.abros.rivet.core.WorkerShutdown;
 import dev.abros.rivet.core.Messages;
 import dev.abros.rivet.core.api.ApiKeys;
 import dev.abros.rivet.core.api.ApiSecretFiles;
@@ -33,7 +32,7 @@ final class ServerApiKeys {
     static void stop() {
         var previous=keys;keys=null;
         if(previous!=null)previous.close();
-        WorkerShutdown.stop(Duration.ofSeconds(2),Duration.ofSeconds(5),worker);worker=null;
+        ModuleWorkers.stop(Duration.ofSeconds(2),Duration.ofSeconds(5),worker);worker=null;
     }
     static void install() { NeoForge.EVENT_BUS.addListener((RegisterCommandsEvent event)->register(event.getDispatcher())); }
     static void register(com.mojang.brigadier.CommandDispatcher<CommandSourceStack> dispatcher) {

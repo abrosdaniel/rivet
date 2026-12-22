@@ -51,17 +51,21 @@ jobs:
         timeout-minutes: 10
         shell: bash
         run: bash rivet/tooling/prepare_gradle.sh
-      - name: Prepare shared native runtime
+      - name: Capture build inputs
+        run: python3 rivet/tooling/build_provenance.py begin --output build-start.json
+      - name: Build, test and prepare shared native runtime
         if: runner.os == 'Linux' && needs.plan.outputs.native == 'true'
-        run: python3 rivet/tooling/ci_runtime.py prepare native-build native-runtime
+        run: python3 rivet/tooling/ci_runtime.py prepare native-build native-runtime --verify
       - name: Build and test
+        if: needs.plan.outputs.native != 'true'
         shell: bash
-        run: |
-          if [ -f native-build/runs.init.gradle ]; then
-            ./gradlew -I native-build/runs.init.gradle -PrivetUiHarness build --no-daemon
-          else
-            ./gradlew build --no-daemon
-          fi
+        run: ./gradlew build --no-daemon
+      - name: Record verified build artifact
+        shell: bash
+        run: python3 rivet/tooling/build_provenance.py finish --started build-start.json --bundle rivet/mod/build/libs/rivet-*-mc1.21.1-neoforge.jar --output build-provenance.json
+      - name: Verify shipped dependencies and licenses
+        shell: bash
+        run: python3 rivet/tooling/dependency_inventory.py rivet/mod/build/libs/rivet-*-mc1.21.1-neoforge.jar --output dependency-inventory.json --provenance build-provenance.json
       - name: Archive native runtime
         if: runner.os == 'Linux' && needs.plan.outputs.native == 'true'
         run: tar -cf native-runtime.tar native-runtime
@@ -80,6 +84,10 @@ jobs:
           overwrite: true
           path: |
             rivet/mod/build/libs/*.jar
+            dependency-inventory.json
+            build-provenance.json
+            native-build/prepare.log
+            native-build/prepare-metrics.json
             native-build/build/*/reports/tests/
             native-build/build/*/test-results/
             rivet/mod/build/reports/tests/
@@ -108,8 +116,16 @@ jobs:
         timeout-minutes: 10
         shell: bash
         run: bash rivet/tooling/prepare_gradle.sh
+      - name: Capture build inputs
+        run: python3 rivet/tooling/build_provenance.py begin --output build-start.json
       - name: Build and test
         run: ./gradlew build --no-daemon
+      - name: Record verified build artifact
+        shell: bash
+        run: python3 rivet/tooling/build_provenance.py finish --started build-start.json --bundle rivet/mod/build/libs/rivet-*-mc1.21.1-neoforge.jar --output build-provenance.json
+      - name: Verify shipped dependencies and licenses
+        shell: bash
+        run: python3 rivet/tooling/dependency_inventory.py rivet/mod/build/libs/rivet-*-mc1.21.1-neoforge.jar --output dependency-inventory.json --provenance build-provenance.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
@@ -117,6 +133,8 @@ jobs:
           overwrite: true
           path: |
             rivet/mod/build/libs/*.jar
+            dependency-inventory.json
+            build-provenance.json
             native-build/build/*/reports/tests/
             native-build/build/*/test-results/
             rivet/mod/build/reports/tests/
@@ -191,6 +209,10 @@ jobs:
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
           python-version: '3.12'
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: '21'
       - run: pip install -r rivet/tooling/requirements.txt
       - run: python -m unittest discover -s rivet/tooling/tests
 
@@ -403,7 +425,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [data, appearance, terrain]
+        suite: [data, appearance, terrain, studio]
     runs-on: ubuntu-latest
     timeout-minutes: 45
     services:
@@ -435,20 +457,75 @@ jobs:
           distribution: temurin
           java-version: '21'
       - run: sudo apt-get update && sudo apt-get install -y xvfb libgl1-mesa-dri libglx-mesa0 libegl1 libfontconfig1 libfreetype6 libopenal1
+      - name: Verify Studio timeline, viewer and persisted project
+        if: matrix.suite == 'studio'
+        timeout-minutes: 10
+        env:
+          DATABASE_CONTAINER: ${{ job.services.database.id }}
+          RIVET_UI_SCREENSHOTS: 'false'
+        run: |
+          docker exec "$DATABASE_CONTAINER" createdb -U rivet_test rivet_studio_ci
+          xvfb-run -a -s '-screen 0 1280x1024x24' python3 rivet/tooling/studio_network.py studio-live --sequence-only --database rivet_studio_ci --database-port 5432 --game-port 25688
       - name: Verify native scenarios
+        if: matrix.suite != 'studio'
         env:
           SUITE: ${{ matrix.suite }}
         run: xvfb-run -a -s '-screen 0 1280x1024x24' python3 rivet/tooling/map_network.py map-network --suite "$SUITE"
+      - name: Verify live report queues and revoked access
+        if: matrix.suite == 'data'
+        timeout-minutes: 8
+        env:
+          DATABASE_CONTAINER: ${{ job.services.database.id }}
+        run: |
+          docker exec "$DATABASE_CONTAINER" createdb -U rivet_test rivet_reports_live
+          xvfb-run -a -s '-screen 0 1280x1024x24' python3 rivet/tooling/reports_smoke.py reports-live --database rivet_reports_live
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always() && matrix.suite == 'data'
+        with:
+          name: reports-live-regression
+          path: |
+            reports-live/reports-report.json
+            reports-live/prepare.log
+            reports-live/server.log
+            reports-live/client.log
+            reports-live/mutator.log
+      - name: Verify shutdown with unfinished workers
+        if: matrix.suite == 'data'
+        timeout-minutes: 5
+        run: python3 rivet/tooling/shutdown_network.py shutdown-network
+      - name: Verify shutdown of module workers
+        if: matrix.suite == 'data'
+        timeout-minutes: 5
+        env:
+          DATABASE_CONTAINER: ${{ job.services.database.id }}
+        run: |
+          docker exec "$DATABASE_CONTAINER" createdb -U rivet_test rivet_shutdown_modules
+          python3 rivet/tooling/shutdown_network.py shutdown-modules --scope modules --database rivet_shutdown_modules
+      - name: Verify shutdown of Builder and terrain workers
+        if: matrix.suite == 'data'
+        timeout-minutes: 5
+        env:
+          DATABASE_CONTAINER: ${{ job.services.database.id }}
+        run: |
+          docker exec "$DATABASE_CONTAINER" createdb -U rivet_test rivet_shutdown_storage
+          python3 rivet/tooling/shutdown_network.py shutdown-storage --scope storage --database rivet_shutdown_storage
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: failure()
         with:
           name: map-network-${{ matrix.suite }}-logs
           path: |
+            studio-live/*.log
             map-network/*.log
             map-network/server/logs/
             map-network/server/crash-reports/
             map-network/client/logs/
             map-network/client/crash-reports/
+            shutdown-network/shutdown.log
+            shutdown-network/scenario-metrics.json
+            shutdown-modules/shutdown.log
+            shutdown-modules/scenario-metrics.json
+            shutdown-storage/shutdown.log
+            shutdown-storage/scenario-metrics.json
 
   builder:
     needs: [plan, java-linux]
@@ -557,6 +634,11 @@ jobs:
       - name: Verify Envelope identity and restart recovery
         run: python3 rivet/tooling/envelope_smoke.py envelope-native
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: envelope-evidence
+          path: envelope-native/compatibility-report.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: failure()
         with:
           name: envelope-regression-logs
@@ -564,6 +646,94 @@ jobs:
             envelope-native/*.log
             envelope-native/server/logs/
             envelope-native/server/crash-reports/
+
+  adapters:
+    needs: [plan, java-linux]
+    if: contains(fromJSON(needs.plan.outputs.checks), 'adapters')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [optional, chat, indexor, render]
+    services:
+      database:
+        image: postgres:18
+        env:
+          POSTGRES_USER: rivet_test
+          POSTGRES_PASSWORD: rivet_ci_test_only
+          POSTGRES_DB: rivet_adapters
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U rivet_test -d rivet_adapters"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    env:
+      RIVET_TEST_DB_PASSWORD: rivet_ci_test_only
+      LIBGL_ALWAYS_SOFTWARE: '1'
+      ADAPTER_SUITE: ${{ matrix.suite }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Download native runtime from this run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          gh run download "$RUN_ID" --name native-runtime --dir runtime-download
+          tar -xf runtime-download/native-runtime.tar
+          echo "RIVET_TEST_RUNTIME=$GITHUB_WORKSPACE/native-runtime" >> "$GITHUB_ENV"
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: '21'
+      - run: sudo apt-get update && sudo apt-get install -y xvfb libgl1-mesa-dri libglx-mesa0 libegl1 libfontconfig1 libfreetype6 libopenal1 postgresql-client
+      - name: Fetch exact reviewed adapter fixtures
+        run: |
+          case "$ADAPTER_SUITE" in
+            optional) manifest=optional_adapters ;;
+            chat) manifest=brewin ;;
+            indexor) manifest=indexor ;;
+            render) manifest=render_adapters ;;
+            *) exit 1 ;;
+          esac
+          python3 rivet/tooling/adapter_fixtures.py --manifest "rivet/tooling/fixtures/$manifest.json" --output adapter-mods
+      - name: Verify adapters using real mods and consumers
+        run: |
+          case "$ADAPTER_SUITE" in
+            optional) runner=optional_adapters_smoke.py ;;
+            chat) runner=chat_adapters_smoke.py ;;
+            indexor) runner=indexor_smoke.py ;;
+            render) runner=render_adapters_smoke.py ;;
+            *) exit 1 ;;
+          esac
+          xvfb-run -a -s '-screen 0 1280x1024x24' python3 "rivet/tooling/$runner" adapters-native --mods adapter-mods --database rivet_adapters --database-port 5432
+      - name: Verify absent and unsupported adapter isolation
+        if: matrix.suite == 'indexor'
+        timeout-minutes: 7
+        run: |
+          PGPASSWORD="$RIVET_TEST_DB_PASSWORD" createdb -h 127.0.0.1 -p 5432 -U rivet_test rivet_adapter_isolation
+          python3 rivet/tooling/adapter_isolation_smoke.py adapter-isolation --mods adapter-mods --database rivet_adapter_isolation --database-port 5432
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: adapters-${{ matrix.suite }}-evidence
+          path: |
+            adapters-native/compatibility-report.json
+            adapters-native/scenario-metrics.json
+            adapter-isolation/isolation-report.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: failure()
+        with:
+          name: adapters-${{ matrix.suite }}-regression-logs
+          path: |
+            adapters-native/*.log
+            adapters-native/server/logs/
+            adapters-native/server/crash-reports/
+            adapters-native/upstream-server/logs/
+            adapters-native/upstream-server/crash-reports/
+            adapters-native/client*/logs/
+            adapters-native/client*/crash-reports/
+            adapter-isolation/*.log
+            adapter-isolation/*/server/crash-reports/
 
   permissions:
     needs: [plan, java-linux]
@@ -602,6 +772,90 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y xvfb libgl1-mesa-dri libglx-mesa0 libegl1 libfontconfig1 libfreetype6 libopenal1
       - name: Verify role permissions and authenticated rename
         run: xvfb-run -a -s '-screen 0 1280x1024x24' python3 rivet/tooling/role_network.py role-network
+      - name: Verify hybrid proof failures, revocation and reconnect
+        timeout-minutes: 10
+        env:
+          DATABASE_CONTAINER: ${{ job.services.database.id }}
+        run: |
+          for scenario in revoke block-unblock unlink reset provider-null provider-name provider-failure timeout-late totp reconnect; do
+            database="rivet_auth_hybrid_${scenario//-/_}"
+            docker exec "$DATABASE_CONTAINER" psql -U rivet_test -d postgres -v ON_ERROR_STOP=1 -c "CREATE DATABASE $database"
+            xvfb-run -a -s '-screen 0 1280x1024x24' python3 rivet/tooling/auth_hybrid_smoke.py "auth-hybrid-$scenario" --case "$scenario" --database "$database" --database-port 5432 --port 25687
+          done
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: auth-hybrid-proof
+          path: |
+            auth-hybrid-*/hybrid-report.json
+            auth-hybrid-*/hybrid-inputs.json
+            auth-hybrid-*/hybrid-server.log
+            auth-hybrid-*/hybrid-client.log
+      - name: Verify shared game and API password budget
+        timeout-minutes: 4
+        env:
+          DATABASE_CONTAINER: ${{ job.services.database.id }}
+        run: |
+          docker exec "$DATABASE_CONTAINER" psql -U rivet_test -d postgres -v ON_ERROR_STOP=1 -c 'CREATE DATABASE rivet_auth_mixed'
+          xvfb-run -a -s '-screen 0 1280x1024x24' python3 rivet/tooling/auth_mixed_smoke.py auth-mixed --database rivet_auth_mixed --database-port 5432
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: auth-mixed-proof
+          path: |
+            auth-mixed/mixed-report.json
+            auth-mixed/mixed-inputs.json
+            auth-mixed/mixed-server.log
+            auth-mixed/mixed-client.log
+      - name: Verify native backup, restore and authenticated world login
+        timeout-minutes: 10
+        env:
+          DATABASE_CONTAINER: ${{ job.services.database.id }}
+        run: xvfb-run -a -s '-screen 0 1280x1024x24' python3 rivet/tooling/backup_restore_smoke.py backup-restore --database-port 5432 --container "$DATABASE_CONTAINER"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: backup-restore-rehearsal
+          path: |
+            backup-restore/backup-restore-report.json
+            backup-restore/server-seed.log
+            backup-restore/client-seed.log
+            backup-restore/server-verify.log
+            backup-restore/client-verify.log
+            backup-restore/server-missing-factor.log
+            backup-restore/server-wrong-factor.log
+            backup-restore/server-missing-identity.log
+      - name: Verify published historical upgrade and backup rollback
+        timeout-minutes: 8
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.run_id }}
+          DATABASE_CONTAINER: ${{ job.services.database.id }}
+        run: |
+          gh run download "$RUN_ID" --name rivet-ubuntu-latest --dir tested-history
+          mkdir -p historical-release
+          curl --disable --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --connect-timeout 15 --max-time 60 --retry 2 --retry-max-time 180 --output historical-release/rivet-2.12.3-mc1.21.1-neoforge.jar https://github.com/abrosdaniel/rivet/releases/download/v2.12.3/rivet-2.12.3-mc1.21.1-neoforge.jar
+          version=$(sed -n 's/^rivetVersion=//p' gradle.properties | tr -d '\r')
+          mapfile -t bundles < <(find tested-history -type f -name "rivet-$version-mc1.21.1-neoforge.jar")
+          test "${#bundles[@]}" -eq 1
+          xvfb-run -a -s '-screen 0 1280x1024x24' python3 rivet/tooling/historical_restore_smoke.py historical-restore --runtime native-runtime --old-bundle historical-release/rivet-2.12.3-mc1.21.1-neoforge.jar --candidate-bundle "${bundles[0]}" --database-port 5432 --container "$DATABASE_CONTAINER"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: historical-restore-rehearsal
+          path: |
+            historical-restore/historical-restore-report.json
+            historical-restore/fixture-compile.log
+            historical-restore/server-historical-seed.log
+            historical-restore/client-historical-seed.log
+            historical-restore/server-candidate-upgrade.log
+            historical-restore/client-candidate-upgrade.log
+            historical-restore/server-candidate-restart.log
+            historical-restore/client-candidate-restart.log
+            historical-restore/schema-downgrade.log
+            historical-restore/server-downgrade.log
+            historical-restore/server-baseline-rollback.log
+            historical-restore/client-baseline-rollback.log
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: failure()
         with:
@@ -618,6 +872,10 @@ jobs:
     if: contains(fromJSON(needs.plan.outputs.checks), 'trade')
     runs-on: ubuntu-latest
     timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [recovery, inventory, moderation, appearance]
     services:
       database:
         image: postgres:18
@@ -648,18 +906,96 @@ jobs:
           distribution: temurin
           java-version: '21'
       - run: sudo apt-get update && sudo apt-get install -y xvfb libgl1-mesa-dri libglx-mesa0 libegl1 libfontconfig1 libfreetype6 libopenal1
-      - name: Verify offline trades, recovery and HD appearance
-        run: xvfb-run -a -s '-screen 0 1280x1024x24' python3 rivet/tooling/trade_network.py trade-network --prepare --hd-check
+      - name: Verify complete trade or appearance scenario chain
+        env:
+          TRADE_SUITE: ${{ matrix.suite }}
+        run: xvfb-run -a -s '-screen 0 1280x1024x24' python3 rivet/tooling/trade_network.py trade-network --prepare --suite "$TRADE_SUITE"
+      - name: Verify native Trade storage and physical cleanup
+        if: matrix.suite == 'recovery'
+        env:
+          DATABASE_CONTAINER: ${{ job.services.database.id }}
+        run: |
+          docker exec "$DATABASE_CONTAINER" createdb -U rivet_test rivet_trade_storage_ci
+          python3 rivet/tooling/trade_storage_smoke.py trade-storage --database rivet_trade_storage_ci
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        if: failure()
+        if: always()
         with:
-          name: trade-regression-logs
+          name: trade-${{ matrix.suite }}-regression-logs
           path: |
+            trade-storage/trade-storage-report.json
+            trade-storage/trade-storage.log
+            trade-network/scenario-metrics.json
             trade-network/*.log
             trade-network/server/logs/
             trade-network/server/crash-reports/
             trade-network/client/logs/
             trade-network/client/crash-reports/
+
+  trade-durability:
+    needs: [plan, java-linux]
+    if: contains(fromJSON(needs.plan.outputs.checks), 'trade-durability')
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
+    services:
+      database:
+        image: postgres:18
+        env:
+          POSTGRES_USER: rivet_test
+          POSTGRES_PASSWORD: rivet_ci_test_only
+          POSTGRES_DB: rivet_test
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U rivet_test -d rivet_test"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    env:
+      RIVET_TEST_DB_PASSWORD: rivet_ci_test_only
+      LIBGL_ALWAYS_SOFTWARE: '1'
+      RIVET_UI_SCREENSHOTS: 'false'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Download native runtime from this run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          gh run download "$RUN_ID" --name native-runtime --dir runtime-download
+          tar -xf runtime-download/native-runtime.tar
+          echo "RIVET_TEST_RUNTIME=$GITHUB_WORKSPACE/native-runtime" >> "$GITHUB_ENV"
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: '21'
+      - run: sudo apt-get update && sudo apt-get install -y xvfb libgl1-mesa-dri libglx-mesa0 libegl1 libfontconfig1 libfreetype6 libopenal1
+      - name: Create isolated crash databases
+        env:
+          DATABASE_CONTAINER: ${{ job.services.database.id }}
+          DURABILITY_SHARD: ${{ matrix.shard }}
+        run: |
+          python3 rivet/tooling/trade_crash_matrix.py trade-crash --shard "$DURABILITY_SHARD" --list-databases > crash-databases.txt
+          while IFS= read -r database; do
+            docker exec "$DATABASE_CONTAINER" createdb -U rivet_test "$database"
+          done < crash-databases.txt
+      - name: Verify every assigned native crash boundary
+        env:
+          DURABILITY_SHARD: ${{ matrix.shard }}
+        run: xvfb-run -a -s '-screen 0 1280x1024x24' python3 rivet/tooling/trade_crash_matrix.py trade-crash --shard "$DURABILITY_SHARD"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: trade-durability-${{ matrix.shard }}-regression-logs
+          path: |
+            trade-crash/matrix-metrics.json
+            trade-crash/matrix-prepared.json
+            trade-crash/*.log
+            trade-crash/*/kill-proof.json
+            trade-crash/*/crash-fixture.json
+            trade-crash/*/*.log
+            trade-crash/*/server/crash-reports/
+            trade-crash/*/client/crash-reports/
 
   api-proxy:
     needs: plan
@@ -688,7 +1024,7 @@ jobs:
             ${{ runner.temp }}/rivet-api-proxy/results/proxy.json
 
   verified:
-    needs: [plan, java, contracts, postgres, ui, modules, map-network, builder, envelope, permissions, trade, api-proxy]
+    needs: [plan, java, contracts, postgres, ui, modules, map-network, builder, envelope, adapters, permissions, trade, trade-durability, api-proxy]
     if: always()
     runs-on: ubuntu-latest
     steps:

@@ -39,7 +39,7 @@ public final class ServerApi implements RivetApiProvider {
     static void stop() {
         ServerMapLayers.reset();
         var oldLayers=layers;layers=null;if(oldLayers!=null)oldLayers.close();
-        var oldDomains=domains;domains=null;if(oldDomains!=null)oldDomains.close();
+        var oldDomains=domains;domains=null;if(oldDomains!=null){ModuleWorkers.retain(oldDomains,oldDomains::terminated);oldDomains.close();}
         ServerApiKeys.stop();ServerDomainAccess.stop();
         var previous = feed;
         feed = null;

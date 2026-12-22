@@ -28,4 +28,31 @@ class TradeJournalTest {
   assertThrows(java.io.IOException.class,()->journal.prepare(book(128),"player","two"));
   journal.abort();journal.prepare(book(32),"","");journal.commit();assertEquals(32,journal.load().get("count").getAsInt());
  }
+ @Test void uncommittedDropHasDurableTombstoneEvenWhenItsChunkIsNotLoaded()throws Exception{
+  var journal=new TradeJournal(dir);var drop=new TradeJournal.Drop(java.util.UUID.randomUUID().toString(),"minecraft:overworld",1234,-5678);
+  journal.prepare(book(0),"player","receipt",drop);
+  assertFalse(journal.recover((p,r)->false).has("count"));
+  assertEquals(drop,new TradeJournal(dir).abortedDrops().get(drop.entity()));
+  assertFalse(java.nio.file.Files.exists(dir.resolve("pending.json")));
+  journal.recover((p,r)->{throw new AssertionError("Already recovered");});
+  assertEquals(1,journal.abortedDrops().size());
+ }
+ @Test void committedDropIsNotReturnedWhenEntityIsAbsentOrAlreadyPickedUp()throws Exception{
+  var journal=new TradeJournal(dir);var drop=new TradeJournal.Drop(java.util.UUID.randomUUID().toString(),"minecraft:overworld",0,0);
+  journal.prepare(book(0),"player","receipt",drop);
+  assertEquals(0,journal.recover((p,r)->true).get("count").getAsInt());
+  assertTrue(journal.abortedDrops().isEmpty());
+  assertEquals(0,journal.recover((p,r)->false).get("count").getAsInt());
+ }
+ @Test void abortedDropCannotReappearAfterRepeatedRecovery()throws Exception{
+  var journal=new TradeJournal(dir);var drop=new TradeJournal.Drop(java.util.UUID.randomUUID().toString(),"minecraft:overworld",0,0);
+  journal.prepare(book(0),"player","receipt",drop);journal.abort();
+  assertEquals(drop,new TradeJournal(dir).abortedDrops().get(drop.entity()));
+  assertFalse(journal.recover((p,r)->true).has("count"));
+ }
+ @Test void cancelledTossBeforeWorldInsertionNeedsNoTombstone()throws Exception{
+  var journal=new TradeJournal(dir);var drop=new TradeJournal.Drop(java.util.UUID.randomUUID().toString(),"minecraft:overworld",0,0);
+  journal.prepare(book(0),"player","receipt",drop);journal.abortUnmaterialized();
+  assertTrue(journal.abortedDrops().isEmpty());assertFalse(journal.recover((p,r)->true).has("count"));
+ }
 }

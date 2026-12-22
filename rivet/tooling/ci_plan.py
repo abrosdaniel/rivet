@@ -6,7 +6,7 @@ import subprocess
 from pathlib import Path
 
 
-CHECKS = ('java', 'postgres', 'ui', 'modules', 'map-network', 'permissions', 'trade', 'api-proxy', 'builder', 'envelope')
+CHECKS = ('java', 'postgres', 'ui', 'modules', 'map-network', 'permissions', 'trade', 'trade-durability', 'api-proxy', 'builder', 'envelope', 'adapters')
 
 
 def affected(paths):
@@ -18,9 +18,19 @@ def affected(paths):
             continue
         if path.startswith('rivet/tooling/tests/'):
             continue  # contracts always runs
-        tooling = {'combined_update.py': 'builder',
-                   'trade_network.py': 'trade', 'role_network.py': 'permissions',
-                   'envelope_smoke.py': 'envelope', 'api_proxy_smoke.py': 'api-proxy'}
+        if path.startswith('rivet/tooling/fixtures/history/'):
+            selected.update(('java', 'permissions'))
+            continue
+        tooling = {'combined_update.py': 'builder', 'reports_smoke.py': 'map-network',
+                   'trade_network.py': 'trade', 'trade_storage_smoke.py': 'trade',
+                   'trade_crash.py': 'trade-durability', 'trade_crash_matrix.py': 'trade-durability',
+                   'role_network.py': 'permissions', 'auth_hybrid_smoke.py': 'permissions', 'auth_mixed_smoke.py': 'permissions',
+                   'backup_restore_smoke.py': 'permissions', 'server_backup.py': 'permissions',
+                   'historical_restore_smoke.py': 'permissions',
+                   'envelope_smoke.py': 'envelope', 'api_proxy_smoke.py': 'api-proxy',
+                   'optional_adapters_smoke.py': 'adapters', 'indexor_smoke.py': 'adapters',
+                   'adapter_isolation_smoke.py': 'adapters',
+                   'chat_adapters_smoke.py': 'adapters', 'render_adapters_smoke.py': 'adapters', 'adapter_fixtures.py': 'adapters'}
         name = Path(path).name
         if path.startswith('rivet/tooling/') and name in tooling:
             selected.update(('java', tooling[name]))
@@ -29,12 +39,15 @@ def affected(paths):
         # exercise every domain. Only isolated fixtures have narrower ownership.
         if '/uiHarness/' in path or '/compatibilityTest/' in path:
             domain = next((value for prefix, value in [('Trade', 'trade'), ('MapTerrain', 'map-network'),
-                ('CombinedUpdate', 'builder'), ('ChatCompatibility', 'map-network')]
+                ('CombinedUpdate', 'builder'), ('ChatCompatibility', 'map-network'), ('Reports', 'map-network'),
+                ('BackupRestore', 'permissions'), ('HybridAuth', 'permissions'), ('MixedAuth', 'permissions'), ('AdapterIsolation', 'adapters')]
                 if name.startswith(prefix)), None)
             if domain:
                 selected.update(('java', domain))
                 continue
         selected.update(CHECKS)
+    if selected.intersection(('trade', 'trade-durability')):
+        selected.update(('trade', 'trade-durability'))
     return [name for name in CHECKS if name in selected]
 
 
@@ -44,7 +57,7 @@ def plan(event, ref, default_branch, published, full_requested=True, paths=None)
     full = (event == "workflow_dispatch" and full_requested) or (event == "push" and candidate)
     checks = list(CHECKS) if full else affected(paths)
     return dict(full=full, publish=candidate and full, checks=checks,
-                native=any(c in checks for c in ("ui", "modules", "map-network", "permissions", "trade", "builder", "envelope")),
+                native=any(c in checks for c in ("ui", "modules", "map-network", "permissions", "trade", "trade-durability", "builder", "envelope", "adapters")),
                 platforms=["ubuntu-latest", "windows-latest", "macos-latest"] if full else ["ubuntu-latest"],
                 postgres=[17, 18] if full else [18])
 

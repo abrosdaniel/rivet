@@ -12,7 +12,9 @@ import java.util.*;
 import java.util.function.*;
 
 /** Community navigation, paged lists and contextual actions with request-bound responses. */
-final class CommunityScreen extends ScrollScreen {
+final class CommunityScreen extends ScrollScreen implements MenuView {
+    @Override public dev.abros.rivet.core.MenuViewLease.Topic menuTopic(){return new dev.abros.rivet.core.MenuViewLease.Topic(section,itemId);}
+    @Override public void menuChanged(JsonObject hint){invalidate(dev.abros.rivet.core.Json.opt(hint,"section",""),dev.abros.rivet.core.Json.opt(hint,"id",""));}
     interface Receiver {void receiveCommunity(JsonObject response);}
     record Row(String label,Runnable click,double progress,List<Row> buttons,Boolean checked){Row(String label,Runnable click,double progress,List<Row> buttons){this(label,click,progress,buttons,null);}Row(String label,Runnable click){this(label,click,-1,List.of());}Row(String label,Runnable click,double progress){this(label,click,progress,List.of());}}
     private final Screen parent;
@@ -105,7 +107,7 @@ final class CommunityScreen extends ScrollScreen {
     boolean leavePage(){if(!model.leave())return false;for(var child:expanded.values())if(!child.leavePage())return false;ServerMenuClient.cancelReads(surface());return true;}
 
     void refreshPermissions(){refreshUi();}
-    private static final LocalizedValue<Map<String,String>> NAMES=new LocalizedValue<>(()->Map.ofEntries(Map.entry("profile",Client.text("ui.my_profile_88060502")),Map.entry("settings",Client.text("map.tool.settings")),Map.entry("home",Client.text("ui.home_ffddd31c")),Map.entry("tasks",Client.text("ui.my_tasks_a47c14c1")),Map.entry("players",Client.text("map.layer.players")),Map.entry("board",Client.text("ui.notice_board_dd5c5a3b")),Map.entry("groups",Client.text("ui.groups_903e08f2")),Map.entry("events",Client.text("map.layer.events")),Map.entry("polls",Client.text("ui.polls_8bd653c3")),Map.entry("ideas",Client.text("ui.suggestions_cc07b307")),Map.entry("notifications",Client.text("ui.notifications_ee3c35f3")),Map.entry("help",Client.text("map.tool.help")),Map.entry("admin",Client.text("server.tab.admin"))));
+    private static final LocalizedValue<Map<String,String>> NAMES=new LocalizedValue<>(()->Map.ofEntries(Map.entry("profile",Client.text("ui.my_profile_88060502")),Map.entry("studio",Client.text("studio.menu")),Map.entry("settings",Client.text("map.tool.settings")),Map.entry("home",Client.text("ui.home_ffddd31c")),Map.entry("tasks",Client.text("ui.my_tasks_a47c14c1")),Map.entry("players",Client.text("map.layer.players")),Map.entry("board",Client.text("ui.notice_board_dd5c5a3b")),Map.entry("groups",Client.text("ui.groups_903e08f2")),Map.entry("events",Client.text("map.layer.events")),Map.entry("polls",Client.text("ui.polls_8bd653c3")),Map.entry("ideas",Client.text("ui.suggestions_cc07b307")),Map.entry("notifications",Client.text("ui.notifications_ee3c35f3")),Map.entry("help",Client.text("map.tool.help")),Map.entry("admin",Client.text("server.tab.admin"))));
     CommunityScreen(Screen parent,String section,String id){super(Component.literal(name(section)));this.parent=parent;this.section=section;itemId=id;model=new dev.abros.rivet.core.CommunityWorkspace(section,id,ServerMenuClient::request,System::currentTimeMillis);}
     static String name(String section){if(section.equals("trades")||section.equals("trade"))return Client.text("trade.list");if(section.equals("server"))return Client.text("ui.server_917e0514");if(section.equals("spark"))return Client.text("ui.spark_diagnostics_3189c78d");if(section.equals("groups")&&ServerMenuClient.state.has("communityConfig"))return Json.opt(ServerMenuClient.state.getAsJsonObject("communityConfig"),"groupsTitle",NAMES.get().get(section));return NAMES.get().getOrDefault(section,section);}
     static void open(Screen parent,String section){net.minecraft.client.Minecraft.getInstance().setScreen(new CommunityScreen(parent,section,""));}

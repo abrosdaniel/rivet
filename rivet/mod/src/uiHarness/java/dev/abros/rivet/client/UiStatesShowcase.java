@@ -1,7 +1,7 @@
 package dev.abros.rivet.client;
 import net.minecraft.client.gui.*;import net.minecraft.client.gui.screens.Screen;import net.minecraft.network.chat.Component;
 /** Development catalogue of semantic states, displayed through the production components. */
-final class UiStatesShowcase extends Screen {
+final class UiStatesShowcase extends Screen implements RivetUiScreen {
  private final Screen parent;UiStatesShowcase(Screen parent){super(Component.literal("UI Kit · состояния"));this.parent=parent;}
  private UiDialog layout(){return UiDialog.fit(width,height,420,320);}
  @Override protected void init(){var l=layout();UiActions.close(new dev.abros.rivet.core.NativeLayout.Box(l.footer().x(),l.footer().bottom()-20,l.footer().width(),20),this::addRenderableWidget,this::onClose);}

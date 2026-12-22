@@ -4,6 +4,8 @@ import sys
 import tempfile
 import tomllib
 import unittest
+import subprocess
+from unittest.mock import Mock
 
 TOOLS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(TOOLS))
@@ -12,6 +14,51 @@ m = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(m)
 
 class MapNetwork(unittest.TestCase):
+    def test_server_shutdown_uses_console_and_requires_zero_exit(self):
+        with tempfile.TemporaryDirectory() as directory:
+            log = Path(directory) / 'server.log'
+            for code in (0, 7):
+                log.write_text('RIVET_REALTIME_OK\n')
+                child = subprocess.Popen([sys.executable, '-c',
+                    'import sys; assert input() == "stop"; sys.exit(' + str(code) + ')'],
+                    stdin=subprocess.PIPE, text=True)
+                if code == 0:
+                    m.stop_server(child, log, timeout=5)
+                else:
+                    with self.assertRaisesRegex(RuntimeError, 'shutdown exited with 7'):
+                        m.stop_server(child, log, timeout=5)
+                self.assertEqual(code, child.returncode)
+                self.assertTrue(child.stdin.closed)
+
+    def test_stalled_shutdown_forces_cleanup_but_never_counts_as_success(self):
+        child = Mock()
+        child.poll.return_value = None
+        child.wait.side_effect = [subprocess.TimeoutExpired('server', 35),
+                                  subprocess.TimeoutExpired('server', 5), -9]
+        with self.assertRaisesRegex(RuntimeError, 'did not stop within 35 seconds'):
+            m.stop_server(child, Path('server.log'))
+        child.stdin.write.assert_called_once_with('stop\n')
+        child.terminate.assert_called_once()
+        child.kill.assert_called_once()
+        self.assertEqual([35, 5, 5], [call.kwargs['timeout'] for call in child.wait.call_args_list])
+
+    def test_shutdown_failure_marker_is_not_hidden_by_client_success(self):
+        with tempfile.TemporaryDirectory() as directory:
+            log = Path(directory) / 'server.log'
+            log.write_text('RIVET_REALTIME_OK\nRIVET_NOTIFICATIONS_SERVER_FAILED\n')
+            child = Mock()
+            child.poll.return_value = 0
+            child.wait.return_value = 0
+            with self.assertRaisesRegex(RuntimeError, 'failed during execution or shutdown'):
+                m.stop_server(child, log)
+            child.terminate.assert_not_called()
+
+    def test_destructive_diagnostics_is_last_in_every_selected_suite(self):
+        self.assertEqual('diagnostics', m.SCENARIOS[-1][0])
+        for names in m.SUITES.values():
+            if 'diagnostics' in names:
+                self.assertEqual('diagnostics', names[-1])
+
     def test_failure_cannot_be_hidden_by_success_marker(self):
         with tempfile.TemporaryDirectory() as directory:
             log = Path(directory) / 'run.log'
@@ -45,7 +92,7 @@ class MapNetwork(unittest.TestCase):
             ops = json.loads((work / 'server/ops.json').read_text())
             # Realtime has a separate identity so its notices cannot contaminate
             # the following map overlay/pixel checks. Only these fixtures are OP.
-            self.assertEqual(['RivetMapTest', 'RivetDataTest'], [p['name'] for p in ops])
+            self.assertEqual(['RivetMapTest', 'RivetDataTest', 'RivetRetention', 'RivetNoticeApi'], [p['name'] for p in ops])
             import hashlib
             import uuid
             for operator in ops:
@@ -55,6 +102,31 @@ class MapNetwork(unittest.TestCase):
             realtime = next(s for s in m.SCENARIOS if s[0] == 'realtime')
             self.assertEqual('RivetDataTest', realtime[2])
             self.assertNotIn(realtime[2], [s[2] for s in m.SCENARIOS if s[0] != 'realtime'])
+            retention = next(s for s in m.SCENARIOS if s[0] == 'retention')
+            self.assertEqual('RivetRetention', retention[2])
+            self.assertNotIn(retention[2], [s[2] for s in m.SCENARIOS if s[0] != 'retention'])
+            api = next(s for s in m.SCENARIOS if s[0] == 'notification-api')
+            self.assertEqual('RivetNoticeApi', api[2])
+            self.assertNotIn(api[2], [s[2] for s in m.SCENARIOS if s[0] != 'notification-api'])
             for scenario in m.SCENARIOS:
                 self.assertRegex(scenario[2], r'^[A-Za-z0-9_]{1,16}$')
             self.assertNotIn('RivetMapGuest', (work / 'server/ops.json').read_text())
+
+    def test_notification_http_fixture_enables_only_loopback_and_keeps_other_sections(self):
+        root = TOOLS.parents[1]
+        with tempfile.TemporaryDirectory() as directory:
+            config = Path(directory) / 'server.toml'
+            config.write_text((root / 'rivet/core/src/main/resources/rivet-server.toml').read_text())
+            before = tomllib.loads(config.read_text())
+            m.notification_api_configuration(config, 24477)
+            after = tomllib.loads(config.read_text())
+            expected = before['api']['http'] | dict(enabled=True, bind='127.0.0.1', port=24477)
+            self.assertEqual(expected, after['api']['http'])
+            before['api']['http'] = expected
+            self.assertEqual(before, after)
+            for invalid in (0, 65536):
+                with self.assertRaises(ValueError):
+                    m.notification_api_configuration(config, invalid)
+            config.write_text('[api.http]\nenabled = false\n')
+            with self.assertRaisesRegex(ValueError, 'incomplete'):
+                m.notification_api_configuration(config, 24477)

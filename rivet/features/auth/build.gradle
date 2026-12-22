@@ -1,0 +1,7 @@
+dependencies {
+    implementation project(':feature-foundation')
+    implementation 'org.bouncycastle:bcpkix-jdk18on:1.85'
+}
+ext.domainFiles = 'auth.AuthPasswordBudget auth.AuthSecrets auth.AuthTls auth.PasswordCodec auth.Totp'
+ext.gameFiles = 'server.AuthProtocol server.AuthTransport server.AuthTransportFailureHandler'
+ext.domainTests = 'auth.AuthPasswordBudgetTest'

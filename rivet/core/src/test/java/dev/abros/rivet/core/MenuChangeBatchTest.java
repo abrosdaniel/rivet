@@ -18,4 +18,15 @@ class MenuChangeBatchTest {
   var hints=MenuChangeBatch.hudHints(events,"user");assertEquals(2,hints.size());assertTrue(hints.stream().allMatch(MenuChangeHint::hud));
   assertTrue(MenuChangeBatch.hudHints(events,"unrelated").isEmpty());
  }
+ @Test void reportsRequireCurrentStaffAccessAndPersonalHintsStayAddressed(){
+  var events=new JsonArray();events.add(event("reports","",""));events.add(event("myReports","","owner"));
+  assertTrue(MenuChangeBatch.hints(events,"stranger","reports","",false).isEmpty());
+  assertTrue(MenuChangeBatch.hints(events,"stranger","home","",false).isEmpty());
+  assertTrue(MenuChangeBatch.hints(events,"stranger","myReports","",false).isEmpty());
+  assertEquals(1,MenuChangeBatch.hints(events,"staff","reports","",true).size());
+  assertEquals(1,MenuChangeBatch.hints(events,"staff","home","",true).size());
+  var own=MenuChangeBatch.hints(events,"owner","myReports","",false);assertEquals(1,own.size());assertEquals("",Json.str(own.getFirst(),"id"));
+  assertTrue(MenuChangeBatch.hudHints(events,"owner").isEmpty());
+  assertFalse(own.toString().contains("owner"));
+ }
 }

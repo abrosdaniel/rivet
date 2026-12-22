@@ -8,6 +8,35 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class JavaWatchesTest {
+ @Test void subscriptionChurnReusesOneOwnedScheduler()throws Exception {
+  var created=new AtomicInteger();var timers=new ArrayList<ScheduledExecutorService>();
+  var engine=new JavaWatches(()->0,()->0,()->{
+   created.incrementAndGet();var timer=new ScheduledThreadPoolExecutor(1);timers.add(timer);return timer;
+  });
+  try{
+   for(int i=0;i<100;i++)engine.add("example",()->CompletableFuture.completedFuture(1)).close();
+   assertEquals(1,created.get());assertFalse(engine.terminated());
+  }finally{engine.close();}
+  assertTrue(timers.getFirst().awaitTermination(3,TimeUnit.SECONDS));assertTrue(engine.terminated());
+ }
+ @Test void interruptedSchedulerRemainsOwnedUntilItsTaskActuallyEnds()throws Exception {
+  var entered=new CountDownLatch(1);var release=new CountDownLatch(1);
+  var timer=new ScheduledThreadPoolExecutor(1){
+   @Override public ScheduledFuture<?> scheduleWithFixedDelay(Runnable task,long initial,long delay,TimeUnit unit){
+    return super.scheduleWithFixedDelay(()->{
+     entered.countDown();while(release.getCount()!=0)try{release.await();}catch(InterruptedException ignored){}
+     task.run();
+    },initial,delay,unit);
+   }
+  };
+  var calls=new AtomicInteger();var engine=new JavaWatches(()->0,()->0,()->timer);
+  try{
+   var watch=engine.add("example",()->{calls.incrementAndGet();return CompletableFuture.completedFuture(1);});
+   assertTrue(entered.await(3,TimeUnit.SECONDS));engine.close();
+   assertTrue(watch.isClosed());assertFalse(engine.terminated());
+  }finally{release.countDown();engine.close();}
+  assertTrue(timer.awaitTermination(3,TimeUnit.SECONDS));assertTrue(engine.terminated());assertEquals(0,calls.get());
+ }
  private static JavaWatches manual(java.util.function.LongSupplier revision,java.util.function.LongSupplier clock){
   return new JavaWatches(revision,clock,()->new ScheduledThreadPoolExecutor(1){
    @Override public ScheduledFuture<?> scheduleWithFixedDelay(Runnable task,long initial,long delay,TimeUnit unit){return super.scheduleWithFixedDelay(task,1,1,TimeUnit.DAYS);}

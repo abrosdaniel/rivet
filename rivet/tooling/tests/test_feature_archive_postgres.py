@@ -13,17 +13,22 @@ sys.path.insert(0, str(TOOLS))
 from feature_archive import validate
 
 
-@unittest.skipUnless(os.getenv('RIVET_TEST_ARCHIVE_CONTAINER'), 'Requires isolated PostgreSQL container')
+@unittest.skipUnless(os.getenv('RIVET_TEST_ARCHIVE_CONTAINER') or os.getenv('RIVET_TEST_ARCHIVE_PORT'),
+                     'Requires explicit isolated PostgreSQL container or port')
 class FeatureArchivePostgres(unittest.TestCase):
     def test_real_export_preserves_live_data_and_excludes_retained_features(self):
-        container = os.environ['RIVET_TEST_ARCHIVE_CONTAINER']
+        container = os.environ.get('RIVET_TEST_ARCHIVE_CONTAINER')
         user = os.environ.get('RIVET_TEST_ARCHIVE_USER', 'rivet_test')
+        host = os.environ.get('RIVET_TEST_ARCHIVE_HOST', '127.0.0.1')
+        port = os.environ.get('RIVET_TEST_ARCHIVE_PORT', '5432')
         database = 'rivet_archive_test_' + uuid.uuid4().hex
-        prefix = ['docker', 'exec', '-i', container]
+        prefix = ['docker', 'exec', '-i', '-e', 'PGPASSWORD', container] if container else []
+        connection = ['--host', host, '--port', port, '--username', user, '--no-password']
+        environment = {**os.environ, 'PGPASSWORD': os.environ.get('RIVET_TEST_DB_PASSWORD', '')}
         def sql(text, db=database):
             return subprocess.check_output([*prefix, 'psql', '-X', '-qAt', '-v', 'ON_ERROR_STOP=1',
-                                            '-U', user, '-d', db], input=text.encode())
-        subprocess.run([*prefix, 'createdb', '-U', user, database], check=True)
+                                            *connection, '-d', db], input=text.encode(), env=environment)
+        subprocess.run([*prefix, 'createdb', *connection, database], check=True, env=environment)
         try:
             migrations = TOOLS.parent / 'core/src/main/resources/rivet/migrations'
             sql('CREATE SCHEMA rivet; SET search_path TO rivet;\n' +
@@ -59,9 +64,9 @@ class FeatureArchivePostgres(unittest.TestCase):
             with tempfile.TemporaryDirectory() as directory:
                 path = Path(directory) / 'archive.jsonl'
                 subprocess.run([sys.executable, str(TOOLS / 'database_backup.py'), 'export-features',
-                                '--container', container, '--database', database, '--user', user,
-                                '--file', str(path)], check=True,
-                               env={**os.environ, 'PGPASSWORD': os.environ.get('RIVET_TEST_DB_PASSWORD', '')})
+                                *(['--container', container] if container else []),
+                                '--host', host, '--port', port, '--database', database, '--user', user,
+                                '--file', str(path)], check=True, env=environment)
                 self.assertEqual({'documents': 4, 'community_relations': 1, 'community_event_preferences': 1,
                                   'community_group_items': 2, 'community_task_codes': 2,
                                   'community_task_stocks': 1, 'notices': 3}, validate(path))
@@ -73,4 +78,4 @@ class FeatureArchivePostgres(unittest.TestCase):
                 self.assertEqual('Встреча\nзавтра', next(v['body']['title'] for v in documents if v['id'] == 'event'))
             self.assertEqual(before, sql(snapshot), 'Export must not modify source rows')
         finally:
-            subprocess.run([*prefix, 'dropdb', '-U', user, database], check=True)
+            subprocess.run([*prefix, 'dropdb', *connection, database], check=True, env=environment)

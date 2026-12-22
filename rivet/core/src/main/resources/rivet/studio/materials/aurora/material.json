@@ -1,0 +1,25 @@
+{
+  "format": 1,
+  "id": "aurora",
+  "name": "Сияние",
+  "author": "Rivet",
+  "duration": 8000,
+  "width": 22,
+  "height": 10,
+  "parameters": [
+    {
+      "id": "speed",
+      "label": "Скорость",
+      "type": "number",
+      "min": 0,
+      "max": 4,
+      "value": 1
+    },
+    {
+      "id": "edgeColor",
+      "label": "Цвет края",
+      "type": "color",
+      "value": 1769374
+    }
+  ]
+}

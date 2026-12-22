@@ -60,9 +60,10 @@ jobs:
         if: steps.gate.outputs.publish == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
+          RIVET_TEST_RUN: ${{ github.event.workflow_run.id }}
           RIVET_RELEASE_COMMIT: ${{ github.event.workflow_run.head_sha }}
           RIVET_UPDATE_SIGNING_KEY: ${{ secrets.RIVET_UPDATE_SIGNING_KEY }}
-        run: python rivet/tooling/release.py --artifact tested --publish --signed-updates
+        run: python rivet/tooling/release.py --artifact tested --publish --signed-updates --require-provenance
       - name: Refresh documentation and update mirror
         if: steps.gate.outputs.publish == 'true'
         env:

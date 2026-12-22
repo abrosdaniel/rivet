@@ -16,16 +16,20 @@ tasks.named('jar') {
 
 // Catch packaging regressions before publishing a bundle that launchers cannot identify.
 tasks.register('verifyBundle') {
+    def releaseVersion = project.version
+    def iconFile = rootProject.file('rivet/icon_256x256.png')
+    def bundleFile = tasks.named('jar').flatMap { it.archiveFile }
+    def apiFile = project(':api').tasks.named('jar').flatMap { it.archiveFile }
     dependsOn tasks.named('jar'), ':api:jar'
     doLast {
-        def bundle = tasks.named('jar').get().archiveFile.get().asFile
-        assert bundle.name == "rivet-${project.version}-mc1.21.1-neoforge.jar"
+        def bundle = bundleFile.get().asFile
+        assert bundle.name == "rivet-${releaseVersion}-mc1.21.1-neoforge.jar"
         new java.util.zip.ZipFile(bundle).withCloseable { outer ->
             def metadata = outer.getInputStream(outer.getEntry('META-INF/neoforge.mods.toml')).getText('UTF-8')
             assert metadata.contains('displayName="Rivet"')
-            assert metadata.contains('version="' + project.version + '"')
+            assert metadata.contains('version="' + releaseVersion + '"')
             assert metadata.contains('logoFile="icon.png"')
-            assert outer.getInputStream(outer.getEntry('icon.png')).bytes == rootProject.file('rivet/icon_256x256.png').bytes
+            assert outer.getInputStream(outer.getEntry('icon.png')).bytes == iconFile.bytes
             def innerEntries = [:]
             new java.util.zip.ZipInputStream(outer.getInputStream(outer.getEntry('rivet/game.jar'))).withCloseable { inner ->
                 for (def entry = inner.nextEntry; entry != null; entry = inner.nextEntry) {
@@ -35,7 +39,7 @@ tasks.register('verifyBundle') {
             assert !innerEntries.keySet().any { it.startsWith('org/sqlite/') || it.startsWith('org/bouncycastle/') }
             assert innerEntries.containsKey('dev/abros/rivet/core/auth/AuthTls.class')
             assert innerEntries.containsKey('dev/abros/rivet/api/RivetApi.class')
-            new java.util.zip.ZipFile(project(':api').tasks.named('jar').get().archiveFile.get().asFile).withCloseable { api ->
+            new java.util.zip.ZipFile(apiFile.get().asFile).withCloseable { api ->
                 def classes = api.entries().toList().findAll { it.name.endsWith('.class') }
                 assert !classes.empty
                 classes.each { entry ->
@@ -77,6 +81,14 @@ tasks.register('verifyBundle') {
                 }
             }
             assert innerEntries.containsKey('io/github/humbleui/skija/windows/shared/icudtl.dat')
+            def natives = innerEntries.findAll { path, bytes ->
+                path.startsWith('io/github/humbleui/skija/') && (path.endsWith('.dll') || path.endsWith('.dylib') || path.endsWith('.so') || path.endsWith('.dat'))
+            }
+            assert natives.size() == 7
+            natives.each { path, bytes ->
+                def expected = java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance('SHA-256').digest(bytes)) + '\n'
+                assert new String(innerEntries[path + '.sha256'], 'US-ASCII') == expected : 'Bundled native checksum mismatch: ' + path
+            }
             assert !innerEntries.keySet().any { it.contains('VectorPrototype') }
             assert libraries['postgresql'].contains('org/postgresql/Driver.class')
             assert libraries['HikariCP'].contains('com/zaxxer/hikari/HikariDataSource.class')

@@ -15,16 +15,26 @@ final class ServerDatabase {
     static synchronized void liveSettings(dev.abros.rivet.core.ServerSettings value){settings=value;}
     static void install() {
         NeoForge.EVENT_BUS.addListener(EventPriority.HIGHEST,
-            (net.neoforged.neoforge.event.server.ServerAboutToStartEvent event) -> { reset(); try { settings=dev.abros.rivet.core.ServerSettings.load(net.neoforged.fml.loading.FMLPaths.GAMEDIR.get().toAbsolutePath().normalize()); } catch(java.io.IOException error){throw new IllegalStateException("Rivet: cannot read config/rivet-server.toml; startup stopped");} get(); });
+            (net.neoforged.neoforge.event.server.ServerAboutToStartEvent event) -> { if(!reset())throw new IllegalStateException("Rivet: previous server workers are still running; restart the process before opening another world"); try { settings=dev.abros.rivet.core.ServerSettings.load(net.neoforged.fml.loading.FMLPaths.GAMEDIR.get().toAbsolutePath().normalize()); } catch(java.io.IOException error){throw new IllegalStateException("Rivet: cannot read config/rivet-server.toml; startup stopped");} get(); });
         NeoForge.EVENT_BUS.addListener(EventPriority.LOWEST,
             (net.neoforged.neoforge.event.server.ServerStoppedEvent event) -> reset());
     }
 
-    private static synchronized void reset() {
+    static synchronized boolean reset() {
+        // A shutdown timeout is not termination. Do not close a pool under a still-running
+        // mutation, or allow that worker to discover a replacement database on next start.
+        boolean dataStopped = ServerDataRuntime.finishStop();
+        boolean tradesStopped = ServerTrades.finishStop();
+        boolean modulesStopped = ModuleWorkers.finishStop();
+        if (!dataStopped || !tradesStopped || !modulesStopped) {
+            com.mojang.logging.LogUtils.getLogger().error("Rivet PostgreSQL retained for unfinished workers; another server cannot start in this process yet");
+            return false;
+        }
         if (database != null) database.close();
         database = null;
         attempted = false;
         settings = null;
+        return true;
     }
 
     static synchronized PgDatabase get() {

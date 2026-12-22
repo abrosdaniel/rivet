@@ -7,7 +7,10 @@ import java.util.concurrent.*;
 
 /** Immutable colour snapshots are shaded off-thread; world access stays on the client thread. */
 final class MapTerrainCache {
-    record Image(long revision,int[][] levels){}
+    record Image(long revision,int[][] levels,MapMemoryBudget.Lease detail,MapMemoryBudget.Lease coarse) implements AutoCloseable {
+        Image retain(){return new Image(revision,levels,detail==null?null:detail.retain(),coarse.retain());}
+        @Override public void close(){MapDerivedMemory.close(detail,coarse);}
+    }
     private record Edge(int[] south,int[] east){
         int height(int x,int z,int fallback){int h=z==15?south[x]:east[z];return h==Integer.MIN_VALUE?fallback:h;}
         boolean same(Edge other){return other!=null&&Arrays.equals(south,other.south)&&Arrays.equals(east,other.east);}
@@ -27,17 +30,37 @@ final class MapTerrainCache {
     private static long change;
     private static final Map<WorldMapClient.TileKey,Source> sources=new HashMap<>();
     private static final Set<WorldMapClient.TileKey> pending=new HashSet<>();
-    private static long generation,revision,uploadStart,styleEpoch;
+    private static volatile long generation,styleEpoch;
+    private static long revision,uploadStart,uploadWorkStart;
     static long styleEpoch(){return styleEpoch;}
     private static int uploads;
     static void beginFrame(){uploadStart=0;uploads=0;}
-    static boolean uploadAllowed(){if(uploadStart==0)uploadStart=System.nanoTime();return uploads<8&&System.nanoTime()-uploadStart<2_000_000;}
-    static void uploaded(){if(uploadStart==0)uploadStart=System.nanoTime();uploads++;}
+    static boolean uploadAllowed(){if(uploadStart==0)uploadStart=System.nanoTime();if(uploads>=8||System.nanoTime()-uploadStart>=2_000_000||!MapFrameWork.admit(MapWorkBudget.Kind.UPLOAD))return false;uploadWorkStart=MapFrameWork.start();return true;}
+    static void uploaded(){if(uploadStart==0)uploadStart=System.nanoTime();uploads++;MapFrameWork.finish(MapWorkBudget.Kind.UPLOAD,uploadWorkStart);}
     static boolean canWork(){return WORKER.getQueue().remainingCapacity()>0;}
     static boolean waiting(WorldMapClient.TileKey key){return pending.contains(key)||changes.containsKey(key);}
     static long stateRevision(){return revision+change;}
-    static boolean work(Runnable action){try{WORKER.execute(action);return true;}catch(RejectedExecutionException ex){return false;}}
-    static void reset(){generation++;styleEpoch++;images.clear();edges.clear();overview.clear();changes.clear();sources.clear();pending.clear();}
+    static boolean work(Runnable action){try{execute(action);return true;}catch(RejectedExecutionException ex){return false;}}
+    /** Only derived images use cancellation; durable map writes never enter this path. */
+    static boolean derived(java.util.function.BooleanSupplier current,Runnable action,Runnable cancelled){
+        long owner=generation;
+        return work(()->{
+            if(owner!=generation||!current.getAsBoolean()){
+                if(dev.abros.rivet.core.PerformanceMetrics.start()!=0)dev.abros.rivet.core.PerformanceMetrics.record("client.map.colours.discarded",0,false);
+                Minecraft.getInstance().execute(cancelled);return;
+            }
+            try{action.run();}catch(RuntimeException|LinkageError failure){Minecraft.getInstance().execute(cancelled);throw failure;}
+        });
+    }
+    private static void execute(Runnable action){WORKER.execute(MapWorkMetrics.queued(MapWorkMetrics.Queue.COLOURS,action));}
+    static void reset(){generation++;styleEpoch++;images.values().forEach(Image::close);overview.values().forEach(Image::close);images.clear();edges.clear();overview.clear();changes.clear();sources.clear();pending.clear();}
+    static boolean evictDerived(Object protectedKey){
+        var key=images.keySet().stream().filter(k->!k.equals(protectedKey)).findFirst().orElse(null);
+        if(key==null)key=overview.keySet().stream().filter(k->!k.equals(protectedKey)).findFirst().orElse(null);
+        if(key==null)return false;forget(key);return true;
+    }
+    static void forget(WorldMapClient.TileKey key){var full=images.remove(key);if(full!=null)full.close();var small=overview.remove(key);if(small!=null)small.close();sources.remove(key);changes.remove(key);}
+    static void closeImages(Iterable<Image> values){for(var image:values)if(image!=null)image.close();}
     static void relightAll(){styleEpoch++;var keys=new HashSet<>(images.keySet());keys.addAll(overview.keySet());keys.addAll(pending);long stamp=++change;for(var key:keys)changes.put(key,stamp);}
     static void relight(MapLayer layer){
         styleEpoch++;
@@ -74,30 +97,37 @@ final class MapTerrainCache {
         var source=new Source(new java.lang.ref.WeakReference<>(tile),tile.revision(),north,west,corner,ceiling,depth,legible,style);
         if(cached!=null&&source.same(sources.get(key))&&!changes.containsKey(key))return cached;
         if(!canWork())return cached;
-        var snapshot=tile.copy();rememberEdge(key,tile);long owner=generation,stamp=changes.getOrDefault(key,0L);
+        // Temporary colour array plus copied tile primitives/reference arrays; object overhead is separate.
+        var memory=MapDerivedMemory.reserve(key,256L*4,85L*4,256L*4+8960);if(memory==null)return cached;
+        long captureStarted=dev.abros.rivet.core.PerformanceMetrics.start();MapTile snapshot;try{snapshot=tile.copy();rememberEdge(key,tile);}catch(RuntimeException|Error failure){MapDerivedMemory.close(memory);throw failure;}finally{dev.abros.rivet.core.PerformanceMetrics.end("client.map.snapshot",captureStarted);}long owner=generation,styleVersion=styleEpoch,stamp=changes.getOrDefault(key,0L);
         pending.add(key);
-        try{WORKER.execute(()->{
+        Runnable cancelled=()->{MapDerivedMemory.close(memory);if(owner==generation)pending.remove(key);};
+        if(!derived(()->styleVersion==styleEpoch,()->{
+            boolean posted=false;try{
+            long renderStarted=dev.abros.rivet.core.PerformanceMetrics.start();
             int[] pixels=new int[256];
             for(int z=0;z<16;z++)for(int x=0;x<16;x++){
                 if(snapshot.color(x,z)==0)continue;int h=snapshot.groundHeight(x,z);
                 int n=z==0?height(north,x,15,h):height(snapshot,x,z-1,h),nw=x==0?height(z==0?corner:west,15,z==0?15:z-1,h):z==0?height(north,x-1,15,h):height(snapshot,x-1,z-1,h);
                 pixels[z*16+x]=MapColors.render(snapshot,x,z,n,nw,ceiling,depth,worldHeight,legible,style);
             }
-            var levels=MapDetail.pyramid(pixels);
+            var levels=MapDetail.pyramid(pixels);memory[2].close();
+            dev.abros.rivet.core.PerformanceMetrics.end("client.map.colours.render",renderStarted);
             Minecraft.getInstance().execute(()->{
-                if(generation!=owner)return;pending.remove(key);
+                if(generation!=owner){MapDerivedMemory.close(memory);return;}pending.remove(key);
                 // Retain the last complete image while a newer environment or sample is pending.
-                if(changes.getOrDefault(key,0L)!=stamp)return;
+                if(changes.getOrDefault(key,0L)!=stamp){MapDerivedMemory.close(memory);return;}
                 sources.put(key,source);
                 if(changes.getOrDefault(key,0L)==stamp)changes.remove(key);
                 var previous=images.get(key);
                 long version=previous!=null&&Arrays.deepEquals(previous.levels(),levels)?previous.revision():++revision;
-                images.put(key,new Image(version,levels));
-                var reduced=levels.clone();reduced[0]=null;overview.put(key,new Image(version,reduced));
-                while(images.size()>WorldMapClient.CACHE_BUDGET.tiles()){var oldest=images.keySet().iterator().next();images.remove(oldest);sources.remove(oldest);}
-                while(overview.size()>WorldMapClient.CACHE_BUDGET.overview()){var oldest=overview.keySet().iterator().next();overview.remove(oldest);if(!images.containsKey(oldest))changes.remove(oldest);}
-            });
-        });}catch(RejectedExecutionException ex){pending.remove(key);}
+                var oldFull=images.put(key,new Image(version,levels,memory[0],memory[1].retain()));if(oldFull!=null)oldFull.close();
+                var reduced=levels.clone();reduced[0]=null;var oldSmall=overview.put(key,new Image(version,reduced,null,memory[1]));if(oldSmall!=null)oldSmall.close();
+                while(images.size()>WorldMapClient.CACHE_BUDGET.tiles()){var oldest=images.keySet().iterator().next();images.remove(oldest).close();sources.remove(oldest);}
+                while(overview.size()>WorldMapClient.CACHE_BUDGET.overview()){var oldest=overview.keySet().iterator().next();overview.remove(oldest).close();if(!images.containsKey(oldest))changes.remove(oldest);}
+            });posted=true;
+            }finally{if(!posted)MapDerivedMemory.close(memory);}
+        },cancelled)){cancelled.run();}
         return cached;
     }
     private static Edge edge(MapTile tile){

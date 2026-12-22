@@ -70,9 +70,6 @@ final class CommunityPlus {
   }
 
  }
- void profiles(JsonArray entries)throws Exception{
-  var ids=new ArrayList<String>();for(var e:entries)ids.add(Json.str(e.getAsJsonObject(),"uuid"));try(var q=db.connection().prepareStatement("SELECT player,about,interests FROM community_profile WHERE player=ANY(?)")){q.setArray(1,db.connection().createArrayOf("text",ids.toArray()));try(var rows=q.executeQuery()){while(rows.next())for(var e:entries){var row=e.getAsJsonObject();if(Json.str(row,"uuid").equals(rows.getString(1))){row.addProperty("about",rows.getString(2));row.addProperty("interests",rows.getString(3));}}}}
- }
  void home(CommunityStore.Actor a,JsonObject out,JsonArray groups)throws Exception{
   out.add("tasks",new JsonArray());var invitations=new JsonArray();if(store.modules().enabled("groups"))try(var q=db.connection().prepareStatement("SELECT body FROM community_documents WHERE section='groups' AND body->>'status'='open' AND jsonb_exists(body->'invitations',?) ORDER BY sequence DESC LIMIT 5")){q.setString(1,a.id());try(var rows=q.executeQuery()){while(rows.next()){var group=Json.parse(rows.getString(1));var row=CommunityPreview.of(group);dev.abros.rivet.core.LocalizedText.key("rivet.ui.you_have_been_invited_78128de8").put(row,"attention");invitations.add(row);}}}out.add("invitations",invitations);
   for(var entry:groups){var option=entry.getAsJsonObject();var group=store.get(Json.str(option,"value"));option.addProperty("membersCount",group.getAsJsonObject("members").size());var ids=new JsonArray();group.getAsJsonObject("members").keySet().forEach(ids::add);option.add("memberIds",ids);

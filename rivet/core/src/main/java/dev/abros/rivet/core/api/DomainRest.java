@@ -11,14 +11,14 @@ import static dev.abros.rivet.api.ApiException.Code.*;
 
 /** Backend-only domain facade; builds its own requests and never accepts menu operations or actor UUIDs. */
 public final class DomainRest implements RestApi.Extension {
-    public static final Set<String> DOMAINS=Set.of("groups","events","board","polls","ideas");
+    public static final Set<String> DOMAINS=DomainCatalog.COMMUNITIES;
     private final CommunityApiResources resources;
     private CommunityApiCommands commands;
     public DomainRest commands(CommunityApiCommands commands){this.commands=commands;return this;}
     private final ApiKeys keys;private final PlayerSessions sessions;private final CommunityStore store;
     public DomainRest(ApiKeys keys,PlayerSessions sessions,CommunityStore store){this(keys,sessions,store,null);}
     public DomainRest(ApiKeys keys,PlayerSessions sessions,CommunityStore store,CommunityApiResources resources){this.keys=keys;this.sessions=sessions;this.store=store;this.resources=resources;}
-    @Override public Set<String> capabilities(){var result=new HashSet<String>();result.add("rest.sessions");if(resources!=null)result.addAll(resources.capabilities());for(String domain:DOMAINS)if(store.modules().enabled(domain)&&store.configuration().getAsJsonArray("sections").contains(new JsonPrimitive(domain)))result.add("rest."+domain+".read");if(commands!=null)for(String capability:new HashSet<>(result))if(capability.endsWith(".read")&&!Set.of("rest.players.presence.read","rest.map.positions.read","rest.map.waystones.read","rest.statistics.read","rest.skins.read","rest.pack.read").contains(capability))result.add(capability.replace(".read",".write"));return Set.copyOf(result);}
+    @Override public Set<String> capabilities(){return DomainCatalog.capabilities(resources==null?Set.of():resources.capabilities(),store,commands!=null,false,true);}
     @Override public JsonObject handle(RestApi.Request request,String path,Map<String,String> query)throws Exception{
         return handle(request,path,query,null);
     }

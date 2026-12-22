@@ -54,7 +54,7 @@ public final class WorldMapClient {
     private static final Set<IndexRegion> regionLoading=new HashSet<>();
     private static final Map<IndexRegion,Long> regionRetries=new HashMap<>();
     private static final ThreadPoolExecutor INDEX_IO=new ThreadPoolExecutor(1,1,30,TimeUnit.SECONDS,new ArrayBlockingQueue<>(64),r->{var t=new Thread(r,"Rivet map index");t.setDaemon(true);return t;});
-    private static boolean indexIo(Runnable action){try{INDEX_IO.execute(action);return true;}catch(RejectedExecutionException full){return false;}}
+    private static boolean indexIo(Runnable action){try{INDEX_IO.execute(MapWorkMetrics.queued(MapWorkMetrics.Queue.INDEX,action));return true;}catch(RejectedExecutionException full){return false;}}
 
     private static final Set<MapLayer> indexing=new HashSet<>(),indexed=new HashSet<>();
     private static final Set<TileKey> changedChunks=new LinkedHashSet<>();
@@ -85,7 +85,20 @@ public final class WorldMapClient {
     private static String error="";
     private static final Set<Object> diskErrors=new LinkedHashSet<>();private static long diskLogAt;
     static void reload(){MapBlockColors.clear();resample();Minimap.reset();MapMobIcons.clear();}
-    static void chunkLoaded(net.minecraft.client.multiplayer.ClientLevel level,net.minecraft.world.level.ChunkPos pos){scanned.keySet().removeIf(k->k.dimension().equals(level.dimension().location().toString())&&k.x()==pos.x&&k.z()==pos.z);idleTick=Integer.MIN_VALUE;}
+    static void chunkLoaded(net.minecraft.client.multiplayer.ClientLevel level,net.minecraft.world.level.ChunkPos pos){
+        String dimension=level.dimension().location().toString();
+        // Vanilla invalidates biome tint in this same 3x3 halo: edge samples can have
+        // used an absent neighbour's fallback biome before its packet arrived.
+        scanned.keySet().removeIf(k->k.dimension().equals(dimension)&&Math.abs((long)k.x()-pos.x)<=1&&Math.abs((long)k.z()-pos.z)<=1);
+        // A partial copy must restart too; its early columns may contain the old biome.
+        if(scanning!=null&&scanning.dimension().equals(dimension)&&Math.abs((long)scanning.x()-pos.x)<=1&&Math.abs((long)scanning.z()-pos.z)<=1){
+            var interrupted=scanning;finishScan();
+            // Changed tiles may lie outside the current discovery offsets. Keep their
+            // pending update, using the same bounded overflow policy as changed().
+            if(changedChunks.size()<4096)changedChunks.add(interrupted);
+        }
+        idleTick=Integer.MIN_VALUE;
+    }
     static void shutdown(){flush(true);enqueue(()->writes.drain(System.currentTimeMillis(),16416,true,(key,ex)->com.mojang.logging.LogUtils.getLogger().warn("Map snapshot remains unsaved",ex)));INDEX_IO.shutdown();PREVIEW_IO.shutdown();IO.shutdown();try{if(!PREVIEW_IO.awaitTermination(5,TimeUnit.SECONDS))com.mojang.logging.LogUtils.getLogger().warn("Rivet map previews did not finish before shutdown");if(!IO.awaitTermination(5,TimeUnit.SECONDS))com.mojang.logging.LogUtils.getLogger().warn("Rivet map saving did not finish before shutdown");}catch(InterruptedException ex){Thread.currentThread().interrupt();}}
     private static boolean storageMaintenance;
     static boolean storageAvailable(){return !storageMaintenance&&Minecraft.getInstance().level==null&&repository==null&&writes.size()==0&&!writing.get()&&IO.getActiveCount()==0&&IO.getQueue().isEmpty()&&INDEX_IO.getActiveCount()==0&&INDEX_IO.getQueue().isEmpty()&&PREVIEW_IO.getActiveCount()==0&&PREVIEW_IO.getQueue().isEmpty();}
@@ -104,7 +117,7 @@ public final class WorldMapClient {
     }
     static MapRepository ownRepository(){return repository;}
     static boolean io(Runnable work){return submit(work);}
-    static boolean previewIo(Runnable work){try{PREVIEW_IO.execute(work);return true;}catch(RejectedExecutionException ex){return false;}}
+    static boolean previewIo(Runnable work){try{PREVIEW_IO.execute(MapWorkMetrics.queued(MapWorkMetrics.Queue.PREVIEWS,work));return true;}catch(RejectedExecutionException ex){return false;}}
     static UUID worldId(){return world;}
     static boolean cavesAllowed(){var mc=Minecraft.getInstance();if(!allowed())return false;if(mc.hasSingleplayerServer())return dev.abros.rivet.server.ServerMap.cavesAllowed();return ClientMapPolicy.current().caves();}
     static MapExport.Source exportSource(MapLayer layer){if(repository==null||!allowed())return null;var snapshot=new HashMap<MapRepository.Chunk,MapTile>();for(var e:tiles.entrySet())if(e.getKey().layer().equals(layer))snapshot.put(new MapRepository.Chunk(e.getKey().x(),e.getKey().z()),e.getValue().copy());return new MapExport.Source(repository,receivedRepository,Map.copyOf(snapshot));}
@@ -130,7 +143,7 @@ public final class WorldMapClient {
     }
     private static <K> void trimRetries(Map<K,Long> retries){if(retries.size()>512){retries.entrySet().removeIf(e->e.getValue()<System.currentTimeMillis());while(retries.size()>512)retries.remove(retries.keySet().iterator().next());}}
     private static boolean submit(Runnable action) { if(IO.getQueue().size()>=IO_CAPACITY)return false;return enqueue(action); }
-    private static boolean enqueue(Runnable action) { try{IO.execute(action);return true;}catch(RejectedExecutionException ex){return false;} }
+    private static boolean enqueue(Runnable action) { try{IO.execute(MapWorkMetrics.queued(MapWorkMetrics.Queue.FILES,action));return true;}catch(RejectedExecutionException ex){return false;} }
     @FunctionalInterface private interface MetadataReader<T>{List<T> read()throws Exception;}
     @SuppressWarnings("unchecked")
     private static <T> void readMetadata(MapRepository repo,String part,MetadataReader<T> reader,java.util.function.Consumer<List<T>> accept){
@@ -152,6 +165,10 @@ public final class WorldMapClient {
         UUID id=identity(),owner=mc.player.getUUID();
         if(!id.equals(world)||!owner.equals(player)) {
             reset();deaths.observe(mc.player.isDeadOrDying());world=id;player=owner;repository=new MapRepository(mc.gameDirectory.toPath().resolve("rivet/maps"),id,owner);receivedRepository=new MapRepository(mc.gameDirectory.toPath().resolve("rivet/maps-received"),id,owner);
+            // A reconnect may read the region before the last session's queued writes land.
+            var folder=repository.storageDirectory();
+            for(var entry:writes.pendingKeys())if(entry.owner().equals(folder)&&entry.part() instanceof TileKey key)
+                known.computeIfAbsent(key.layer(),unused->new HashSet<>()).add(new MapRepository.Chunk(key.x(),key.z()));
             String worldLabel=mc.getSingleplayerServer()!=null?mc.getSingleplayerServer().getWorldData().getLevelName():mc.getCurrentServer()!=null?mc.getCurrentServer().name:"";String playerLabel=mc.player.getGameProfile().getName();
             submit(()->{try{new MapStorage(mc.gameDirectory.toPath().resolve("rivet")).remember(id,owner,worldLabel,playerLabel);}catch(java.io.IOException ignored){}});
         }
@@ -249,7 +266,7 @@ public final class WorldMapClient {
     }
     private static boolean save(TileKey key,MapTile tile) {
         var repo=repository;var snapshot=tile.copy();
-        if(!write(repo,key,snapshot,v->{repo.write(key.layer(),key.x(),key.z(),(MapTile)v);Minecraft.getInstance().execute(()->{if(repository!=repo)return;var bits=regions.get(new IndexRegion(key.layer(),Math.floorDiv(key.x(),64),Math.floorDiv(key.z(),64)));if(bits!=null){int bit=Math.floorMod(key.z(),64)*64+Math.floorMod(key.x(),64);if(!bits.get(bit)){bits.set(bit);knownRevision++;}}});}))return false;
+        if(!write(repo,key,snapshot,v->{repo.write(key.layer(),key.x(),key.z(),(MapTile)v);Minecraft.getInstance().execute(()->{if(repository==null||!repository.storageDirectory().equals(repo.storageDirectory()))return;var bits=regions.get(new IndexRegion(key.layer(),Math.floorDiv(key.x(),64),Math.floorDiv(key.z(),64)));if(bits!=null){int bit=Math.floorMod(key.z(),64)*64+Math.floorMod(key.x(),64);if(!bits.get(bit)){bits.set(bit);knownRevision++;}}});}))return false;
         dirty.remove(key);return true;
     }
     static void index(MapLayer dimension) {
@@ -263,7 +280,7 @@ public final class WorldMapClient {
     static List<TileKey> visibleTiles(MapLayer dimension,MapViewport view,int width,int height) {
         double dx=width/view.zoom()/2+16,dz=height/view.zoom()/2+16;
         var window=new Window(dimension,(int)Math.floor((view.x()-dx)/16),(int)Math.floor((view.x()+dx)/16),(int)Math.floor((view.z()-dz)/16),(int)Math.floor((view.z()+dz)/16),knownRevision);
-        if(!indexAreaReady(dimension,window.minX()-1,window.maxX(),window.minZ()-1,window.maxZ()))return List.of();
+        indexAreaReady(dimension,window.minX()-1,window.maxX(),window.minZ()-1,window.maxZ()); // Each arriving region advances knownRevision.
         var result=windows.get(window);if(result!=null)return result;
         var found=new HashSet<TileKey>();
         for(int z=Math.floorDiv(window.minZ(),64);z<=Math.floorDiv(window.maxZ(),64);z++)for(int x=Math.floorDiv(window.minX(),64);x<=Math.floorDiv(window.maxX(),64);x++){
@@ -302,7 +319,11 @@ public final class WorldMapClient {
         // Share the time budget across ticks and frames, including low-FPS windows.
         long budget=MapWorkBudget.samplingNanos(elapsed);
         long deadline=now+budget;
-        do {if(!explore())break;}while(System.nanoTime()<deadline);
+        while(MapFrameWork.admit(MapWorkBudget.Kind.SAMPLE)) {
+            long started=MapFrameWork.start(),finished;boolean more;
+            try{more=explore();}finally{finished=MapFrameWork.finish(MapWorkBudget.Kind.SAMPLE,started);}
+            if(!more||(finished==0?System.nanoTime():finished)>=deadline)break;
+        }
     }
     private static boolean explore() {
         var mc=Minecraft.getInstance();var level=mc.level;var pos=mc.player.blockPosition();String dim=level.dimension().location().toString();var active=MapCaves.layer(dim);int top=MapCaves.top(dim);

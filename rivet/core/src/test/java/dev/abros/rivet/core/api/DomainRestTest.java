@@ -124,7 +124,7 @@ class DomainRestTest {
   var key=keys.create(root,"limited",Set.of("server.status.read"),1,100);String prior=token;token=Files.readString(key.deliveryFile()).trim();assertEquals(403,get("groups",null).status());assertEquals(403,post("password","{}").status());token=prior;
   assertEquals(400,post("link","{\"x\":\"a\",\"x\":\"b\"}").status());assertEquals(400,post("link","{} trailing").status());
   var cfg=ServerSettings.parse(ServerSettings.template().replace("[events]\n# События, участники и напоминания.\nenabled = true","[events]\n# События, участники и напоминания.\nenabled = false"));assertFalse(cfg.modules().enabled("events"));
-  var disabled=new CommunityStore(db,CommunityStore.defaults(),TaskLimits.defaults(),cfg.modules());
+  var disabled=new CommunityStore(db,CommunityStore.defaults(),cfg.modules());
   rest=new RestApi(RestApiTest.feed(),RestApi.authorization(keys),RestApiTest.settings(Set.of()),new DomainRest(keys,sessions,disabled));assertEquals(503,get("events",null).status());
  }
  @Test void groupMembershipIsCheckedAgainOnEveryRead()throws Exception{
@@ -325,7 +325,7 @@ class DomainRestTest {
    var publicView=java.connect("example_mod",null);var own=java.connect("example_mod",UUID.fromString(player));
    for(var d:dev.abros.rivet.api.DomainData.Community.values()){
     if(d==dev.abros.rivet.api.DomainData.Community.GROUPS)assertNotNull(publicView.community(d,"").get());
-    else assertEquals(ApiException.Code.MODULE_DISABLED,((ApiException)assertThrows(java.util.concurrent.ExecutionException.class,()->publicView.community(d,"").get()).getCause()).code());
+    else assertEquals(ApiException.Code.UNAVAILABLE,((ApiException)assertThrows(java.util.concurrent.ExecutionException.class,()->publicView.community(d,"").get()).getCause()).code());
    }
    var groupId=UUID.fromString(group());assertEquals("Team",publicView.document(dev.abros.rivet.api.DomainData.Community.GROUPS,groupId).get().title());
    assertTrue(own.capabilities().get().contains("groups.write"));assertFalse(publicView.capabilities().get().contains("groups.write"));
@@ -372,7 +372,9 @@ class DomainRestTest {
   try(var service=new JavaDomains(db,store,cfg)){
    var view=service.connect("example_mod",UUID.fromString(player));
    assertFalse(view.capabilities().get().contains("map.read"));assertEquals(ApiException.Code.MODULE_DISABLED,((ApiException)assertThrows(java.util.concurrent.ExecutionException.class,()->view.publications(false,"",OptionalLong.empty()).get()).getCause()).code());
-   assertEquals(ApiException.Code.INVALID_ARGUMENT,((ApiException)assertThrows(java.util.concurrent.ExecutionException.class,()->view.task(null).get()).getCause()).code());
+   // Retired domains refuse before payload validation; active disabled modules remain distinct.
+   assertEquals(ApiException.Code.UNAVAILABLE,((ApiException)assertThrows(java.util.concurrent.ExecutionException.class,()->view.task(null).get()).getCause()).code());
+   assertEquals(ApiException.Code.INVALID_ARGUMENT,((ApiException)assertThrows(java.util.concurrent.ExecutionException.class,()->view.profile(null).get()).getCause()).code());
    assertThrows(ApiException.class,()->service.connect("../bad",null));
   }
  }

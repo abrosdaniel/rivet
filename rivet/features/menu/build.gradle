@@ -1,0 +1,5 @@
+dependencies {
+    implementation project(':feature-foundation')
+}
+ext.domainFiles = 'Menu* RequestSession Ui* Paged* NotificationRefresh NotificationGroups AdminDashboardView DisplayCounts RestartCountdown SupportReport NativeLayout ScrollLayout ScreenState RowDelta'
+ext.domainTests = 'MenuRoutesTest MenuAccessTest'

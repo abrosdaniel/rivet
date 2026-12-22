@@ -16,6 +16,7 @@ import net.minecraft.world.level.block.SkullBlock;
 /** Uses the real upload, profile, texture-manager, wardrobe and skull renderer paths. */
 final class HdAppearanceHarness {
  private static int step,width,capeWidth;private static long next;private static String skinHash,capeHash,skinId,before;private static boolean done;
+ private static java.util.concurrent.CompletableFuture<net.minecraft.resources.ResourceLocation> atomicSkin,atomicCape;
  static void tick(Minecraft mc,long now)throws Exception{
   if(done||now<next||!SkinClient.available()||SkinClient.busy||!SkinClient.library.has("maxResolution"))return;next=now+700;
   if(System.getenv("RIVET_HD_RELOAD")!=null){
@@ -38,7 +39,8 @@ final class HdAppearanceHarness {
    case 9->{byte[] png=png(capeWidth,true);capeHash=Hashes.sha256(CapeImage.normalize(png,2097152));SkinClient.upload("HD cape "+capeWidth,false,png,true);step++;}
    case 10->{var cape=mc.player.getSkin().capeTexture();if(cape==null||!cape.getPath().endsWith(capeHash))return;checkPixels(mc,cape,capeWidth,capeWidth/2);check(mc.player.getSkin().elytraTexture()==null,"HD cape wing area detected");mc.setScreen(new SkinsScreen(null,true));equipment(mc,3);step++;}
    case 11->{capture(mc,"hd-elytra-"+capeWidth);equipment(mc,0);step++;}
-   case 12->{capture(mc,"hd-cape-"+capeWidth);var bytes=SkinClient.class.getDeclaredField("textureBytes");bytes.setAccessible(true);check(bytes.getLong(null)<=32L*1024*1024,"decoded texture budget");System.out.println("RIVET_HD_APPEARANCE_OK width="+width+" capeWidth="+capeWidth);done=true;if(System.getenv("RIVET_HD_EXIT")!=null)mc.stop();}
+   case 12->{capture(mc,"hd-cape-"+capeWidth);var bytes=SkinClient.class.getDeclaredField("textureBytes");bytes.setAccessible(true);check(bytes.getLong(null)<=32L*1024*1024,"decoded texture budget");atomicSkin=SkinClient.preview(png(64,false));atomicCape=SkinClient.capePreview(AppearanceSnapshotContracts.cape());step++;}
+   case 13->{if(!atomicSkin.isDone()||!atomicCape.isDone())return;AppearanceSnapshotContracts.verify(atomicSkin.join(),atomicCape.join());System.out.println("RIVET_HD_APPEARANCE_OK width="+width+" capeWidth="+capeWidth);done=true;if(System.getenv("RIVET_HD_EXIT")!=null)mc.stop();}
   }
  }
  private static void equipment(Minecraft mc,int mode)throws Exception{var f=SkinsScreen.class.getDeclaredField("previewEquipment");f.setAccessible(true);f.setInt(mc.screen,mode);var m=SkinsScreen.class.getDeclaredMethod("updateEquipment");m.setAccessible(true);m.invoke(mc.screen);}
@@ -56,7 +58,7 @@ final class HdAppearanceHarness {
   }
   var out=new java.io.ByteArrayOutputStream();javax.imageio.ImageIO.write(image,"PNG",out);return out.toByteArray();
  }
- private static final class HeadScreen extends Screen {
+ private static final class HeadScreen extends Screen implements RivetUiScreen {
   private final net.minecraft.world.item.ItemStack head=new net.minecraft.world.item.ItemStack(Items.PLAYER_HEAD);
   HeadScreen(ResolvableProfile owner){super(Component.literal("HD head"));head.set(net.minecraft.core.component.DataComponents.PROFILE,owner);}
   @Override public void render(GuiGraphics g,int mx,int my,float dt){g.fill(0,0,width,height,0xff252533);g.drawCenteredString(font,"HD head + face: "+HdAppearanceHarness.width+" px",width/2,25,0xffffff);g.pose().pushPose();g.pose().translate(width/2f-80,height/2f-32,0);g.pose().scale(4,4,4);g.renderItem(head,0,0);g.pose().popPose();net.minecraft.client.gui.components.PlayerFaceRenderer.draw(g,minecraft.player.getSkin(),width/2+24,height/2-32,64);}

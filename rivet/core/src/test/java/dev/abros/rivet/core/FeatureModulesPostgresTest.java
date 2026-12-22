@@ -10,7 +10,7 @@ import static org.junit.jupiter.api.Assertions.*;
 @Tag("postgres") class FeatureModulesPostgresTest {
  @TempDir Path root;
  CommunityStore.Actor actor=new CommunityStore.Actor(UUID.randomUUID().toString(),"Owner",true,true);
- CommunityStore store(PgDatabase db,String... disabled)throws Exception{return new CommunityStore(db,CommunityStore.defaults(),TaskLimits.defaults(),ServerSettings.parse(FeatureModulesTest.disabled(disabled)).modules());}
+ CommunityStore store(PgDatabase db,String... disabled)throws Exception{return new CommunityStore(db,CommunityStore.defaults(),ServerSettings.parse(FeatureModulesTest.disabled(disabled)).modules());}
  @Test void archivedTaskCannotBeReadOrChangedThroughGroupItems()throws Exception{
   var db=TestDatabase.database(root);var store=store(db);store.seen(actor);
   var request=Json.parse("{\"section\":\"groups\",\"op\":\"create\",\"title\":\"Keep group\",\"description\":\"Preserve group\",\"type\":\"Команда\"}");String group=Json.str(store.request(actor,request).getAsJsonObject("detail"),"id"),task=UUID.randomUUID().toString();

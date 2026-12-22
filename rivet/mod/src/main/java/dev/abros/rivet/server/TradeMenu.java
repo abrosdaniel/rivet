@@ -19,7 +19,7 @@ import java.util.*;
  * No vanilla drop, creative clone or item-defined click hook may bypass escrow. */
 public final class TradeMenu extends AbstractContainerMenu {
  private static final DeferredRegister<MenuType<?>> TYPES=DeferredRegister.create(Registries.MENU,"rivet");
- public static final DeferredHolder<MenuType<?>,MenuType<TradeMenu>> TYPE=TYPES.register("trade",()->IMenuTypeExtension.create((id,inv,data)->new TradeMenu(id,inv,data.readUtf())));
+ public static final DeferredHolder<MenuType<?>,MenuType<TradeMenu>> TYPE=TYPES.register("trade",()->IMenuTypeExtension.create((id,inv,data)->{var menu=new TradeMenu(id,inv,data.readUtf());if(data.readableBytes()>=Long.BYTES)menu.navigation=data.readLong();return menu;}));
  public static void register(IEventBus bus){TYPES.register(bus);}
  public static final int PAGE=18, STRIDE=24, INVENTORY=48, HOTBAR=75, END=84;
  public final String dealId;
@@ -31,6 +31,7 @@ public final class TradeMenu extends AbstractContainerMenu {
  private boolean resultLayout;
  private int dragMode;public int ownPage,otherPage;
  public long revision;
+ public long navigation;
  public String status="draft";
  public boolean accepted,otherAccepted,gift,frozen;
  public int ownPages=1,otherPages=1;
@@ -56,12 +57,12 @@ public final class TradeMenu extends AbstractContainerMenu {
  public final Map<Integer,Change> changes=new HashMap<>();
  private boolean editable(){return status.equals("draft")||status.equals("open");}
  public void reload(){if(!(player instanceof ServerPlayer p))return;try{
-  var s=ServerTrades.require(p);var d=s.book.require(dealId,p.getStringUUID());revision=d.revision;status=d.status;frozen=d.frozenAt>0;accepted=d.accepted(p.getStringUUID());otherAccepted=d.accepted(d.a.equals(p.getStringUUID())?d.b:d.a);gift=d.gift;dirty=d.dirty(p.getStringUUID());otherDirty=d.dirty(d.a.equals(p.getStringUUID())?d.b:d.a);
+  var s=ServerTrades.require(p);var book=s.view(dealId,p.getStringUUID());var d=book.require(dealId,p.getStringUUID());revision=d.revision;status=d.status;frozen=d.frozenAt>0;accepted=d.accepted(p.getStringUUID());otherAccepted=d.accepted(d.a.equals(p.getStringUUID())?d.b:d.a);gift=d.gift;dirty=d.dirty(p.getStringUUID());otherDirty=d.dirty(d.a.equals(p.getStringUUID())?d.b:d.a);
   own.clear();for(var item:d.items(p.getStringUUID()))own.add(TradeItems.decode(item,p.registryAccess()));
-  otherId=d.a.equals(p.getStringUUID())?d.b:d.a;otherName=d.a.equals(p.getStringUUID())?d.nameB:d.nameA;otherOnline=p.server.getPlayerList().getPlayer(UUID.fromString(otherId))!=null;ownEmpty=own.isEmpty();canCollect=java.util.stream.Stream.concat(own.stream(),java.util.stream.Stream.of(TradeItems.decode(s.book.cursors.get(p.getStringUUID()),p.registryAccess()))).filter(item->!item.isEmpty()).anyMatch(item->p.getInventory().items.stream().anyMatch(target->target.isEmpty()||ItemStack.isSameItemSameComponents(item,target)&&target.getCount()<target.getMaxStackSize()));
+  otherId=d.a.equals(p.getStringUUID())?d.b:d.a;otherName=d.a.equals(p.getStringUUID())?d.nameB:d.nameA;otherOnline=p.server.getPlayerList().getPlayer(UUID.fromString(otherId))!=null;ownEmpty=own.isEmpty();canCollect=java.util.stream.Stream.concat(own.stream(),java.util.stream.Stream.of(TradeItems.decode(book.cursors.get(p.getStringUUID()),p.registryAccess()))).filter(item->!item.isEmpty()).anyMatch(item->p.getInventory().items.stream().anyMatch(target->target.isEmpty()||ItemStack.isSameItemSameComponents(item,target)&&target.getCount()<target.getMaxStackSize()));
   var other=d.shownToOther(otherId);ownPages=Math.max(1,(own.size()+(editable()?PAGE:PAGE-1))/PAGE);otherPages=Math.max(1,(other.size()+PAGE-1)/PAGE);otherEmpty=other.isEmpty();if(editable()&&!status.equals("draft")){int ownDisplay=own.size()+removed(baseline(d,p.getStringUUID()),d.items(p.getStringUUID())).size();int otherDisplay=other.size()+removed(d.previous(otherId),other).size();ownPages=Math.max(ownPages,(ownDisplay+PAGE-1)/PAGE);otherPages=Math.max(otherPages,(otherDisplay+PAGE-1)/PAGE);}ownPage=Math.min(ownPage,ownPages-1);otherPage=Math.min(otherPage,otherPages-1);
   for(int i=0;i<STRIDE;i++){trays.setItem(i,i<PAGE&&ownPage*PAGE+i<own.size()?own.get(ownPage*PAGE+i).copy():ItemStack.EMPTY);trays.setItem(i+STRIDE,i<PAGE&&otherPage*PAGE+i<other.size()?TradeItems.decode(other.get(otherPage*PAGE+i),p.registryAccess()):ItemStack.EMPTY);}
-  for(int i=0;i<36;i++)shadow.setItem(i,p.getInventory().getItem(i).copy());setCarried(TradeItems.decode(s.book.cursors.get(p.getStringUUID()),p.registryAccess()));
+  for(int i=0;i<36;i++)shadow.setItem(i,p.getInventory().getItem(i).copy());setCarried(TradeItems.decode(book.cursors.get(p.getStringUUID()),p.registryAccess()));
   var state=new JsonObject();state.addProperty("kind","menu");state.addProperty("frozen",frozen);state.addProperty("dirty",dirty);state.addProperty("otherDirty",otherDirty);state.addProperty("otherName",otherName);state.addProperty("otherId",otherId);state.addProperty("otherOnline",otherOnline);state.addProperty("ownEmpty",ownEmpty);state.addProperty("canCollect",canCollect);state.addProperty("otherEmpty",otherEmpty);state.addProperty("container",containerId);state.addProperty("revision",revision);state.addProperty("status",status);state.addProperty("accepted",accepted);state.addProperty("otherAccepted",otherAccepted);state.addProperty("gift",gift);state.addProperty("ownPage",ownPage);state.addProperty("otherPage",otherPage);state.addProperty("ownPages",ownPages);state.addProperty("otherPages",otherPages);PacketDistributor.sendToPlayer(p,new TradeWire.State(state.toString(),changes(d,p)));broadcastFullState();
  }catch(Exception error){ServerTrades.error(p,error);}}
  private List<TradeBook.Item> baseline(TradeBook.Deal d,String who){return d.dirty(who)?d.published(who):d.previous(who);}

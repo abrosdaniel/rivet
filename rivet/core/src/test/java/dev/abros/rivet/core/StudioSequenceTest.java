@@ -1,0 +1,195 @@
+package dev.abros.rivet.core;
+
+import java.util.*;
+import java.nio.file.*;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import static org.junit.jupiter.api.Assertions.*;
+import static dev.abros.rivet.core.StudioSequence.*;
+import static dev.abros.rivet.core.StudioProject.*;
+
+class StudioSequenceTest {
+    private static final UUID member=UUID.randomUUID();
+    static StudioSequence sample(){
+        return new StudioSequence(2,UUID.randomUUID(),UUID.randomUUID(),0,"Montage",5000,true,List.of(
+            new Anchor(500,"Pass",Stop.PASS),new Anchor(1000,"Intro",Stop.DEFAULT),new Anchor(3000,"End",Stop.WAIT)),
+            List.of(new Track("A",false,false,List.of(new Clip(new Cue(UUID.randomUUID(),Kind.TITLE,0,500,"a"),null),
+                new Clip(new Cue(UUID.randomUUID(),Kind.FADE,500,500,""),"Blue"))),
+                new Track("B",false,false,List.of())),null,new Organization(Map.of("Blue",Set.of(member)),Map.of()));
+    }
+    @Test void trackOrderIsStableAndOverlappingTitlesSurvive(){
+        var seq=sample();
+        var upper=seq.tracks().getFirst();
+        var lower=new Track("B",false,false,List.of(new Clip(new Cue(UUID.randomUUID(),Kind.TITLE,0,500,"b"),null)));
+        var both=seq.edit(List.of(upper,lower),seq.anchors());
+        var scene=both.playback().scenes().getFirst();
+        assertEquals(List.of("b","a"),scene.layers(250,0,0).stream().map(Frame::title).toList());
+        var moved=StudioSequence.decode(both.moveTrack(0,1).json());
+        assertEquals("b",moved.playback().scenes().getFirst().frame(250).title());
+        assertEquals(List.of(upper),moved.removeTrack(0).tracks());
+        assertTrue(moved.removeTrack(0).removeTrack(0).tracks().getFirst().clips().isEmpty());
+        var locked=seq.edit(List.of(new Track("lock",true,false,List.of()),lower),seq.anchors());
+        assertThrows(IllegalArgumentException.class,()->locked.moveTrack(0,1));
+        assertThrows(IllegalArgumentException.class,()->locked.removeTrack(0));
+    }
+    @Test void independentViewNeverGrantsOperator(){
+        var author=UUID.randomUUID();
+        var cast=new StudioCast(author,Map.of(member,Set.of(StudioCast.Role.PARTICIPANT)),
+            Map.of(member,Set.of(StudioCast.Option.FREE,StudioCast.Option.CLEAR_SCREEN)));
+        var fade=sample().tracks().getFirst().clips().getLast().cue();
+        assertFalse(cast.includes(member,fade));
+        assertTrue(cast.includes(author,fade));
+        assertTrue(cast.controlsBody(member));
+        assertFalse(cast.controlsBody(author));
+        assertFalse(cast.assignments().get(member).contains(StudioCast.Role.OPERATOR));
+        assertThrows(IllegalArgumentException.class,()->new StudioCast(author,Map.of(),cast.options()));
+    }
+    @Test void fadeControlsAndCustomCurves(){
+        for(int in:List.of(0,200,500))for(int out:List.of(0,200,500)){
+            var fade=new StudioFade(0x123456,80,in,out);
+            var cue=new Cue(UUID.randomUUID(),Kind.FADE,0,1000,"",null,null,null,fade.keys(1000));
+            assertEquals(fade,StudioFade.read(cue));
+            assertEquals(.8f,cue.opacity(500));
+            assertEquals(in==0?.8f:0f,cue.opacity(0));
+        }
+        var custom=new Cue(UUID.randomUUID(),Kind.FADE,0,1000,"",null,null,null,List.of(new Key(0,60,0,Curve.STEP)));
+        assertNull(StudioFade.read(custom));
+        assertThrows(IllegalArgumentException.class,()->new StudioFade(0,90,600,500).keys(1000));
+    }
+    @Test void suggestionsStayInsidePolicy(){
+        assertFalse(StudioCommand.allowedPrefix("trigger "));
+        assertEquals("give Alex minecraft:apple",StudioCommand.parse("/give Alex minecraft:apple").resolve("Bob"));
+        assertEquals("give Bob minecraft:apple",StudioCommand.parse("/give @a minecraft:apple").resolve("Bob"));
+        assertEquals("scoreboard players add Alex alex 1",StudioCommand.parse("scoreboard players add alex alex 1").resolve("Alex"));
+        assertEquals("tag Tag add tag",StudioCommand.parse("tag tag add tag").resolve("Tag"));
+        assertFalse(StudioCommand.parse("give Alex minecraft:apple").matches("Bob"));
+        assertTrue(StudioCommand.parse("scoreboard players add Alex points 1").matches("Alex"));
+        assertFalse(StudioCommand.allowedPrefix("give @participants "));
+        assertFalse(StudioCommand.allowedPrefix("op "));
+        assertFalse(StudioCommand.allowedPrefix("execute run "));
+        assertTrue(StudioCommand.allowedPrefix("give @a "));
+    }
+    @Test void projectFoldersAndGroupsSurviveEdits(){
+        var seq=sample();
+        var library=new Organization(seq.library().groups(),Map.of("Intro",List.of(),"Intro/Space",List.of("fx.RIFT")));
+        var saved=seq.organize(library).relocateAnchor(1,1500).version(9);
+        assertEquals(library,StudioSequence.decode(saved.json()).library());
+        assertFalse(saved.playback().json().toString().contains(member.toString()));
+        assertThrows(IllegalArgumentException.class,()->new Organization(Map.of(),Map.of("Missing/Child",List.of())));
+        assertThrows(IllegalArgumentException.class,()->seq.organize(new Organization(Map.of(),Map.of())));
+    }
+    @Test void dragAcrossAnchors(){
+        var initial=sample();
+        assertSame(initial,initial.relocateAnchor(1,500));
+        assertSame(initial,initial.relocateAnchor(1,0));
+        assertSame(initial,initial.relocateAnchor(1,initial.length()));
+        var moved=initial.relocateAnchor(2,250);
+        assertEquals(new Anchor(250,"End",Stop.WAIT),moved.anchors().getFirst());
+        assertEquals(250,moved.next(0,true));
+        assertEquals(initial.tracks(),moved.tracks());
+        assertEquals(initial,moved.relocateAnchor(0,3000));
+    }
+    @Test void cutsPreserveMotionAndColorCurves(){
+        var seq=sample();
+        var cue=new Cue(UUID.randomUUID(),Kind.EFFECT,200,4000,"",null,null,null,List.of(
+            new Key(0,0,0xffffff,Curve.SMOOTH),new Key(3500,100,0x0055ff,Curve.LINEAR)));
+        var source=seq.edit(List.of(new Track("FX",false,false,List.of(new Clip(cue,"Blue")))),seq.anchors());
+        var split=StudioSequence.decode(source.split(0,cue.id(),1510).json());
+        var right=split.tracks().getFirst().clips().getLast();
+        assertEquals(1310,right.cue().sourceOffset());
+        assertEquals("Blue",right.audience());
+        var cut=split.split(0,right.cue().id(),3250);
+        var before=source.playback().scenes().getFirst();var after=cut.playback().scenes().getFirst();
+        for(int ms:new int[]{0,201,550,1509,1510,1511,2240,3249,3250,4100,4200})
+            assertEquals(before.frame(ms),after.frame(ms));
+        assertThrows(IllegalArgumentException.class,()->source.split(0,cue.id(),250));
+        var command=Cue.action(0,1000,StudioCommand.parse("time set day"));
+        var actions=seq.edit(List.of(new Track("Action",false,false,List.of(new Clip(command,null)))),List.of());
+        assertThrows(IllegalArgumentException.class,()->actions.split(0,command.id(),500));
+    }
+    @Test void snapBothEdgesAndTrimAudio(){
+        var seq=sample();
+        var cue=seq.tracks().getFirst().clips().getFirst().cue();
+        assertEquals(new Snap(2500,3000),seq.snap(cue,StudioTimeline.Grip.BODY,2493,1350,10));
+        assertEquals(new Snap(2493,-1),seq.snap(cue,StudioTimeline.Grip.BODY,2493,1350,0));
+        assertEquals(new Snap(200,200),seq.snap(cue,StudioTimeline.Grip.START,195,200,10));
+        var sound=new StudioAsset("Tone.wav","0".repeat(64),32044,0,0,16000);
+        var audio=new Cue(UUID.randomUUID(),Kind.SOUND,0,1000,"",null,null,null,null,null,sound);
+        var source=seq.edit(List.of(new Track("Audio",false,false,List.of(new Clip(audio,null)))),List.of());
+        var part=source.move(audio.id(),0,300,700,false);
+        var shifted=part.move(audio.id(),0,1000,700,false);
+        var result=shifted.tracks().getFirst().clips().getFirst().cue();
+        assertEquals(350,result.sourceTime(1050));
+        assertEquals(audio.opacity(350),result.opacity(1050));
+        var split=shifted.split(0,result.id(),1200);
+        assertEquals(500,split.tracks().getFirst().clips().getLast().cue().sourceTime(1200));
+    }
+    @Test void sharedClockAndOverrides(){
+        var seq=sample().version(1);
+        assertEquals(seq,StudioSequence.decode(seq.json()));
+        var run=new StudioRun(seq,0,100);
+        var s=run.snapshot(2500);
+        assertEquals(1000,s.position());
+        assertEquals(StudioRun.Phase.PAUSED,s.phase());
+        run.control(s.run(),0,"previous",2600);
+        assertEquals(500,run.snapshot(3000).position());
+        run.control(s.run(),0,"next",3100);
+        run.control(s.run(),0,"resume",3200);
+        assertEquals(3000,run.snapshot(6000).position());
+        var json=seq.json();json.addProperty("anchored",false);
+        assertEquals(3000,StudioSequence.decode(json).next(0,true));
+    }
+    @Test void editingAndAudience(){
+        var seq=sample().version(1);
+        var cue=seq.tracks().getFirst().clips().getLast().cue();
+        assertFalse(seq.visible(cue.id(),UUID.randomUUID()));
+        assertTrue(seq.visible(cue.id(),member));
+        assertThrows(IllegalArgumentException.class,()->seq.move(cue.id(),0,1,500,false));
+        var moved=seq.move(cue.id(),1,300,500,false).version(2);
+        assertEquals(1,moved.tracks().getFirst().clips().size());
+        var run=new StudioRun(seq,0,0);
+        assertThrows(IllegalStateException.class,()->run.update(moved,30));
+        run.advance(1000);run.update(moved,1100);
+        assertEquals(1000,run.snapshot(1500).position());
+        assertEquals(2,run.snapshot(1600).revision());
+        assertThrows(IllegalStateException.class,()->run.update(seq,1700));
+    }
+    @Test void noReplayWhenSeeking(){
+        var seq=sample();
+        var action=Cue.action(500,100,StudioCommand.parse("/time set night"));
+        var run=new StudioRun(seq.edit(List.of(new Track("Actions",false,false,List.of(new Clip(action,null)))),seq.anchors()).version(1),0,0);
+        run.arm();
+        var first=run.snapshot(1600);
+        assertEquals(action.id(),run.pollAction().clip());
+        run.control(first.run(),0,"previous",1700);
+        run.control(first.run(),0,"previous",1800);
+        run.control(first.run(),0,"resume",1900);
+        run.advance(3000);
+        assertNull(run.pollAction());
+        for(String invalid:List.of("op @s","time set night\nstop","give @s minecraft:stone","give @a[tag=x] minecraft:stone","trigger test","/execute as @a run say hi"))
+            assertThrows(IllegalArgumentException.class,()->StudioCommand.parse(invalid));
+    }
+    @Test void dataOnly(@TempDir Path root)throws Exception{
+        assertTrue(StudioMaterial.files(root).isEmpty());
+        var dir=root.resolve("rivet/studio/materials");
+        Files.writeString(dir.resolve("One.json"),"""
+            {"name":"One","layers":[{"kind":"TITLE","duration":500,"text":"Hello"}]}
+            """);
+        assertEquals("Hello",StudioMaterial.read(root,"One.json").layers().getFirst().text());
+        var source=StudioMaterial.source(dir.resolve("One.json"));
+        StudioMaterial.install(root,"Copy.json",source,false);
+        assertThrows(FileAlreadyExistsException.class,()->StudioMaterial.install(root,"Copy.json",source,false));
+        assertEquals(source,StudioMaterial.source(dir.resolve("Copy.json")));
+        var command=Json.parse("""
+            {"name":"Time","layers":[{"kind":"COMMAND","duration":100,"command":{"line":"time set day"}}]}
+            """);
+        assertThrows(SecurityException.class,()->StudioMaterial.install(root,"Time.json",command,false));
+        assertFalse(Files.exists(dir.resolve("Time.json")));
+        assertThrows(java.io.IOException.class,()->StudioMaterial.read(root,"../One.json"));
+        Files.writeString(dir.resolve("Two.json"),"""
+            {"name":"Two","layers":[{"kind":"TITLE","duration":500,"text":"Hi","script":"x"}]}
+            """);
+        assertThrows(java.io.IOException.class,()->StudioMaterial.read(root,"Two.json"));
+        assertThrows(IllegalArgumentException.class,()->new StudioEffect.Point(Double.NaN,0));
+    }
+}

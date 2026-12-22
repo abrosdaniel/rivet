@@ -98,5 +98,6 @@ public final class TerrainRenderer implements TerrainApi,AutoCloseable {
   }
  }
  private void trim()throws IOException{while(files.size()>settings.maxTiles()){Path oldest=files.keySet().iterator().next();Files.deleteIfExists(oldest);files.remove(oldest);}}
- @Override public void close(){closed=true;updates.clear();for(var future:pending)future.completeExceptionally(new ApiException(UNAVAILABLE,"Renderer stopped"));worker.shutdownNow();WorkerShutdown.stop(java.time.Duration.ZERO,java.time.Duration.ofSeconds(3),worker);synchronized(this){changes.clear();}}
+ public boolean terminated(){return worker.isTerminated();}
+ @Override public void close(){closed=true;synchronized(updates){updates.clear();}for(var future:pending)future.completeExceptionally(new ApiException(UNAVAILABLE,"Renderer stopped"));worker.shutdownNow();WorkerShutdown.stop(java.time.Duration.ZERO,java.time.Duration.ofSeconds(3),worker);synchronized(this){changes.clear();}}
 }

@@ -153,6 +153,7 @@ public final class ChatCompatibilityHarness {
      var transformed=dev.abros.rivet.compat.BrewinChannelEffects.apply(inherited);
      check(transformed.getStyle().getClickEvent().equals(inherited.getStyle().getClickEvent())&&transformed.getStyle().getColor().equals(inherited.getStyle().getColor()),"Empty body container lost inherited style");
     }
+    verifySignedBrewin(listener,utils);
     utils.getField("tipsyMessageLevel").setInt(null,0);
     System.out.println("RIVET_BREWIN_ADAPTER_OK actual 4.5.0 sober/tipsy + private incoming/outgoing + channel envelopes");
    }catch(ReflectiveOperationException failure){throw new IllegalStateException(failure);}
@@ -185,6 +186,31 @@ public final class ChatCompatibilityHarness {
   ClientChat.reset();var same=link("Repeated","/help");system(same);check(system(same.copy()).isCanceled(),"Equal rich messages not merged");check(system(same.copy()).isCanceled(),"Third repeat not merged");var latest=((dev.abros.rivet.mixin.ChatHistoryAccessor)Minecraft.getInstance().gui.getChat()).rivet$messages().getFirst().content();check(latest.getString().equals("Repeated ×3")&&latest.getStyle().getClickEvent().getValue().equals("/help"),"Repeat count/action lost");
   ClientChat.reset();system(same);Minecraft.getInstance().gui.getChat().addMessage(Component.literal("Intervening message"));check(!system(same).isCanceled(),"Removed message across intervening history");
   var custom=Component.literal("Other mod player hover").withStyle(style->style.withHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_ENTITY,new HoverEvent.EntityTooltipInfo(net.minecraft.world.entity.EntityType.PLAYER,Minecraft.getInstance().player.getUUID(),Component.literal("Other mod")))));check(system(custom).getMessage().equals(custom),"Foreign player hover lost");
+ }
+ /** Local RSA signature exercises preservation only, never a Mojang account or trusted-profile bypass. */
+ private static void verifySignedBrewin(java.lang.reflect.Method listener,Class<?> utils)throws ReflectiveOperationException{
+  try{
+   var generator=java.security.KeyPairGenerator.getInstance("RSA");generator.initialize(2048);var keys=generator.generateKeyPair();
+   var validator=net.minecraft.util.SignatureValidator.from(keys.getPublic(),"SHA256withRSA");var mc=Minecraft.getInstance();int index=0;
+   for(var type:java.util.List.of(ChatType.CHAT,ChatType.MSG_COMMAND_INCOMING,ChatType.MSG_COMMAND_OUTGOING)){
+    var link=new SignedMessageLink(index++,mc.player.getUUID(),new java.util.UUID(0,731));
+    var body=new SignedMessageBody("Testing beautifully preserved signed private communication",java.time.Instant.now(),731L,LastSeenMessages.EMPTY);
+    var signer=java.security.Signature.getInstance("SHA256withRSA");signer.initSign(keys.getPrivate());PlayerChatMessage.updateSignature(signer::update,link,body);
+    var signature=new MessageSignature(signer.sign());byte[] original=signature.bytes().clone();
+    var message=new PlayerChatMessage(link,signature,body,null,FilterMask.PASS_THROUGH);
+    check(message.hasSignature()&&message.verify(validator),"Synthetic signed fixture is not valid");
+    var tampered=new PlayerChatMessage(link,signature,new SignedMessageBody(body.content()+" changed",body.timeStamp(),body.salt(),body.lastSeen()),null,FilterMask.PASS_THROUGH);
+    check(!tampered.verify(validator),"Signature validator did not detect a changed body");
+    var bound=ChatType.bind(type,mc.level.registryAccess(),Component.literal("Sender")).withTargetName(Component.literal("Recipient"));
+    var event=new ClientChatReceivedEvent.Player(bound,bound.decorate(message.decoratedContent()),message,mc.player.getUUID());ClientChat.chat(event);var clean=event.getMessage();
+    utils.getField("tipsyMessageLevel").setInt(null,0);listener.invoke(null,event);check(event.getMessage().equals(clean),"Sober signed message changed");
+    utils.getField("tipsyMessageLevel").setInt(null,4);utils.getField("randomSeed").setLong(null,12345L);utils.getField("generatedRandom").setBoolean(null,true);listener.invoke(null,event);
+    check(!event.getMessage().equals(clean)&&ClientChat.formatted(event.getMessage()),"Signed display effect or Rivet format missing");
+    check(!event.isCanceled()&&event.getPlayerChatMessage()==message&&event.getBoundChatType()==bound,"Signed transport object/type replaced");
+    check(event.getPlayerChatMessage().signedBody()==body&&java.util.Arrays.equals(original,event.getPlayerChatMessage().signature().bytes())&&message.verify(validator),"Signed body or signature mutated");
+   }
+   System.out.println("RIVET_BREWIN_SIGNED_OK localKey=true nonempty=true bodySignaturePreserved=true");
+  }catch(java.security.GeneralSecurityException failure){throw new IllegalStateException("Local signed chat fixture failed",failure);}
  }
  private static ClientChatReceivedEvent.Player player(ResourceKey<ChatType> type){return player(type,"Test body");}
  private static ClientChatReceivedEvent.Player player(ResourceKey<ChatType> type,String text){var mc=Minecraft.getInstance();var bound=ChatType.bind(type,mc.level.registryAccess(),Component.literal("Sender")).withTargetName(Component.literal("Recipient"));var message=PlayerChatMessage.unsigned(mc.player.getUUID(),text);return new ClientChatReceivedEvent.Player(bound,bound.decorate(message.decoratedContent()),message,mc.player.getUUID());}

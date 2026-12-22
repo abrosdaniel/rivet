@@ -72,7 +72,7 @@ public final class AuthServer {
         if(ModList.get().isLoaded("authlogic"))throw new IllegalStateException("Remove AuthLogic before enabling Rivet Auth");
         root=net.neoforged.fml.loading.FMLPaths.GAMEDIR.get();
         try{
-            refreshOperators();store=new AuthStore(database,ServerDatabase.settings().number("auth.minPasswordLength"),AuthFactorVault.open(root.resolve("rivet"))).requireSecondFactor(AuthServer::requiresFactor);identities=new ServerIdentities(store.profiles());identity=AuthTls.identity(root.resolve("rivet"));mode=requestedMode;
+            identity=AuthIdentityVault.open(root.resolve("rivet"),database);refreshOperators();store=new AuthStore(database,ServerDatabase.settings().number("auth.minPasswordLength"),AuthFactorVault.open(root.resolve("rivet"),database)).requireSecondFactor(AuthServer::requiresFactor);identities=new ServerIdentities(store.profiles());mode=requestedMode;
             for(var pending:store.pendingRenames()){
                 refreshRenamedProfile(server,new com.mojang.authlib.GameProfile(UUID.fromString(pending.uuid()),pending.newName()));
                 renameScores(server,pending.oldName(),pending.newName());
@@ -82,7 +82,9 @@ public final class AuthServer {
         }catch(Exception ex){throw new IllegalStateException("Cannot initialize Rivet Auth; startup aborted",ex);}
     }
     public static boolean mayReset(ServerPlayer p){return enabled()&&authenticated(p)&&ServerPermissions.profile(p).getAsJsonObject("capabilities").get("rivet.auth.reset").getAsBoolean();}
-    public static boolean authenticated(ServerPlayer p){if(!enabled())return true;var s=SESSIONS.get(p.connection.getConnection());return s!=null&&s.joined&&s.account!=null;}
+    public static boolean authenticated(ServerPlayer p){return authenticated(p.connection.getConnection());}
+    /** Uses only the concurrent session index and volatile authorization state, never live world data. */
+    static boolean authenticated(Connection connection){if(!enabled())return true;var s=SESSIONS.get(connection);return s!=null&&s.joined&&s.account!=null;}
     private static void tasks(RegisterConfigurationTasksEvent e){
         if(!enabled())return;
         if(!(e.getListener() instanceof ServerConfigurationPacketListenerImpl listener))return;
@@ -132,12 +134,12 @@ public final class AuthServer {
         boolean active(){return !closed&&server==sessionServer&&SESSIONS.get(connection)==this&&connection.isConnected();}
         void send(JsonObject j)throws Exception{if(!active())return;tunnel.send(Json.GSON.toJson(j));}
         void offer()throws Exception{var j=result("offer","");j.addProperty("mode",mode);j.addProperty("name",name);j.addProperty("challenge",challenge);var a=database.account(name);j.addProperty("type",a==null?"new":a.type());j.addProperty("linked",a!=null&&a.official()!=null);j.addProperty("secondFactor",database.secondFactor(name));j.addProperty("factorRequired",database.factorRequired(name));j.addProperty("registration",ServerDatabase.settings().flag("auth.registration"));j.addProperty("minimumPasswordLength",database.minimumPasswordLength());send(j);}
-        void message(String json){message(json,null);}
-        void message(String json,String verified){
+        void message(String json){message(json,null,null);}
+        void message(String json,String verified,AuthStore.Account captured){
             try{var input=Json.parse(json);String requested=Json.opt(input,"language",language);language=requested.startsWith("ru")?"ru_ru":"en_us";}catch(Exception ignored){}
-            try(var locale=dev.abros.rivet.core.Messages.locale(language)){messageLocalized(json,verified);}
+            try(var locale=dev.abros.rivet.core.Messages.locale(language)){messageLocalized(json,verified,captured);}
         }
-        void messageLocalized(String json,String verified){if(!active())return;try{
+        void messageLocalized(String json,String verified,AuthStore.Account captured){if(!active())return;try{
             var j=Json.parse(json);String action=Json.str(j,"action");String requestId=Json.opt(j,"request","");if(requestId.length()>64)throw new IllegalArgumentException();long now=System.currentTimeMillis();
             if(officialPending&&verified==null)throw new IllegalArgumentException(dev.abros.rivet.core.Messages.text("rivet.core.wait_for_minecraft_account_verification_a357d4e6"));
             if(action.equals("accept")){if(joined||account==null)throw new IllegalArgumentException(dev.abros.rivet.core.Messages.text("rivet.message.error_2590e723469e"));validate();joined=true;sessionServer.execute(dev.abros.rivet.core.Messages.capture(()->{if(active())listener.finishCurrentTask(TASK);}));return;}
@@ -156,7 +158,7 @@ public final class AuthServer {
                     case "device" -> {String token=Json.str(j,"token");account=database.deviceLogin(name,uuid,token,Json.opt(j,"code",""),now);device=database.deviceId(name,token);}
                     case "official" -> {
                         if(!mode.equals("hybrid"))throw new IllegalArgumentException(dev.abros.rivet.core.Messages.text("rivet.core.official_sign_in_unavailable_60384b11"));
-                        account=database.official(name,uuid,verified,Json.opt(j,"code",""),now);
+                        account=database.officialAfterProof(name,uuid,verified,Json.opt(j,"code",""),now,captured);
                     }
                     case "reset" -> {withPassword(j,"password",p->{database.reset(name,uuid,Json.str(j,"invitation"),p,now);return null;});remember(database.account(name));invalidate(name);send(result("resetDone",dev.abros.rivet.core.Messages.text("rivet.core.password_changed_sign_in_with_your_bf6cf1e3")));return;}
                     default -> throw new IllegalArgumentException(dev.abros.rivet.core.Messages.text("rivet.message.error_f5a758644e64"));
@@ -173,7 +175,7 @@ public final class AuthServer {
                 case "devices" -> {var out=result("devices","");out.addProperty("type",account.type());out.addProperty("current",device);out.addProperty("linked",account.official()!=null);out.addProperty("secondFactor",database.secondFactor(name));out.addProperty("factorRequired",database.factorRequired(name));out.addProperty("mode",mode);out.addProperty("applicationSessions",ServerRest.sessionsAvailable());out.add("devices",database.devices(name,now));send(out);}
                 case "link" -> {
                     String official=verified;
-                    account=withPassword(j,"password",p->database.linkOfficial(name,uuid,official,p,Json.opt(j,"code",""),now));device="";remember(account);
+                    account=withPassword(j,"password",p->database.linkOfficialAfterProof(name,uuid,official,p,Json.opt(j,"code",""),now,captured));device="";remember(account);
                     invalidate(name);send(result("updated",dev.abros.rivet.core.Messages.text("rivet.core.minecraft_account_linked_other_sessions_revoked_4024573d")));
                 }
                 case "unlink" -> {
@@ -199,7 +201,7 @@ public final class AuthServer {
         }
         synchronized void verifyLater(String json,JsonObject request,String purpose)throws Exception{
             String launcherName=AuthStore.name(Json.str(request,"officialName"));
-            if(!active())return;String digest=proof(challenge,identity.fingerprint(),purpose);var service=sessionServer.getSessionService();
+            if(!active())return;var captured=database.captureOfficial(name,uuid,System.currentTimeMillis());String digest=proof(challenge,identity.fingerprint(),purpose);var service=sessionServer.getSessionService();
             officialPending=true;
             var result=new CompletableFuture<String>();
             try{officialRequest=OFFICIAL.submit(()->{try{
@@ -212,7 +214,7 @@ public final class AuthServer {
             catch(RejectedExecutionException stopped){officialJob.cancel(true);officialPending=false;throw stopped;}
             result.whenComplete((uuid,error)->{timeout.cancel(false);if(!active())return;try{serial.execute(()->{
                 officialPending=false;if(!active())return;
-                try(var locale=dev.abros.rivet.core.Messages.locale(language)){if(error==null)message(json,uuid);else try{database.failure(name,System.currentTimeMillis());send(result("error",dev.abros.rivet.core.Messages.text("rivet.core.could_not_verify_minecraft_account_try_3dffeb83")));}catch(Exception failure){disconnectKey("rivet.core.minecraft_account_verification_error_c1f28883");}}
+                try(var locale=dev.abros.rivet.core.Messages.locale(language)){if(error==null)message(json,uuid,captured);else try{database.failure(name,System.currentTimeMillis());send(result("error",dev.abros.rivet.core.Messages.text("rivet.core.could_not_verify_minecraft_account_try_3dffeb83")));}catch(Exception failure){disconnectKey("rivet.core.minecraft_account_verification_error_c1f28883");}}
             });}catch(RejectedExecutionException busy){disconnectKey("rivet.core.auth_busy_try_again_later_cddb40da");}});
         }
         void deliverInvitation(String target,String token,long issuedAt){

@@ -5,7 +5,7 @@ import dev.abros.rivet.api.ApiException;
 import java.util.*;
 import static dev.abros.rivet.api.ApiException.Code.*;
 
-/** Bounded API projections over existing task, map, profile and chat access policies. */
+/** Bounded API projections over existing group, map, profile and chat access policies. */
 public final class CommunityApiResources {
  private dev.abros.rivet.core.api.MapLayerRegistry layers;
  public CommunityApiResources layers(dev.abros.rivet.core.api.MapLayerRegistry value){layers=Objects.requireNonNull(value);return this;}
@@ -19,37 +19,15 @@ public final class CommunityApiResources {
  public CommunityApiResources pack(PgDatabase.Work<dev.abros.rivet.core.pack.PackManifest> value){pack=value;return this;}
  private final PgDatabase db;private final CommunityStore store;private final ServerSettings settings;
  public CommunityApiResources(PgDatabase db,CommunityStore store,ServerSettings settings){this.db=db;this.store=store;this.settings=settings;}
- public Set<String> capabilities(){var result=new HashSet<>(Set.of("rest.notifications.read"));if(layers!=null&&layers.available()&&settings.flag("map.enabled"))result.add("rest.map.layers");for(String capability:live.capabilities())result.add("rest."+capability);if(store.modules().enabled("server"))result.add("rest.server.control.read");if(pack!=null&&store.modules().enabled("pack"))result.add("rest.pack.read");if(store.enabled("players")){result.add("rest.profiles.read");result.add("rest.statistics.read");if(settings.skins().enabled())result.add("rest.skins.read");}if(store.modules().enabled("reports")){result.add("rest.reports.read");result.add("rest.reports.manage");}if(settings.flag("map.enabled")){result.add("rest.map.read");result.add("rest.moderation.manage");}if(store.modules().enabled("tasks"))result.add("rest.tasks.read");if(settings.flag("chat.enabled"))result.add("rest.chat.read");return Set.copyOf(result);}
- public static String scope(String path){
-  if(path.equals("map/layers")||path.matches("map/layers/[a-z][a-z0-9_]{1,63}/[a-z0-9_][a-z0-9_.-]{0,63}/objects"))return "map.read";
-
-  if(path.equals("players/online"))return "players.presence.read";
-  if(path.equals("map/positions"))return "map.positions.read";
-  if(path.equals("map/waystones"))return "map.waystones.read";
-
-  if(path.matches("groups/[0-9a-f-]{36}/(members|applications|invitations|markers)"))return "groups.read";
-  if(path.matches("events/[0-9a-f-]{36}/schedule"))return "events.read";
-  if(path.equals("admin/server/announcements"))return "server.control.read";
-  if(path.equals("admin/server"))return "server.control.read";
-  if(path.equals("admin/map/objects")||path.startsWith("admin/map/objects/"))return "moderation.manage";
-  if(path.equals("admin/reports")||path.startsWith("admin/reports/"))return "reports.manage";
-  if(path.equals("pack"))return "pack.read";
-  if(path.equals("reports")||path.startsWith("reports/"))return "reports.read";
-  if(path.matches("statistics/[0-9a-f-]{36}"))return "statistics.read";
-  if(path.matches("skins/[0-9a-f-]{36}"))return "skins.read";
-  if(path.equals("tasks")||path.startsWith("tasks/"))return "tasks.read";
-  if(path.startsWith("profiles/"))return "profiles.read";
-  if(path.equals("me/notifications")||path.equals("me/notification-preferences"))return "notifications.read";
-  if((path.equals("chat/history")||path.equals("chat/channels")))return "chat.read";
-  if(path.equals("me/map/objects")||path.startsWith("me/map/objects/")||path.equals("map/territories")||path.equals("map/objects")||path.startsWith("map/objects/"))return "map.read";
-  return null;
- }
+ public Set<String> capabilities(){var result=new HashSet<>(Set.of("rest.notifications.read"));if(layers!=null&&layers.available()&&settings.flag("map.enabled"))result.add("rest.map.layers");for(String capability:live.capabilities())result.add("rest."+capability);if(store.modules().enabled("server"))result.add("rest.server.control.read");if(pack!=null&&store.modules().enabled("pack"))result.add("rest.pack.read");if(store.enabled("players")){result.add("rest.profiles.read");result.add("rest.statistics.read");if(settings.skins().enabled())result.add("rest.skins.read");}if(store.modules().enabled("reports")){result.add("rest.reports.read");result.add("rest.reports.manage");}if(settings.flag("map.enabled")){result.add("rest.map.read");result.add("rest.moderation.manage");}if(settings.flag("chat.enabled"))result.add("rest.chat.read");return Set.copyOf(result);}
+ public static String scope(String path){return dev.abros.rivet.core.api.DomainCatalog.readScope(path);}
  private static void filters(Map<String,String> query,String... allowed){if(!Set.of(allowed).containsAll(query.keySet()))throw new ApiException(INVALID_ARGUMENT,"Unknown filter");}
  private static String uuid(String value){try{if(!UUID.fromString(value).toString().equals(value))throw new IllegalArgumentException();return value;}catch(IllegalArgumentException e){throw new ApiException(INVALID_ARGUMENT,"Invalid ID");}}
  private static JsonObject pick(JsonObject source,String... fields){var out=new JsonObject();for(String f:fields)if(source.has(f))out.add(f,source.get(f).deepCopy());return out;}
  private static long cursor(String value){try{long n=Long.parseLong(value);if(n<1)throw new IllegalArgumentException();return n;}catch(IllegalArgumentException e){throw new ApiException(INVALID_ARGUMENT,"Invalid cursor");}}
  private void module(String name){RetiredFeatures.requireActive(name);if(!store.modules().enabled(name))throw new ApiException(MODULE_DISABLED,"Module disabled");}
  public JsonObject read(CommunityStore.Actor actor,String path,Map<String,String> query)throws Exception{
+  RetiredFeatures.requireActive(path.split("/",-1)[0]);
   if(path.equals("map/layers")||path.startsWith("map/layers/")){
    if(!settings.flag("map.enabled")||layers==null)throw new ApiException(MODULE_DISABLED,"Map layers unavailable");filters(query,"cursor","snapshot");
    var viewer=actor.id().equals("__api_public__")?null:UUID.fromString(actor.id());var snapshot=query.containsKey("snapshot")?OptionalLong.of(Long.parseLong(query.get("snapshot"))):OptionalLong.empty();String cursor=query.getOrDefault("cursor","");
@@ -66,7 +44,7 @@ public final class CommunityApiResources {
 
   if(path.equals("pack")){module("pack");filters(query);if(pack==null)throw new ApiException(MODULE_DISABLED,"Pack unavailable");var value=pack.run();if(value==null)throw new ApiException(NOT_FOUND,"No published pack");var item=new JsonObject();item.addProperty("hash",value.hash());item.addProperty("minecraft",value.minecraft());item.addProperty("loader",value.loader());item.addProperty("files",value.files().size());item.add("components",Json.GSON.toJsonTree(value.components()));var out=new JsonObject();out.add("item",item);return out;}
   return db.communityTransaction(()->{
-   if(path.startsWith("groups/")||path.startsWith("events/"))return new ApiCommunityDetails(db,store).read(actor,path,query);
+   if(path.startsWith("groups/"))return new ApiCommunityDetails(db,store).read(actor,path,query);
    if(path.equals("admin/server/announcements")){module("server");filters(query);access.require(actor.id(),"rivet.announce");var in=new JsonObject();in.addProperty("op","list");var result=new JsonObject();result.add("items",new ScheduledAnnouncements(store).request(actor.id(),actor.name(),in,System.currentTimeMillis()).get("announcements"));result.addProperty("nextCursor","");return result;}
 
    if(path.equals("admin/server")){filters(query);boolean allowed=false;for(String right:List.of("rivet.restart","rivet.maintenance","rivet.announce"))if(access.allowed(UUID.fromString(actor.id()),right)){allowed=true;break;}if(!allowed)throw new ApiException(FORBIDDEN,"Staff permission required");var out=new JsonObject();out.add("item",new ApiServerControl(db,store).read());return out;}
@@ -74,7 +52,6 @@ public final class CommunityApiResources {
    if(path.equals("admin/reports")||path.startsWith("admin/reports/"))return staffReports(actor,path,query);
    if(path.equals("reports")||path.startsWith("reports/"))return reports(actor,path,query);
    if(path.startsWith("statistics/")||path.startsWith("skins/"))return playerMetadata(actor,path,query);
-   if(path.equals("tasks")||path.startsWith("tasks/"))return tasks(actor,path,query);
    if(path.startsWith("profiles/"))return profile(actor,uuid(path.substring(9)),query);
    if(path.equals("me/notification-preferences")){filters(query);var value=store.preferences(actor.id());var item=new JsonObject();item.add("muted",value.has("muted")?value.get("muted").deepCopy():new JsonArray());item.addProperty("snoozeUntil",value.has("snoozeUntil")?value.get("snoozeUntil").getAsLong():0);item.addProperty("revision",Hashes.sha256(item.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8)));var out=new JsonObject();out.add("item",item);return out;}
    if(path.equals("me/notifications"))return notices(actor,query);
@@ -103,9 +80,7 @@ public final class CommunityApiResources {
   else{if(!settings.skins().enabled())throw new ApiException(MODULE_DISABLED,"Skins disabled");var value=new dev.abros.rivet.core.skins.SkinStore(db,settings.skins()).appearance(UUID.fromString(id));for(String field:List.of("hash","slim"))if(value.has(field))item.add(field,value.get(field));}
   out.add("item",item);return out;
  }
- private JsonObject tasks(CommunityStore.Actor actor,String path,Map<String,String> query){
-  throw new ApiException(UNAVAILABLE,"Tasks have been retired; saved data can be exported by the server owner");
- }
+
  private JsonObject profile(CommunityStore.Actor actor,String target,Map<String,String> query)throws Exception{
   if(!store.enabled("players"))throw new ApiException(MODULE_DISABLED,"Profiles disabled");filters(query);if(!new CommunityPlayerTools(db,store).visible(target,actor.id()))throw new ApiException(NOT_FOUND,"Profile unavailable");
   var out=new JsonObject();try(var q=db.connection().prepareStatement("SELECT p.name,c.about,c.interests FROM people p LEFT JOIN community_profile c ON c.player=p.id WHERE p.id=?")){

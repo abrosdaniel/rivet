@@ -1,0 +1,14 @@
+float t=time*speed;
+float r=length(p);
+vec2 dir=p/max(.001,r);
+float f=cloud(dir*5.0+vec2(t*.3,r*5.0-t));
+float g=cloud(dir*12.0+vec2(f*3.0,t*.53));
+float d=r-.48;
+float glow=exp(-abs(d)*9.0)*(f+.52*g);
+float arc=exp(-abs(d)*80.0);
+float disk=1.0-smoothstep(-px,px,d);
+float spark=stars(p*18.0,t,px*9.0)*dust;
+vec3 sky=rim*(glow+g*.3)+vec3(1,.93,.8)*arc+spark;
+vec3 rgb=mix(sky,vec3(.012,.006,.02),disk)+rim*arc;
+float alpha=max(disk,glow*1.65+arc+spark);
+return vec4(rgb,alpha*(1.0-smoothstep(.72,1.0,r)));

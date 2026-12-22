@@ -5,7 +5,7 @@ import java.util.*;
 
 /** Immutable feature policy shared by request routing, background work and clients. */
 public final class FeatureModules {
- public static final List<String> OPTIONAL=List.of("groups","tasks","storage","board","events","polls","ideas","reports","server");
+ public static final List<String> OPTIONAL=List.of("groups","tasks","storage","board","events","polls","ideas","reports","server","studio");
  private final Set<String> active;
  private FeatureModules(Set<String> active){this.active=Set.copyOf(active);}
  public static FeatureModules all(){return new FeatureModules(new HashSet<>(OPTIONAL));}
@@ -25,6 +25,7 @@ public final class FeatureModules {
  }
  public void serverRequest(JsonObject request){
   String action=Json.opt(request,"action","");
+  if(action.equals("studio")||action.equals("studioAck"))require("studio");
   if(Set.of("report","myReport","myReports","reports","reply","reportManage","moderate","moderationHistory").contains(action))require("reports");
   if(Set.of("maintenance","restart","announce","scheduledAnnouncements","serverControl","pinAnnouncement").contains(action))require("server");
   if(action.equals("community"))communityRequest(request);

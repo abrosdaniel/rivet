@@ -1,0 +1,13 @@
+{
+  "sourceCommit": "9f5ac7e21c89d9cad8ffd2d646d1df2a99a6ffcb",
+  "apiSourceSha256": "0eec85cd94fa5ed4fab4a13bc518aa27c4ffaa4653145a0798c5c2c111ab96f6",
+  "baselineSha256": "877c8e486185a3181ff04626b96d5ccb635e2372faa3177947192d9ed73c7826",
+  "consumerSourceSha256": "a6688faee34877236f56930877b9476104d82cfd44f0a92b5c5be2f79be64693",
+  "consumerJarSha256": "d649e957287f136ad3f239c3d62da67603eaa76cd44b2af57bfc8066b23ebee6",
+  "java": "javac 21.0.12.1",
+  "origin": "Published release API class bytes",
+  "releaseBundle": "rivet-2.12.3-mc1.21.1-neoforge.jar",
+  "releaseSha256": "9034d2991435bd6de2ab23a5393e448317922827be29d022fb4d7715c4d7a0cc",
+  "apiClassSha256": "7656503fce9d24b8477c9e4cde4dafd3568bf95268b6b97f2afd8d60a0b87f0f",
+  "apiClasses": 189
+}

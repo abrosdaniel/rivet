@@ -39,5 +39,5 @@ public final class RivetSocialWorldHarness {
  }
  private static void capture(Minecraft mc,String name){UiCaptureHarness.grab(new java.io.File("/private/tmp/rivet-social-preview"),name,mc.getMainRenderTarget(),msg->{});}
  private static void check(boolean valid,String text){if(!valid)throw new IllegalStateException(text);}
- private static final class Preview extends Screen {Preview(){super(Component.literal("TAB fixture"));}@Override public void render(GuiGraphics g,int x,int y,float d){RivetTab.draw(g,x,y,sample);}@Override public boolean isPauseScreen(){return false;}}
+ private static final class Preview extends Screen implements RivetUiScreen {Preview(){super(Component.literal("TAB fixture"));}@Override public void render(GuiGraphics g,int x,int y,float d){RivetTab.draw(g,x,y,sample);}@Override public boolean isPauseScreen(){return false;}}
 }

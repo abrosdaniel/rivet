@@ -30,9 +30,23 @@ final class ServerChatHistory {
  private record ReplayTarget(ServerPlayer player,Replay replay,ChatHistory.ReplayRequest request){}
  static void tick(MinecraftServer server){
   var current=store;var pool=worker;if(current==null||pool==null)return;
-  if(!apiDeliveryPending&&ServerDatabase.get().communityRevision()!=apiRevision&&System.currentTimeMillis()>=nextApiDelivery){apiDeliveryPending=true;nextApiDelivery=System.currentTimeMillis()+1000;try{pool.execute(()->{try{long revision=ServerDatabase.get().communityRevision();new dev.abros.rivet.core.api.ApiChat(ServerDatabase.get(),ServerFeatures.communityStore(),ServerDatabase.settings(),ServerDomainAccess::local).drainEnvelopes(message->BoundedDelivery.run(server,()->{if(store!=current)return;ServerChat.deliverApi(server,message);},3000));if(store==current)apiRevision=revision;}catch(Exception failure){com.mojang.logging.LogUtils.getLogger().warn("API chat delivery postponed ({})",failure.getClass().getSimpleName());}finally{if(store==current)apiDeliveryPending=false;}});}catch(RejectedExecutionException busy){apiDeliveryPending=false;}}
+  var database=ServerDatabase.get();var community=ServerFeatures.communityStore();var settings=ServerDatabase.settings();
+  if(!apiDeliveryPending&&database.revision(PgDatabase.ChangeScope.CHAT_DELIVERY)!=apiRevision&&System.currentTimeMillis()>=nextApiDelivery){
+   apiDeliveryPending=true;nextApiDelivery=System.currentTimeMillis()+1000;
+   try{pool.execute(()->{try{
+    long revision=database.revision(PgDatabase.ChangeScope.CHAT_DELIVERY);
+    new dev.abros.rivet.core.api.ApiChat(database,community,settings,ServerDomainAccess::local).drainEnvelopes(message->BoundedDelivery.run(server,()->{
+     // Returning normally would acknowledge an envelope that was never delivered.
+     if(store!=current)throw new CancellationException("Chat runtime stopped before delivery");
+     ServerChat.deliverApi(server,message);
+    },3000));
+    if(store==current)apiRevision=revision;
+   }catch(Exception failure){com.mojang.logging.LogUtils.getLogger().warn("API chat delivery postponed ({})",failure.getClass().getSimpleName());}
+   finally{if(store==current)apiDeliveryPending=false;}});}
+   catch(RejectedExecutionException busy){apiDeliveryPending=false;}
+  }
   var players=server.getPlayerList().getPlayers();if(players.isEmpty())return;
-  var settings=ServerDatabase.settings();boolean local=settings.flag("chat.local"),groups=settings.flag("chat.group")&&settings.modules().enabled("groups");
+  boolean local=settings.flag("chat.local"),groups=settings.flag("chat.group")&&settings.modules().enabled("groups");
   long now=System.currentTimeMillis();int start=Math.floorMod(nextReplayPlayer,players.size());var targets=new ArrayList<ReplayTarget>();
   for(int i=0;i<players.size();i++){
    int index=(start+i)%players.size();var player=players.get(index);nextReplayPlayer=(index+1)%players.size();

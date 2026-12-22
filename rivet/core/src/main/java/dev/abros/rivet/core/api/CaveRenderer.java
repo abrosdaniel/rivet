@@ -38,5 +38,6 @@ public final class CaveRenderer implements TerrainApi,AutoCloseable {
    tiles.renderChunk(dimension,x,z,floor,states,floorTints,heights).get(30,TimeUnit.SECONDS);result.complete(null);
   }catch(Exception failure){result.completeExceptionally(failure instanceof ApiException?failure:new ApiException(ApiException.Code.UNAVAILABLE,"Cave render failed"));}});}catch(RejectedExecutionException busy){result.completeExceptionally(new ApiException(ApiException.Code.BUSY,"Cave queue full"));}return result;
  }
+ public boolean terminated(){return worker.isTerminated()&&tiles.terminated();}
  public void close(){closed=true;for(var future:pending)future.completeExceptionally(new ApiException(ApiException.Code.UNAVAILABLE,"Cave renderer stopped"));worker.shutdownNow();tiles.close();WorkerShutdown.stop(java.time.Duration.ZERO,java.time.Duration.ofSeconds(3),worker);}
 }

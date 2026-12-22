@@ -1,0 +1,42 @@
+{
+  "format": 2,
+  "name": "За разломом",
+  "length": 15000,
+  "anchored": false,
+  "anchors": [
+    {"ms": 6000, "name": "Ожидание у разлома", "stop": "WAIT"},
+    {"ms": 11000, "name": "Финал", "stop": "PASS"}
+  ],
+  "tracks": [
+    {
+      "name": "Титры", "locked": false, "muted": false,
+      "clips": [
+        {"cue": {
+          "id": "a837fb39-fbf6-49af-a5c6-b80fd66af0d2",
+          "kind": "TITLE", "start": 0, "duration": 3000,
+          "text": "Небо дрогнуло"
+        }},
+        {"cue": {
+          "id": "53b44952-7757-4a05-922e-b937ff125bbc",
+          "kind": "TITLE", "start": 11000, "duration": 4000,
+          "text": "Путь открыт"
+        }}
+      ]
+    },
+    {
+      "name": "Разлом", "locked": false, "muted": false,
+      "clips": [
+        {"cue": {
+          "id": "614faaf4-c7f2-4e16-a151-25220dfdfc6c",
+          "kind": "EFFECT", "start": 3000, "duration": 8000, "text": "",
+          "effect": {"type": "RIFT", "size": 70},
+          "motion": {
+            "in": {"style": "GROW", "ms": 600, "curve": {"ease": "BOTH", "x1": 0.42, "y1": 0, "x2": 0.58, "y2": 1}},
+            "out": {"style": "FADE", "ms": 500, "curve": {"ease": "BOTH", "x1": 0.42, "y1": 0, "x2": 0.58, "y2": 1}},
+            "pause": "LOOP", "keys": []
+          }
+        }}
+      ]
+    }
+  ]
+}

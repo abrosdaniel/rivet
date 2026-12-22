@@ -14,6 +14,7 @@ final class ClientMap {
         bus.addListener((net.neoforged.neoforge.client.event.RegisterClientReloadListenersEvent e)->e.registerReloadListener((net.minecraft.server.packs.resources.ResourceManagerReloadListener)manager->Minecraft.getInstance().execute(()->{WorldMapClient.reload();})));
         NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.client.event.ClientTickEvent.Post e)->{WorldMapClient.tick();MapRenderSettings.tickLight();ClientNavigation.tick();MapWaystones.tick();});
         NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.client.event.RenderFrameEvent.Pre e)->{MapMobIcons.beginFrame();WorldMapClient.frame();});
+        NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.client.event.RenderFrameEvent.Post e)->MapFrameWork.endFrame());
         NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.event.level.ChunkEvent.Load e)->{
             if(e.getLevel() instanceof net.minecraft.client.multiplayer.ClientLevel level){
                 var pos=e.getChunk().getPos();

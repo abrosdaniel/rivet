@@ -1,0 +1,32 @@
+// Resolution locks pin build inputs; declared JarJar ranges remain runtime contracts.
+subprojects {
+    // Run classpaths intentionally vary between packaged and developer fixtures.
+    // Their artifacts remain checksum-verified; production, test and tool graphs are locked below.
+    def lockedNames = ['jarJar', 'skiaNatives', 'neoFormRuntimeTool',
+                       'neoFormRuntimeExternalTools', 'neoForgeConfigOnly'] as Set
+    dependencyLocking { lockMode = LockMode.STRICT }
+    plugins.withId('java') {
+        sourceSets.configureEach { source ->
+            lockedNames.addAll([source.compileClasspathConfigurationName,
+                               source.runtimeClasspathConfigurationName,
+                               source.annotationProcessorConfigurationName])
+        }
+    }
+    configurations.configureEach { configuration ->
+        // beforeResolve also covers source sets introduced after plugin application.
+        configuration.incoming.beforeResolve {
+            if (lockedNames.contains(configuration.name) || configuration.name.endsWith('JarJar'))
+                configuration.resolutionStrategy.activateDependencyLocking()
+        }
+    }
+    tasks.register('resolveDependencyLocks') {
+        group = 'verification'
+        description = 'Resolves stable build and packaging configurations for reviewed lock updates.'
+        notCompatibleWithConfigurationCache('Dependency inventory deliberately resolves every configuration')
+        doLast {
+            configurations.findAll { it.canBeResolved && (lockedNames.contains(it.name) || it.name.endsWith('JarJar')) }.sort { it.name }.each { configuration ->
+                configuration.incoming.resolutionResult.allComponents
+            }
+        }
+    }
+}

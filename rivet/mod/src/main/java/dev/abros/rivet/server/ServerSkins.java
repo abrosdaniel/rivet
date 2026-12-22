@@ -20,12 +20,16 @@ public final class ServerSkins {
  private static Map<UUID,Long> fallbackAttempts=new ConcurrentHashMap<>();
  public static void install(){SkinWire.server=ServerSkins::request;
 
-  NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.event.entity.player.PlayerEvent.PlayerLoggedOutEvent e)->{UUID id=e.getEntity().getUUID();uploads.remove(id);rates.remove(id);uploadTimes.remove(id);});
+  NeoForge.EVENT_BUS.addListener(ServerSkins::logout);
 
+ }
+ static void logout(net.neoforged.neoforge.event.entity.player.PlayerEvent.PlayerLoggedOutEvent event){
+  if(!(event.getEntity() instanceof ServerPlayer player)||!ServerDataRuntime.sessions().matches(player.getUUID(),player.connection))return;
+  UUID id=player.getUUID();uploads.remove(id);rates.remove(id);uploadTimes.remove(id);
  }
  static void start(){settings=ServerDatabase.settings().skins();if(settings.enabled()){FALLBACK=new dev.abros.rivet.core.LocalizedExecutor(1,1,0,TimeUnit.SECONDS,new ArrayBlockingQueue<>(64),r->{var t=new Thread(r,"Rivet Mojang skins");t.setDaemon(true);return t;},new ThreadPoolExecutor.AbortPolicy());WORK=new dev.abros.rivet.core.LocalizedExecutor(2,2,0,TimeUnit.SECONDS,new ArrayBlockingQueue<>(128),r->{var t=new Thread(r,"Rivet skins");t.setDaemon(true);return t;},new ThreadPoolExecutor.AbortPolicy());}requests=settings.enabled()?new KeyedSerialExecutor<>(WORK,128):null;fallbackWork=settings.enabled()?new CoalescingExecutor<>(FALLBACK):null;fallbackAttempts=new ConcurrentHashMap<>();store=settings.enabled()?new SkinStore(ServerDatabase.get(),settings):null;uploads.clear();rates.clear();uploadTimes.clear();fallbackAttempts.clear();}
  static void stop(){store=null;if(requests!=null)requests.close();if(fallbackWork!=null)fallbackWork.close();ModuleWorkers.stop(WORK,FALLBACK);requests=null;fallbackWork=null;FALLBACK=null;WORK=null;settings=null;uploads.clear();rates.clear();uploadTimes.clear();fallbackAttempts.clear();}
- private static void send(ServerPlayer p,JsonObject j){if(p.connection.getConnection().isConnected()&&AuthServer.authenticated(p))PacketDistributor.sendToPlayer(p,new SkinWire.Response(Json.GSON.toJson(j)));}
+ private static void send(ServerPlayer p,JsonObject j){if(ServerFeatures.currentPlayer(p)&&AuthServer.authenticated(p))PacketDistributor.sendToPlayer(p,new SkinWire.Response(Json.GSON.toJson(j)));}
  private static void error(ServerPlayer p,String request,String text){var j=new JsonObject();j.addProperty("kind","error");j.addProperty("request",request);j.addProperty("text",text);send(p,j);}
  private static JsonObject config(){var j=new JsonObject();j.addProperty("enabled",settings.enabled());j.addProperty("maxBytes",settings.maxBytes());j.addProperty("limit",settings.maxSkinsPerPlayer());return j;}
  private static void request(JsonObject j,net.neoforged.neoforge.network.handling.IPayloadContext c){
@@ -33,10 +37,10 @@ public final class ServerSkins {
   try(var locale=dev.abros.rivet.core.Messages.locale(player.clientInformation().language())){requestLocalized(j,c);}
  }
  private static void requestLocalized(JsonObject j,net.neoforged.neoforge.network.handling.IPayloadContext c){
-  if(!(c.player() instanceof ServerPlayer p)||settings==null||!AuthServer.authenticated(p)||!ServerIntegration.supports(p,"menu"))return;
+  if(!(c.player() instanceof ServerPlayer p)||settings==null||!ServerFeatures.currentPlayer(p)||!AuthServer.authenticated(p)||!ServerIntegration.supports(p,"menu"))return;
   String request=Json.opt(j,"request",""),op=Json.opt(j,"op","");long now=System.currentTimeMillis();var rate=rates.computeIfAbsent(p.getUUID(),id->new long[]{now,0});if(now-rate[0]>1000){rate[0]=now;rate[1]=0;}if(++rate[1]>80){error(p,request,dev.abros.rivet.core.Messages.text("rivet.core.too_many_requests_f0874e09"));return;}
   if(!settings.enabled()){var out=config();out.addProperty("kind","disabled");out.addProperty("request",request);send(p,out);return;}
-  final SkinStore current=store;final Object connection=p.connection.getConnection();final var server=p.server;
+  final SkinStore current=store;final var connection=p.connection.getConnection();final var server=p.server;
   final var configuration=settings;final var fallback=fallbackWork;final var database=ServerDatabase.get();final var attempts=fallbackAttempts;
   try{
    if(op.equals("resolveProfile")){
@@ -63,7 +67,9 @@ public final class ServerSkins {
    final String operation=op;final JsonObject input=j;final byte[] bytes=uploaded;
    UUID lookup=op.equals("appearance")?UUID.fromString(Json.str(j,"owner")):p.getUUID();String nickname=ServerProviders.identities().byId(lookup).map(com.mojang.authlib.GameProfile::getName).orElse(null);boolean official=server.usesAuthentication();
    requests.execute(p.getUUID(),()->{try{
-    if(store!=current||!server.submit(()->p.connection.getConnection()==connection&&p.connection.getConnection().isConnected()&&AuthServer.authenticated(p)).get(2,TimeUnit.SECONDS))return;
+    // Capture the connection on ingress. Its channel and Auth's concurrent session
+    // state can be checked without occupying a skin worker waiting for a busy tick.
+    if(store!=current||!connection.isConnected()||!AuthServer.authenticated(connection))return;
     JsonObject receipt=null;
     switch(operation){
      case "blob","capeBlob"->{boolean cape=operation.equals("capeBlob");String hash=Json.str(input,"hash");byte[] png=cape?current.capeBytes(hash):current.bytes(hash);var parts=new ArrayList<JsonObject>();for(int offset=0;offset<png.length;offset+=4096){var out=new JsonObject();out.addProperty("kind","blob");out.addProperty("asset",cape?"cape":"skin");out.addProperty("hash",hash);out.addProperty("offset",offset);out.addProperty("size",png.length);out.addProperty("data",Base64.getEncoder().encodeToString(Arrays.copyOfRange(png,offset,Math.min(png.length,offset+4096))));parts.add(out);}server.execute(dev.abros.rivet.core.Messages.capture(()->{if(store==current&&p.connection.getConnection()==connection)for(var part:parts)send(p,part);}));return;}

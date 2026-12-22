@@ -12,6 +12,11 @@ final class ClientModules {
   AuthClient.install();
   SkinClient.install();
   ServerMenuClient.install(bus);
+  ClientStudio.install();
+  bus.addListener(StudioSkyShader::register);
+  StudioCamera.install();
+  StudioFlight.install(bus);
+  StudioConsole.install(bus);
   SocialClient.install();
   RivetTab.install();
   PlayerNameplates.install();
@@ -20,7 +25,7 @@ final class ClientModules {
   RivetHud.install(bus);
   NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.client.event.ClientTickEvent.Post e)->{
    var current=Minecraft.getInstance().getConnection();
-   if(connection!=current){connection=current;ClientChat.reset();}
+   if(connection!=current){connection=current;ClientChat.reset();ClientStudio.reset();}
   });
  }
 }

@@ -57,5 +57,15 @@ public final class PackServer implements AutoCloseable {
    }finally{if(acquired)slots.release();}
   }
  }catch(Exception ex){if(!closed.get()&&!(ex instanceof EOFException))System.getLogger(PackServer.class.getName()).log(System.Logger.Level.DEBUG,dev.abros.rivet.core.Messages.text("rivet.core.modpack_transfer_completed_42119156")+ex.getClass().getSimpleName());}finally{sockets.remove(socket);release(socket,peer);}}
- public void close()throws IOException{if(!closed.compareAndSet(false,true))return;listener.close();for(var socket:sockets)try{socket.close();}catch(IOException ignored){}workers.shutdownNow();watchdog.shutdownNow();acceptor.interrupt();try{acceptor.join(2000);workers.awaitTermination(2,TimeUnit.SECONDS);}catch(InterruptedException ex){Thread.currentThread().interrupt();}}
+ public boolean terminated(){return !acceptor.isAlive()&&workers.isTerminated()&&watchdog.isTerminated();}
+ public void close()throws IOException{
+  if(!closed.compareAndSet(false,true))return;
+  try{listener.close();}
+  finally{
+   for(var socket:sockets)try{socket.close();}catch(IOException ignored){}
+   acceptor.interrupt();
+   dev.abros.rivet.core.WorkerShutdown.stop(java.time.Duration.ZERO,java.time.Duration.ofSeconds(2),workers,watchdog);
+   try{acceptor.join(2000);}catch(InterruptedException ex){Thread.currentThread().interrupt();}
+  }
+ }
 }

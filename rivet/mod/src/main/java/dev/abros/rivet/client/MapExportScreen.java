@@ -5,7 +5,7 @@ import net.minecraft.network.chat.Component;
 import dev.abros.rivet.core.NativeLayout;
 
 /** Export is explicit and keeps the map view intact when returning. */
-final class MapExportScreen extends Screen implements UiParentScreen {
+final class MapExportScreen extends Screen implements UiParentScreen, RivetUiScreen {
  private final WorldMapScreen parent;private final MapExport.Area area;private UiDialog dialog;private MapExport.Job job;private String error="";
  MapExportScreen(WorldMapScreen parent){super(Client.tr("map.export"));this.parent=parent;var v=parent.view;int x=(int)Math.floor(v.worldX(0,parent.width/2d)),z=(int)Math.floor(v.worldZ(0,parent.height/2d));area=new MapExport.Area(x,z,Math.max(1,(int)Math.ceil(parent.width/v.zoom())),Math.max(1,(int)Math.ceil(parent.height/v.zoom())));}
  public Screen parentScreen(){return parent;}

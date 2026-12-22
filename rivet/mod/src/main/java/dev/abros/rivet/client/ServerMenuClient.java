@@ -27,7 +27,8 @@ public final class ServerMenuClient {
     private static long lastPopup;private static final MenuStateBootstrap stateBootstrap=new MenuStateBootstrap();
     static JsonObject moderationVote=new JsonObject();
 
-    private static boolean lastServerSupported;private static String subscription="";private static long subscriptionAt;
+    private static boolean lastServerSupported;
+    private static final MenuViewLease<Screen> viewLease=new MenuViewLease<>();
     private static boolean notices=true,sound=true,restartNotices=true;
     public static void install(IEventBus bus){
         bus.addListener((net.neoforged.neoforge.client.event.RegisterKeyMappingsEvent e)->{e.register(OPEN);e.register(SKINS);});
@@ -55,14 +56,20 @@ public final class ServerMenuClient {
     static void open(){if(!available())return;request("state");Minecraft.getInstance().setScreen(new CommunityScreen(null,"home",""));}
     private static void tick(net.neoforged.neoforge.client.event.ClientTickEvent.Post e){CompatibilityClient.tick();
         var mc=Minecraft.getInstance();if(previewTransport!=null){RivetHud.tick();return;}Object current=mc.getConnection();
-        if(current!=connection){connection=current;state=new JsonObject();moderationVote=new JsonObject();result="";Protocol.profile=new JsonObject();stateBootstrap.reset();lastPopup=0;UiNavigation.clear();subscription="";subscriptionAt=0;transport.clear();PerformanceMetrics.clear();}
+        if(current!=connection){connection=current;state=new JsonObject();moderationVote=new JsonObject();result="";Protocol.profile=new JsonObject();stateBootstrap.reset();lastPopup=0;UiNavigation.clear();viewLease.reset();transport.clear();PerformanceMetrics.clear();}
         RivetHud.tick();
         if(stateBootstrap.requestDue(System.currentTimeMillis(),available(),mc.player!=null))requestBackground(stateRequest());
-        if(available())for(var packet:transport.dispatch(System.currentTimeMillis(),requestOwner(mc.screen)))PacketDistributor.sendToServer(new Protocol.FeatureRequest(Json.GSON.toJson(packet)));
-
         if(available()){
-            String topic=requestOwner(mc.screen) instanceof ReportQueueScreen?"reports|":requestOwner(mc.screen) instanceof CommunityScreen menu?menu.section+"|"+menu.itemId:requestOwner(mc.screen) instanceof ServerMenuScreen menu&&menu.overviewSubscription()?"home|":mc.screen instanceof NotificationPopup?"notifications|":mc.screen instanceof FeatureListScreen list?list.kind+"|":"|";
-            long now=System.currentTimeMillis();if(!topic.equals(subscription)||now-subscriptionAt>10000){subscription=topic;subscriptionAt=now;var parts=topic.split("\\|",-1);var sub=new JsonObject();sub.addProperty("action","subscribe");sub.addProperty("section",parts[0]);sub.addProperty("id",parts[1]);request(sub);}
+            Screen owner=requestOwner(mc.screen);
+            var topic=owner instanceof MenuView view?view.menuTopic():MenuViewLease.Topic.NONE;
+            long now=System.currentTimeMillis();
+            // Replace a queued old subscription before dispatching anything from the new view.
+            viewLease.update(owner,topic,now,value->{
+                var sub=new JsonObject();sub.addProperty("action","subscribe");
+                sub.addProperty("section",value.section());sub.addProperty("id",value.id());
+                return transport.enqueue(sub,owner,false,now);
+            });
+            for(var packet:transport.dispatch(now,owner))PacketDistributor.sendToServer(new Protocol.FeatureRequest("studio".equals(Json.opt(packet,"action",""))?packet.toString():Json.GSON.toJson(packet)));
         }
         if(current!=null){lastServerSupported=available();lastServer=mc.getCurrentServer();}
         if(!available()&&(mc.screen instanceof ServerMenuScreen||mc.screen instanceof ReportScreen))mc.setScreen(null);
@@ -72,7 +79,7 @@ public final class ServerMenuClient {
     }
     static void receive(JsonObject j){
         if(CompatibilityClient.receive(j))return;
-        var mc=Minecraft.getInstance();if(!available())return;j=transport.receive(j,System.currentTimeMillis());if(j==null)return;String kind=Json.opt(j,"kind","");if(ClientChat.receive(j)||SocialClient.receive(j)||ClientMap.receive(j)||RivetHud.receive(j))return;
+        var mc=Minecraft.getInstance();if(!available())return;j=transport.receive(j,System.currentTimeMillis());if(j==null)return;String kind=Json.opt(j,"kind","");if(ClientStudio.receive(j)||ClientChat.receive(j)||SocialClient.receive(j)||ClientMap.receive(j)||RivetHud.receive(j))return;
         if(kind.equals("incompatible")||kind.equals("state")&&(!j.has("menuProtocol")||j.get("menuProtocol").getAsInt()!=MenuProtocol.VERSION)){stateBootstrap.confirm();result=kind.equals("incompatible")?Json.opt(j,"text",Client.text("ui.this_server_s_menu_is_temporarily_43cf0ca3")):Client.text("ui.this_server_s_menu_is_temporarily_43cf0ca3");if(mc.screen instanceof CommunityScreen||mc.screen instanceof FeatureListScreen)mc.setScreen(new TextScreen(null,Client.tr("ui.rivet_update_5591c964"),result));return;}
         if(kind.equals("notificationState")){
             int previousUnread=state.has("unread")?state.get("unread").getAsInt():0;
@@ -87,7 +94,14 @@ public final class ServerMenuClient {
         if(kind.equals("moderationVote")){if(mc.screen instanceof ModerationVoteScreen screen)screen.receiveCommunity(j);return;}
         if(kind.equals("playerAdministration")){if(mc.screen instanceof PlayerAdministrationScreen screen)screen.receive(j);return;}
         if(kind.equals("openCommunity")){String section=Json.str(j,"section");if(!dev.abros.rivet.core.RetiredFeatures.contains(section))mc.setScreen(new CommunityScreen(mc.screen,section,Json.str(j,"id")));return;}
-        if(kind.equals("changed")){if(requestOwner(mc.screen) instanceof ReportQueueScreen queue)queue.changed(j);if(requestOwner(mc.screen) instanceof ServerMenuScreen menu)menu.invalidateOverview(j);if(MenuChangeHint.hud(j))RivetHud.refresh();if(MenuChangeHint.activities(j))MapActivities.invalidate();if(MenuChangeHint.territories(j))MapGroupClient.reset();transport.invalidate(Json.opt(j,"section",""),Json.opt(j,"id",""));if(mc.screen instanceof CommunityScreen screen)screen.invalidate(Json.opt(j,"section",""),Json.opt(j,"id",""));else if(mc.screen instanceof FeatureListScreen screen)screen.invalidate();else if(mc.screen instanceof NotificationPopup screen)screen.invalidate();else if(mc.screen instanceof ChoicePopup popup)popup.invalidate();return;}
+        if(kind.equals("changed")){
+            if(requestOwner(mc.screen) instanceof MenuView view)view.menuChanged(j);
+            if(MenuChangeHint.hud(j))RivetHud.refresh();
+            if(MenuChangeHint.activities(j))MapActivities.invalidate();
+            if(MenuChangeHint.territories(j))MapGroupClient.reset();
+            transport.invalidate(Json.opt(j,"section",""),Json.opt(j,"id",""));
+            return;
+        }
         if(kind.equals("community")){if(mc.screen instanceof CommunityScreen screen)screen.receive(j);else if(mc.screen instanceof CommunityScreen.Receiver receiver)receiver.receiveCommunity(j);return;}
         if(kind.equals("reports")&&requestOwner(mc.screen) instanceof ReportQueueScreen queue){queue.receiveCommunity(j);return;}
         if(java.util.Set.of("reports","myReports","players","history","menuData").contains(kind)){if(mc.screen instanceof FeatureListScreen list&&(list.kind.equals(kind)||kind.equals("menuData")&&list.kind.equals("links")))list.receive(j);return;}
@@ -121,7 +135,7 @@ public final class ServerMenuClient {
         UiNavigation.clear();
     }
     static boolean module(String id){return !dev.abros.rivet.core.RetiredFeatures.contains(id)&&(!state.has("modules")||!state.getAsJsonObject("modules").has(id)||state.getAsJsonObject("modules").get(id).getAsBoolean());}
-    static boolean may(String right){if((right.startsWith("rivet.report")||right.startsWith("rivet.moderat"))&&!module("reports"))return false;if((right.equals("rivet.restart")||right.equals("rivet.maintenance")||right.equals("rivet.announce")||right.equals("rivet.pinAnnouncement"))&&!module("server"))return false;return admin()||state.has("capabilities")&&state.getAsJsonObject("capabilities").has(right)&&state.getAsJsonObject("capabilities").get(right).getAsBoolean();}
+    static boolean may(String right){if(!dev.abros.rivet.core.MenuAccess.enabled(right,ServerMenuClient::module))return false;return admin()||state.has("capabilities")&&state.getAsJsonObject("capabilities").has(right)&&state.getAsJsonObject("capabilities").get(right).getAsBoolean();}
     static boolean admin(){return state.has("admin")&&state.get("admin").getAsBoolean();}
     private static void saveSettings(){try{Json.write(Minecraft.getInstance().gameDirectory.toPath().resolve("rivet/menu-settings.json"),java.util.Map.of("notices",notices,"sound",sound,"restartNotices",restartNotices));}catch(Exception e){result=Errors.message(e);}}
     static String toggle(int setting){if(setting==1)sound=!sound;else if(setting==2)restartNotices=!restartNotices;else{notices=!notices;if(!notices)RivetHud.QUEUE.clear();}saveSettings();return Client.tr(enabled(setting)?"server.on":"server.off").getString();}

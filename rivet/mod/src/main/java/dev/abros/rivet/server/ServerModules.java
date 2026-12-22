@@ -16,6 +16,7 @@ final class ServerModules {
   new ModuleRuntime.Module<>("auth",List.of("base"),e->!ServerDatabase.settings().text("auth.mode").equals("false"),AuthServer::start,e->AuthServer.stop()),
   new ModuleRuntime.Module<>("skins",List.of("base"),e->ServerDatabase.settings().flag("skins.enabled"),e->ServerSkins.start(),e->ServerSkins.stop()),
   module("data",List.of("base","notifications"),e->ServerDataRuntime.start(),e->ServerDataRuntime.stop()),
+  new ModuleRuntime.Module<>("studio",List.of("data"),e->ServerDatabase.settings().flag("studio.enabled"),e->ServerStudio.start(),e->ServerStudio.stop()),
   module("notifications",List.of("base"),e->ServerNotifications.start(),e->ServerNotifications.stop()),
   // Recovery and withdrawals remain available when new exchanges are disabled.
   module("trade",List.of("base","notifications"),e->ServerTrades.start(e.getServer()),e->ServerTrades.stop()),
@@ -36,7 +37,7 @@ final class ServerModules {
   return new ModuleRuntime.Module<>(id,requires,e->true,start,stop);
  }
  static void install(IEventBus bus,ModContainer container){
-  ServerDataRuntime.install();ServerChangeDelivery.install();ServerNotifications.install();ServerTerrain.install();ServerRest.install();ServerApi.install();ServerApiKeys.install();ServerPack.install();AuthServer.install(bus,container);ServerSkins.install();ServerFeatures.install();
+  ServerDataRuntime.install();ServerStudio.install();ServerChangeDelivery.install();ServerNotifications.install();ServerTerrain.install();ServerRest.install();ServerApi.install();ServerApiKeys.install();ServerPack.install();AuthServer.install(bus,container);ServerSkins.install();ServerFeatures.install();
   ServerManagement.install();ServerReportsModule.install();ServerPlayerStatistics.install();ServerModerationVotes.install();ServerSocial.install();ServerChat.install();ServerNavigation.install();
   NeoForge.EVENT_BUS.addListener((ServerStartingEvent e)->{
    try{runtime.start(e);}catch(Exception failure){throw new IllegalStateException("Cannot start Rivet modules",failure);}

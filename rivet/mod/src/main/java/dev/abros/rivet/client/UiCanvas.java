@@ -30,7 +30,7 @@ public final class UiCanvas {
     private static final ArrayList<Command> pending=new ArrayList<>();
     private static SkiaUiBackend backend;
     private static GuiGraphics owner;
-    private static boolean flushing,failed,nativeText;
+    private static boolean flushing,nativeText;
     private static int scope;
     private static final boolean PROFILE="true".equals(System.getenv("RIVET_UI_PROFILE"));
     private static final long[] timings=PROFILE?new long[240]:null;
@@ -41,24 +41,25 @@ public final class UiCanvas {
     public static void screen(GuiGraphics g,net.minecraft.client.gui.screens.Screen s,Runnable action){int previous=scope;flush(g);scope=owns(s)?1:0;try{action.run();}finally{try{flush(g);}finally{scope=previous;}}}
     public static void scoped(GuiGraphics g,Runnable action){scope++;try{action.run();}finally{try{flush(g);}finally{scope--;}}}
     private static boolean ready(GuiGraphics g){
-        if(flushing||failed||scope==0&&Minecraft.getInstance().screen instanceof TradeScreen t&&!t.rivetStyle())return false;
+        if(flushing||!UiRenderer.available()||scope==0&&Minecraft.getInstance().screen instanceof TradeScreen t&&!t.rivetStyle())return false;
         try{
             if(backend==null){
                 // Enabling stencil recreates the framebuffer: do this before the first UI frame.
                 var target=Minecraft.getInstance().getMainRenderTarget();
-                if(!target.isStencilEnabled()){target.enableStencil();return false;}
+                if(!target.isStencilEnabled())target.enableStencil();
+                if(!target.isStencilEnabled())throw new IllegalStateException("Minecraft framebuffer stencil is unavailable");
                 backend=new SkiaUiBackend();
             }
             if(owner!=g){if(owner!=null)flush(owner);owner=g;}
-            if(pending.isEmpty()){flushing=true;try{g.flush();}finally{flushing=false;}}
+            if(!UiRenderer.available())return false;
+            if(pending.isEmpty()){flushing=true;try{if(UiRenderMetrics.ENABLED)UiRenderMetrics.nativeFlushes++;g.flush();}finally{flushing=false;}}
             return true;
-        }catch(Exception|LinkageError ex){disable(ex);return false;}
+        }catch(Exception|LinkageError ex){UiRenderer.fail("renderer initialization",ex);return false;}
     }
-    private static void disable(Throwable ex){failed=true;pending.clear();com.mojang.logging.LogUtils.getLogger().error("Rivet UI renderer unavailable; using native UI",ex);if("true".equals(System.getenv("RIVET_UI_RENDER_STRICT")))throw new AssertionError("Skia UI fallback in strict verification",ex);}
     public static void flush(GuiGraphics g){
         if(flushing||pending.isEmpty())return;
         flushing=true;
-        try{g.flush();long start=PROFILE?System.nanoTime():0;backend.draw(pending);if(PROFILE){frameNanos+=System.nanoTime()-start;frameBatches++;}}catch(Exception|LinkageError ex){disable(ex);}finally{pending.clear();flushing=false;}
+        try{if(UiRenderMetrics.ENABLED)UiRenderMetrics.nativeFlushes++;g.flush();long start=PROFILE||UiRenderMetrics.ENABLED?System.nanoTime():0;backend.draw(pending);long elapsed=PROFILE||UiRenderMetrics.ENABLED?System.nanoTime()-start:0;if(PROFILE){frameNanos+=elapsed;frameBatches++;}if(UiRenderMetrics.ENABLED){UiRenderMetrics.drawNanos+=elapsed;UiRenderMetrics.batches++;UiRenderMetrics.commands+=pending.size();}}catch(Exception|LinkageError ex){UiRenderer.fail("frame drawing",ex);}finally{pending.clear();flushing=false;}
     }
     public static void endFrame(){
         if(owner!=null)flush(owner);
@@ -72,7 +73,11 @@ public final class UiCanvas {
             frameNanos=0;frameBatches=0;
         }
     }
-    public static void close(){UiTextMetrics.close();if(backend!=null){backend.close();backend=null;}pending.clear();owner=null;}
+    public static void close(){UiRenderer.close();}
+    static void release(){
+        pending.clear();owner=null;var old=backend;backend=null;
+        if(old!=null)old.close();
+    }
     private static int tint(int color){
         float[] rgba=com.mojang.blaze3d.systems.RenderSystem.getShaderColor();
         return Math.round((color>>>24)*rgba[3])<<24|Math.round((color>>16&255)*rgba[0])<<16
@@ -100,8 +105,9 @@ public final class UiCanvas {
         int base=(color&0xfc000000)==0?color|0xff000000:color;
         var pose=new Matrix4f(g.pose().last().pose());float[] cursor={x};
         var fallback=new ArrayList<Runnable>();
-        value.accept((index,style,point)->{
-            String glyph=new String(Character.toChars(point));float advance=((UiFont)UiFont.of(nativeFont)).advance(point,style);
+        try{value.accept((index,style,point)->{
+            String glyph=UiTextMetrics.glyph(point);float advance=((UiFont)UiFont.of(nativeFont)).advance(point,style);
+            if(!UiRenderer.available())return false;
             if(style.isObfuscated()||!style.getFont().equals(Style.DEFAULT_FONT)||!backend.supports(point)&&!Character.isWhitespace(point)){
                 float at=cursor[0];fallback.add(()->g.drawString(UiFont.nativeFont(nativeFont),FormattedCharSequence.forward(glyph,style),at,y,base,shadow));
                 cursor[0]+=advance;return true;
@@ -114,9 +120,10 @@ public final class UiCanvas {
             if(style.isUnderlined())pending.add(new Line(pose,cursor[0],y+8,cursor[0]+advance,y+8,tint));
             if(style.isStrikethrough())pending.add(new Line(pose,cursor[0],y+4,cursor[0]+advance,y+4,tint));
             cursor[0]+=advance;return true;
-        });
+        });}catch(RuntimeException|LinkageError failure){UiRenderer.fail("text drawing",failure);return false;}
+        if(!UiRenderer.available())return false;
         if(!fallback.isEmpty()){
-            flush(g);nativeText=true;
+            flush(g);if(!UiRenderer.available())return false;nativeText=true;
             try{fallback.forEach(Runnable::run);}finally{nativeText=false;}
         }
         return true;
@@ -134,5 +141,5 @@ public final class UiCanvas {
     public static int text(GuiGraphics g,Font f,FormattedCharSequence s,int x,int y,int c){return text(g,f,s,x,y,c,true);}
     public static int text(GuiGraphics g,Font f,String s,int x,int y,int c,boolean shadow){return text(g,f,s==null?FormattedCharSequence.EMPTY:sequence(f,s),x,y,c,shadow);}
     public static int text(GuiGraphics g,Font f,Component s,int x,int y,int c,boolean shadow){return text(g,f,s.getVisualOrderText(),x,y,c,shadow);}
-    public static int text(GuiGraphics g,Font f,FormattedCharSequence s,int x,int y,int c,boolean shadow){if(drawText(g,f,s,x,y,c,shadow))return x+UiFont.of(f).width(s)+(shadow?1:0);return g.drawString(f,s,x,y,c,shadow);}
+    public static int text(GuiGraphics g,Font f,FormattedCharSequence s,int x,int y,int c,boolean shadow){if(drawText(g,f,s,x,y,c,shadow))return x+UiFont.of(f).width(s)+(shadow?1:0);return g.drawString(UiFont.nativeFont(f),s,x,y,c,shadow);}
 }

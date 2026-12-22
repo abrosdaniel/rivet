@@ -90,7 +90,30 @@ public final class ServerTerrain {
    public java.util.concurrent.CompletableFuture<Job> cancel(UUID id){return durable(onServer(server,owner,()->{var job=find(id);if(!terminal(job.state)){job.state="CANCELLED";job.closeSource();if(job==active){if(capture!=null&&capture.owner==job)capture=null;active=null;}persist();}return job.snapshot();}));}
   };
  }
- static void stop(){if(journal!=null){if(journalLoaded&&!journalFailed)persist(false);journal.close();journal=null;}journalLoaded=false;dirty=null;lease=null;dirtyRead=null;dirtyWrite=null;var previous=renderer;renderer=null;service=null;capture=null;if(active!=null)active.closeSource();active=null;jobs.clear();if(reader!=null){reader.shutdownNow();dev.abros.rivet.core.WorkerShutdown.stop(java.time.Duration.ZERO,java.time.Duration.ofSeconds(3),reader);reader=null;}if(isometric!=null){isometric.close();isometric=null;}if(previous!=null)previous.close();if(privateViews!=null){privateViews.close();privateViews=null;}if(materials!=null){materials.close();materials=null;}stateNames.clear();}
+ static void stop(){
+  var oldJournal=journal;var oldReader=reader;var surface=renderer;var iso=isometric;
+  var profiles=privateViews;var resources=materials;
+  if(oldJournal==null&&oldReader==null&&surface==null&&iso==null&&profiles==null&&resources==null)return;
+  // Renderers can outlive their bounded stop wait. Their shared model/ZIP resources
+  // must stay open, and another server must not write the same derived cache yet.
+  ModuleWorkers.retain(new Object(),()->(oldJournal==null||oldJournal.terminated())
+    &&(oldReader==null||oldReader.isTerminated())&&(surface==null||surface.terminated())
+    &&(iso==null||iso.terminated())&&(profiles==null||profiles.terminated()),
+    ()->{if(resources!=null)resources.close();});
+  try{if(journalLoaded&&!journalFailed)persist(false);}
+  finally{
+   journal=null;journalLoaded=false;dirty=null;lease=null;dirtyRead=null;dirtyWrite=null;
+   renderer=null;service=null;capture=null;
+   if(active!=null)active.closeSource();active=null;jobs.clear();
+   reader=null;isometric=null;privateViews=null;materials=null;stateNames.clear();
+   try{if(oldJournal!=null)oldJournal.close();}
+   finally{
+    dev.abros.rivet.core.WorkerShutdown.stop(java.time.Duration.ZERO,java.time.Duration.ofSeconds(3),oldReader);
+    try{if(iso!=null)iso.close();}
+    finally{try{if(surface!=null)surface.close();}finally{if(profiles!=null)profiles.close();ModuleWorkers.finishStop();}}
+   }
+  }
+ }
  private static boolean regionAllowed(TerrainApi.Region r){return r!=null&&settings.dimensions().contains(r.dimension())&&r.minChunkX()<=r.maxChunkX()&&r.minChunkZ()<=r.maxChunkZ()&&r.minChunkX()>=Math.floorDiv(settings.minX(),16)&&r.minChunkZ()>=Math.floorDiv(settings.minZ(),16)&&r.maxChunkX()<=Math.floorDiv(settings.maxX(),16)&&r.maxChunkZ()<=Math.floorDiv(settings.maxZ(),16)&&((long)r.maxChunkX()-r.minChunkX()+1)*((long)r.maxChunkZ()-r.minChunkZ()+1)<=4096;}
  private static boolean chunkAllowed(TerrainJournal.Chunk c){return settings.dimensions().contains(c.dimension())&&c.x()>=Math.floorDiv(settings.minX(),16)&&c.x()<=Math.floorDiv(settings.maxX(),16)&&c.z()>=Math.floorDiv(settings.minZ(),16)&&c.z()<=Math.floorDiv(settings.maxZ(),16);}
  private static ServerLevel level(MinecraftServer server,String dimension){for(var l:server.getAllLevels())if(l.dimension().location().toString().equals(dimension))return l;return null;}

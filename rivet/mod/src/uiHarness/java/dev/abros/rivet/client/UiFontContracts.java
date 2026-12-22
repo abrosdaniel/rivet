@@ -10,6 +10,10 @@ import net.minecraft.util.FormattedCharSequence;
 final class UiFontContracts {
  static void verify(GuiGraphics g){
   var mc=Minecraft.getInstance();var vanilla=mc.font;int width=vanilla.width("oreshek228_ Не в сети");
+  var owned=new dev.abros.rivet.client.ownership.OwnedScreenFixture();
+  var foreign=new net.minecraft.client.gui.screens.Screen(Component.empty()){};
+  check(UiTheme.owns(owned),"Subpackage screen lost explicit UI ownership");
+  check(!UiTheme.owns(foreign),"Package name incorrectly grants UI ownership");
   var ui=(UiFont)UiFont.get();
   for(String text:new String[]{"oreshek228_","@abrosdaniel","Не в сети","Игроки","iiiiWWWW 3000"}){
    float sum=0;for(int p:text.codePoints().toArray())sum+=UiTextMetrics.advance(p,false,false);
@@ -30,6 +34,8 @@ final class UiFontContracts {
    UiCanvas.screen(g,rivet,()->{
     check(UiCanvas.active(),"Rivet screen scope missing");
     UiCanvas.screen(g,new TitleScreen(),()->check(!UiCanvas.active(),"Vanilla parent inherits Rivet text"));
+    UiCanvas.screen(g,owned,()->check(UiCanvas.active(),"Owned subpackage scope missing"));
+    UiCanvas.screen(g,foreign,()->check(!UiCanvas.active(),"Unowned screen inherits Rivet text"));
     check(UiCanvas.active(),"Nested scope not restored");
    });
    try{UiCanvas.screen(g,rivet,()->{throw new IllegalArgumentException("fixture");});}catch(IllegalArgumentException expected){}

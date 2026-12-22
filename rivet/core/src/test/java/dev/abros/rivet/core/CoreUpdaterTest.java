@@ -165,6 +165,7 @@ class CoreUpdaterTest {
         var remote=source();var releases=JsonParser.parseString(new String(remote.data.get(CoreUpdater.RELEASES),StandardCharsets.UTF_8)).getAsJsonArray();
         var missing=new JsonObject();missing.addProperty("draft",false);missing.addProperty("tag_name","v1.2.0");releases.add(missing);remote.put(CoreUpdater.RELEASES,releases);
         var catalog=new CoreUpdater(remote).catalog("1.0.0","1.21.1","21.1.250",100,false,false);
+        assertEquals(CoreUpdater.CatalogOrigin.LEGACY_HTTPS,catalog.origin());
         assertTrue(catalog.partial());assertEquals(List.of("1.1.0"),catalog.updates().stream().map(CoreUpdater.Update::version).toList());
         remote.put(base("1.2.0")+"core.json",descriptor("1.2.0","21.1.250"));assertFalse(new CoreUpdater(remote).catalog("1.0.0","1.21.1","21.1.250",100,false,true).partial());
     }

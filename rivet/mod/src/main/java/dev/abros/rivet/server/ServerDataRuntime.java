@@ -14,7 +14,8 @@ import java.util.concurrent.RejectedExecutionException;
 /** Shared data lifetime. Queued work drains before its stores and moderation data close. */
 final class ServerDataRuntime {
     private static volatile ServerWorkQueues queues;
-    private static CommunityStore community;
+    private static ServerWorkQueues draining;
+    private static volatile CommunityStore community;
     private static final PlayerSessions<ServerGamePacketListenerImpl> sessions = new PlayerSessions<>();
 
     static void install() {
@@ -35,12 +36,12 @@ final class ServerDataRuntime {
     }
 
     static void start() throws Exception {
-        if (queues != null || community != null) throw new IllegalStateException("Rivet data already started");
+        if (!finishStop()) throw new IllegalStateException("Previous Rivet data workers have not stopped; retry after they finish or restart the process");
         sessions.clear();
         ServerClientDelivery.views().clear();
         var settings = ServerDatabase.settings();
         community = new CommunityStore(ServerDatabase.get(), settings.modules().sections(settings.community()),
-                settings.taskLimits(), settings.modules());
+                settings.modules());
         community.retention(settings.number("retention.reportDays"), settings.number("retention.trashDays"), settings.number("retention.auditEntries"));
         ServerExtras.start(net.neoforged.fml.loading.FMLPaths.GAMEDIR.get().resolve("rivet"), community);
         queues = new ServerWorkQueues();
@@ -51,6 +52,7 @@ final class ServerDataRuntime {
         if (current == null) throw new RejectedExecutionException("Rivet data workers are stopped");
         return current;
     }
+    static boolean owns(ServerWorkQueues owner) { return queues == owner; }
     static PlayerSessions<ServerGamePacketListenerImpl> sessions() { return sessions; }
     static CommunityStore community() {
         var current = community;
@@ -60,15 +62,20 @@ final class ServerDataRuntime {
     static void stop() {
         sessions.clear();
         ServerClientDelivery.views().clear();
-        var previous = queues;
+        var previous = queues != null ? queues : draining;
         queues = null;
-        try {
-            if (previous != null && !previous.stop(Duration.ofSeconds(5), Duration.ofSeconds(5)))
-                com.mojang.logging.LogUtils.getLogger().warn("Rivet data workers still running after forced shutdown timeout");
-        } finally {
-            ServerExtras.stop();
-            community = null;
-        }
+        draining = previous;
+        if (previous != null && !previous.stop(Duration.ofSeconds(5), Duration.ofSeconds(5)))
+            com.mojang.logging.LogUtils.getLogger().error("Rivet data workers still running; retaining their stores and blocking server restart until termination");
+        finishStop();
+    }
+    /** Owning server thread only. Keep the old generation intact until its last worker exits. */
+    static boolean finishStop() {
+        if (queues != null || draining != null && !draining.terminated()) return false;
+        ServerExtras.stop();
+        community = null;
+        draining = null;
+        return true;
     }
     private ServerDataRuntime() {}
 }

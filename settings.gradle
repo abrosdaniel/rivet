@@ -7,3 +7,10 @@ include 'bootstrap'
 ["api", "core", "mod", "helper", "bootstrap"].each { name ->
     project(":" + name).projectDir = file("rivet/" + name)
 }
+
+// Feature libraries are internal build units. Only the bootstrap bundle is installed.
+gradle.ext.rivetFeatures = ['foundation', 'http', 'auth', 'trade', 'map', 'studio', 'chat', 'skins', 'packs', 'menu']
+gradle.rivetFeatures.each { id ->
+    include ":feature-${id}"
+    project(":feature-${id}").projectDir = file("rivet/features/${id}")
+}

@@ -18,7 +18,7 @@ public final class MenuCommands {
         "scheduledAnnouncements", "rivet.announce", "announce", "rivet.announce", "pinAnnouncement", "rivet.announce", "maintenance", "rivet.maintenance",
         "restart", "rivet.restart", "reports", "rivet.reports", "reply", "rivet.reports",
         "reportManage", "rivet.reports", "diagnostics", "rivet.diagnostics");
-    private static final Set<String> ACTIONS = Set.of("state", "report", "reports", "diagnostics", "announce", "scheduledAnnouncements", "maintenance",
+    private static final Set<String> ACTIONS = Set.of("studioAck", "studio", "state", "report", "reports", "diagnostics", "announce", "scheduledAnnouncements", "maintenance",
         "restart", "menuData", "myReports", "reply", "players", "moderate", "history", "reloadMenu", "community", "myReport",
         "subscribe", "pinAnnouncement", "exportCommunity", "playerAdministration", "moderationVote", "adminDashboard", "reportManage", "serverConfig", "rolePreview", "rolePermission");
     public static boolean communityRead(String operation) { return COMMUNITY_READS.contains(operation); }

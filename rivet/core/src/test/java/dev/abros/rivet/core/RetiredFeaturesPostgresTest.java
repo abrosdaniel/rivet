@@ -19,6 +19,8 @@ class RetiredFeaturesPostgresTest {
         assertEquals(CommunityFailure.Code.UNAVAILABLE,assertThrows(CommunityFailure.class,()->store.publicView(saved,actor,0)).code());
         var home=store.request(actor,Json.parse("{\"section\":\"home\",\"op\":\"list\"}"));
         assertTrue(home.getAsJsonArray("entries").isEmpty());assertFalse(home.toString().contains("Archived upcoming meeting"));
+        var hud=store.request(actor,Json.parse("{\"section\":\"home\",\"op\":\"hud\"}"));
+        for(String field:List.of("tasks","holograms","events")){assertTrue(hud.has(field),field);assertTrue(hud.getAsJsonArray(field).isEmpty(),field);}
         var search=store.request(actor,Json.parse("{\"section\":\"home\",\"op\":\"globalSearch\",\"query\":\"Archived\"}"));
         assertTrue(search.getAsJsonArray("entries").isEmpty());
         db.communityTransaction(()->{try(var q=db.connection().prepareStatement("SELECT body FROM documents WHERE id=?")){q.setString(1,id);try(var row=q.executeQuery()){assertTrue(row.next());assertEquals(saved,Json.parse(row.getString(1)));}}return null;});

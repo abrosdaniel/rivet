@@ -10,7 +10,10 @@ final class ApiCommunityDetails {
  private final PgDatabase db;private final CommunityStore store;
  ApiCommunityDetails(PgDatabase db,CommunityStore store){this.db=db;this.store=store;}
  JsonObject read(CommunityStore.Actor actor,String path,Map<String,String> query)throws Exception{
-  String[] p=path.split("/");String domain=p[0],id=p[1],kind=p[2];
+  String[] p=path.split("/",-1);
+  RetiredFeatures.requireActive(p[0]);
+  if(p.length!=3||!p[0].equals("groups")||!Set.of("members","applications","invitations","markers").contains(p[2]))throw new ApiException(INVALID_ARGUMENT,"Invalid group resource");
+  String domain=p[0],id=p[1],kind=p[2];
   if(!store.enabled(domain)||!store.modules().enabled(domain))throw new ApiException(MODULE_DISABLED,"Domain disabled");
   if(!UUID.fromString(id).toString().equals(id)||!Set.of("cursor").containsAll(query.keySet()))throw new ApiException(INVALID_ARGUMENT,"Invalid filters");
   // The ordinary detail policy checks hidden/deleted entries before private data is read.
@@ -32,13 +35,6 @@ final class ApiCommunityDetails {
      try(var rs=q.executeQuery()){while(rs.next()){if(items.size()==20){more=true;break;}var row=new JsonObject();row.addProperty("id",rs.getString(1));row.addProperty("name",Objects.toString(rs.getString(3),rs.getString(1)));var value=JsonParser.parseString(rs.getString(2));if(kind.equals("members"))row.addProperty("role",value.getAsString());if(kind.equals("applications")){row.addProperty("text",Json.opt(value.getAsJsonObject(),"text",""));}items.add(row);}}
     }
    }
-  }else{
-   if(!token.isEmpty())throw new ApiException(INVALID_ARGUMENT,"Schedule is not paginated");
-   var detail=pick(document,"id","revision","visibility","group","startsAt","durationMinutes","repeat","series");
-   if(Json.str(document,"owner").equals(actor.id()))detail.add("invitees",document.has("eventInvites")?document.get("eventInvites").deepCopy():new JsonArray());
-   var occurrences=new JsonArray();String series=Json.opt(document,"series","");
-   if(!series.isEmpty())try(var q=db.connection().prepareStatement("SELECT id FROM documents WHERE section='events' AND body->>'series'=? ORDER BY (body->>'startsAt')::bigint,id LIMIT 26")){q.setString(1,series);try(var rs=q.executeQuery()){while(rs.next()){var event=store.get(rs.getString(1));if(new CommunityPlus(db,store).visible(actor,event)&&!Set.of("hidden","deleted").contains(Json.opt(event,"status","")))occurrences.add(pick(event,"id","revision","startsAt","status"));}}}
-   detail.add("occurrences",occurrences);out.add("item",detail);return out;
   }
   out.add("items",items);out.addProperty("revision",revision);out.addProperty("nextCursor",more?new CommunityCursor(offset+20,revision,1000,scope).encode():"");return out;
  }

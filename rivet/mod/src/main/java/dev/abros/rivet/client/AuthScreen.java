@@ -7,7 +7,7 @@ import net.minecraft.client.gui.components.*;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 
-final class AuthScreen extends Screen {
+final class AuthScreen extends Screen implements RivetUiScreen {
     private EditBox password,repeat,invitation,factor;
     private int panelTop,panelBottom,statusTop;
     private PasswordBox secret(int x,int y,int w,Component label){return UiFields.password(font,x,y,w,label,this::addRenderableWidget);}

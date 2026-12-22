@@ -2,7 +2,6 @@ package dev.abros.rivet.client;
 
 import java.nio.file.*;
 import java.util.Locale;
-import dev.abros.rivet.core.Hashes;
 
 /** Loads only verified resources distributed inside Rivet; never downloads executable code. */
 final class SkiaNative {
@@ -33,17 +32,13 @@ final class SkiaNative {
         }catch(java.io.IOException e){throw new IllegalStateException("Cannot load bundled Skia",e);}
     }
     private static void extract(String prefix,String name,Path directory)throws java.io.IOException{
-        try(var stream=SkiaNative.class.getResourceAsStream(prefix+name)){
-            if(stream==null)throw new java.io.IOException("Missing bundled Skia resource: "+prefix+name);
-            byte[] bytes=stream.readAllBytes();Path file=directory.resolve(name);
-            if(Files.isSymbolicLink(file))throw new java.io.IOException("Unsafe native cache file");
-            if(Files.isRegularFile(file,LinkOption.NOFOLLOW_LINKS)&&Hashes.sha256(file).equals(Hashes.sha256(bytes)))return;
-            Path temporary=Files.createTempFile(directory,"extract-",".tmp");
-            try{
-                Files.write(temporary,bytes);
-                try{Files.move(temporary,file,StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);}
-                catch(AtomicMoveNotSupportedException ex){Files.move(temporary,file,StandardCopyOption.REPLACE_EXISTING);}
-            }finally{Files.deleteIfExists(temporary);}
+        String expected;
+        try(var checksum=SkiaNative.class.getResourceAsStream(prefix+name+".sha256")){
+            if(checksum==null)throw new java.io.IOException("Missing bundled native checksum");
+            byte[] bytes=checksum.readNBytes(66);
+            if(bytes.length!=65||bytes[64]!='\n')throw new java.io.IOException("Invalid bundled native checksum");
+            expected=new String(bytes,0,64,java.nio.charset.StandardCharsets.US_ASCII);
         }
+        NativeResourceCache.extract(directory.resolve(name),expected,()->SkiaNative.class.getResourceAsStream(prefix+name));
     }
 }

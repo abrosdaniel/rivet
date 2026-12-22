@@ -177,7 +177,7 @@ def main():
     game_proxy = TcpRelay(('127.0.0.1', args.game_port))
     pack_proxy = TcpRelay(('127.0.0.1', args.pack_port))
     config = server / 'config/rivet-server.toml'
-    config.write_text(config.read_text().replace('enabled = false\n# Требовать', 'enabled = true\n# Требовать', 1).replace('port = 25567', f'port = {args.pack_port}').replace('publicPort = 25567', f'publicPort = {args.pack_port}'))
+    config.write_text(config.read_text().replace('bind = "0.0.0.0"', 'bind = "127.0.0.1"').replace('enabled = false\n# Требовать', 'enabled = true\n# Требовать', 1).replace('port = 25567', f'port = {args.pack_port}').replace('publicPort = 25567', f'publicPort = {args.pack_port}'))
     config.write_text(config.read_text().replace('routes = []', f'routes = [{{ host = "127.0.0.1", port = {pack_proxy.port}, gameHost = "localhost" }}]'))
     pack = server / 'rivet/pack'
     (pack / 'mods').mkdir(parents=True)

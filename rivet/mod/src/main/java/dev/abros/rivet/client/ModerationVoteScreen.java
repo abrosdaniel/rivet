@@ -50,7 +50,7 @@ final class ModerationVoteScreen extends ScrollScreen implements CommunityScreen
  @Override public void render(GuiGraphics g,int x,int y,float d){UiDialog.render(parent,this,g,d,()->{super.render(g,x,y,d);int w=Math.min(440,width-28),left=(width-w)/2;UiHeading.dialog(g,font,title,left,creating?formTop()-10:viewTop(),w);if(creating){if(!measure.equals("kick"))Ui.text(g,font,Client.text("ui.punishment_duration_minutes_1_1440_84ea4da9"),left,formTop()+105,UiPalette.color(0xBAC7D2));}else{for(int i=firstRow;i<Math.min(lines.size(),firstRow+visibleRows);i++)Ui.text(g,font,lines.get(i),left+10,viewTop()+30+(i-firstRow)*14,UiPalette.color(0xEEEEEE));if(status.isEmpty()&&vote.has("endsAt")&&Json.opt(vote,"status","").equals("open"))Ui.text(g,font,Client.text("ui.remaining_f341f75d")+Math.max(0,(vote.get("endsAt").getAsLong()-System.currentTimeMillis()+999)/1000)+Client.text("ui.s_488d98ca"),left,viewBottom()-102,UiPalette.color(0xE2BE75));}Ui.status(g,font,status,left,creating?formTop()+148:viewBottom()-102,w,creating?formTop()+178:viewBottom()-80);});}
  @Override public boolean isPauseScreen(){return false;}
  @Override public void onClose(){minecraft.setScreen(parent);}
- private static final class CancelForm extends Screen{
+ private static final class CancelForm extends Screen implements RivetUiScreen {
   private int top(){return UiDialog.top(height,180);}
  private int bottom(){return height-top();}
  private final ModerationVoteScreen parent;private EditBox reason;

@@ -1,0 +1,6 @@
+dependencies {
+    implementation project(':feature-foundation')
+}
+ext.domainFiles = 'ChatChannels ChatEffectEnvelope ChatFormat'
+ext.gameFiles = 'network.ChatPresentation'
+ext.domainTests = 'ChatEffectEnvelopeTest'

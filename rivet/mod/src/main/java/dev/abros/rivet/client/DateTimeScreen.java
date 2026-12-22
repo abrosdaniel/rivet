@@ -7,7 +7,7 @@ import java.time.*;
 import java.time.format.DateTimeFormatter;
 import java.util.function.Consumer;
 /** Calendar input used by event creation, rescheduling, polls and group tasks. */
-final class DateTimeScreen extends Screen {
+final class DateTimeScreen extends Screen implements RivetUiScreen {
  private final Screen parent;private final Consumer<String> result;private LocalDate day;private YearMonth month;private int hour,minute;
  DateTimeScreen(Screen parent,String value,Consumer<String> result){super(Client.tr("ui.date_and_time_0011621b"));this.parent=parent;this.result=result;var initial=LocalDateTime.now(AccessibilityScreen.zone()).plusHours(1).withSecond(0);try{initial=LocalDateTime.parse(value,DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm"));}catch(Exception ignored){}day=initial.toLocalDate();month=YearMonth.from(day);hour=initial.getHour();minute=initial.getMinute()/5*5;}
  private void button(String label,int x,int y,int w,Runnable run){addRenderableWidget(UiActions.button(Component.literal(label),UiActions.Tone.NORMAL,"",b->run.run()).bounds(x,y,w,20).build());}

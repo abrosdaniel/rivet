@@ -10,6 +10,7 @@ final class EnvelopeAdapter implements CompatibilityAdapter {
  public String id(){return "envelope";}
  public dev.abros.rivet.core.OptionalIntegration lifecycle(){return EnvelopeBindings.CAPABILITY;}
  public String status(){return lifecycle().status();}
+ public JsonObject diagnostics(){var value=CompatibilityAdapter.super.diagnostics();value.addProperty("storageState",EnvelopeBindings.storageState());return value;}
  public void clear(){EnvelopeBindings.stop();}
  public JsonObject execute(ServerPlayer actor,JsonObject request,IntegrationApi.Identity identities){
   if(!Json.str(request,"op").equals("lookup"))throw new IllegalArgumentException(dev.abros.rivet.core.Messages.text("rivet.core.unknown_adapter_action_8c0ca841"));

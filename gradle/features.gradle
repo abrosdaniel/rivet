@@ -1,0 +1,70 @@
+// Keep the source paths used by maintenance tools. Each file has exactly one compiler.
+def features = gradle.rivetFeatures.collect { project(":feature-$it") }
+def patterns = { String names, String prefix ->
+    names.tokenize().collect { "dev/abros/rivet/${prefix}${it.replace('.', '/')}.java".toString() }
+}
+features.each { feature ->
+    feature.afterEvaluate {
+        def domain = patterns(feature.domainFiles, 'core/')
+        def ignored = patterns(feature.findProperty('domainExcludes') ?: '', 'core/')
+        feature.sourceSets.main.java {
+            srcDirs = [rootProject.file('rivet/core/src/main/java')]
+            include domain
+            exclude ignored
+        }
+        feature.sourceSets.test.java {
+            srcDir rootProject.file('rivet/core/src/test/java')
+            include patterns(feature.domainTests, 'core/')
+        }
+        // A feature can run its own unit tests without the game or the storage layer.
+        feature.tasks.named('test') { classpath += rootProject.files('rivet/core/src/main/resources') }
+    }
+}
+
+gradle.projectsEvaluated {
+    def game = project(':mod')
+    def platform = game.configurations.compileClasspath.incoming.artifactView {
+        componentFilter { !(it instanceof org.gradle.api.artifacts.component.ProjectComponentIdentifier) }
+    }.files
+    def domainOutputs = []
+    def gameOutputs = [:]
+    features.each { feature ->
+        domainOutputs.add(feature.sourceSets.main.output.classesDirs)
+        if (feature.hasProperty('gameFiles')) {
+            def id = feature.name.substring('feature-'.length())
+            def adapter = game.tasks.register("compile${id.capitalize()}GameJava", JavaCompile) {
+                source game.fileTree('src/main/java') { include patterns(feature.gameFiles, '') }
+                classpath = platform + project(':feature-foundation').sourceSets.main.output.classesDirs + feature.sourceSets.main.output.classesDirs
+                destinationDirectory.set(game.layout.buildDirectory.dir("classes/adapters/$id"))
+                javaCompiler.set(game.tasks.named('compileJava', JavaCompile).get().javaCompiler)
+            }
+            feature.tasks.named('check') { dependsOn adapter }
+            if (id != 'foundation') adapter.configure { classpath += game.files(gameOutputs.foundation) }
+            gameOutputs[id] = adapter.flatMap { it.destinationDirectory }
+        }
+    }
+    // Preserve the single output tree consumed by NeoForge, packaged builds and CI.
+    [core:domainOutputs, mod:gameOutputs.values()].each { name, outputs ->
+        def host = project(":$name")
+        def owned = features.collectMany { feature ->
+            name == 'core' ? feature.sourceSets.main.java.files.toList() :
+                feature.hasProperty('gameFiles') ? host.fileTree('src/main/java') { include patterns(feature.gameFiles, '') }.files.toList() : []
+        }
+        if (owned.toSet().size() != owned.size()) throw new GradleException("Overlapping feature sources in $name")
+        def root = host.file('src/main/java').toPath()
+        host.sourceSets.main.java.exclude(owned.collect { root.relativize(it.toPath()).toString().replace('\\','/') })
+        def compile = host.tasks.named('compileJava', JavaCompile)
+        compile.configure {
+            classpath += host.files(outputs)
+            destinationDirectory.set(host.layout.buildDirectory.dir('classes/host'))
+        }
+        def merge = host.tasks.register('assembleFeatureClasses', Sync) {
+            from compile.flatMap { it.destinationDirectory }
+            from outputs
+            into host.layout.buildDirectory.dir('classes/java/main')
+            duplicatesStrategy = DuplicatesStrategy.FAIL
+        }
+        host.sourceSets.main.output.classesDirs.setFrom(merge)
+        host.tasks.named('classes') { dependsOn merge }
+    }
+}

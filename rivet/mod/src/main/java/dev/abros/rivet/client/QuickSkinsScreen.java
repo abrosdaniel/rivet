@@ -9,7 +9,7 @@ import java.util.*;
 import java.util.function.BooleanSupplier;
 
 /** A held-key wheel. A selection remains pending until the server acknowledges it. */
-final class QuickSkinsScreen extends Screen {
+final class QuickSkinsScreen extends Screen implements RivetUiScreen {
  private final Screen parent;
  private final BooleanSupplier held;
  private final List<String> ids=new ArrayList<>();

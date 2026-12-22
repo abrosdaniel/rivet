@@ -15,9 +15,26 @@ public final class PgDatabase implements AutoCloseable {
     private final ThreadLocal<Connection> current = new ThreadLocal<>();
     private final ThreadLocal<Boolean> communityChanged = new ThreadLocal<>();
     private final java.util.concurrent.atomic.AtomicLong communityRevision = new java.util.concurrent.atomic.AtomicLong();
+    /** Wakeup hints only; permission checks and durable outbox rows remain authoritative. */
+    public enum ChangeScope { OUTBOX, SERVER_CONTROL, CHAT_DELIVERY, OTHER }
+    private final ThreadLocal<java.util.EnumSet<ChangeScope>> changedScopes = new ThreadLocal<>();
+    private final java.util.concurrent.atomic.AtomicLongArray scopeRevisions = new java.util.concurrent.atomic.AtomicLongArray(ChangeScope.values().length);
     /** Payload-free invalidation, published only after the outer transaction commits. */
-    public void communityChanged(){if(!inTransaction())throw new IllegalStateException("Change outside transaction");communityChanged.set(true);}
+    public void communityChanged(){
+        if(!inTransaction())throw new IllegalStateException("Change outside transaction");
+        communityChanged.set(true);
+        // Unknown/legacy mutation: conservatively wake every consumer.
+        changedScopes.set(java.util.EnumSet.allOf(ChangeScope.class));
+    }
+    public void communityChanged(ChangeScope scope){
+        if(!inTransaction())throw new IllegalStateException("Change outside transaction");
+        Objects.requireNonNull(scope);communityChanged.set(true);
+        var scopes=changedScopes.get();
+        if(scopes==null){scopes=java.util.EnumSet.noneOf(ChangeScope.class);changedScopes.set(scopes);}
+        scopes.add(scope);
+    }
     public long communityRevision(){return communityRevision.get();}
+    public long revision(ChangeScope scope){return scopeRevisions.get(scope.ordinal());}
 
     public PgDatabase(DatabaseSettings settings) throws Exception {
         communitySlots = new java.util.concurrent.Semaphore(Math.max(1, settings.poolSize()-2), true);
@@ -78,9 +95,16 @@ public final class PgDatabase implements AutoCloseable {
             PerformanceMetrics.end("database.acquire",acquire);
             connection.setAutoCommit(false);
             current.set(connection);
-            try { T result = work.run(); connection.commit(); if(Boolean.TRUE.equals(communityChanged.get()))communityRevision.incrementAndGet(); failed=false;return result; }
+            try {
+                T result = work.run(); connection.commit();
+                if(Boolean.TRUE.equals(communityChanged.get())) {
+                    communityRevision.incrementAndGet();
+                    for(var scope:changedScopes.get())scopeRevisions.incrementAndGet(scope.ordinal());
+                }
+                failed=false;return result;
+            }
             catch (Exception | Error ex) { try { connection.rollback(); } catch (SQLException rollback) { ex.addSuppressed(rollback); } throw ex; }
-            finally { current.remove(); communityChanged.remove(); }
+            finally { current.remove(); communityChanged.remove(); changedScopes.remove(); }
         }finally{PerformanceMetrics.record("database.transaction",System.nanoTime()-started,failed);}
     }
 
@@ -89,9 +113,18 @@ public final class PgDatabase implements AutoCloseable {
         long value;
         try { value = java.nio.ByteBuffer.wrap(MessageDigest.getInstance("SHA-256").digest(key.getBytes(StandardCharsets.UTF_8))).getLong(); }
         catch (java.security.NoSuchAlgorithmException ex) { throw new IllegalStateException(ex); }
+        long started=PerformanceMetrics.start();
         try (var statement = connection().prepareStatement("SELECT pg_advisory_xact_lock(?)")) { statement.setLong(1, value); statement.execute(); }
+        finally { PerformanceMetrics.end("database.lock",started); }
     }
 
     public int activeConnections() { return pool.getHikariPoolMXBean().getActiveConnections(); }
+    /** Aggregate pool state, independent of SQL availability and connection credentials. */
+    public record PoolState(int active, int idle, int total, int waiting, int capacity, boolean closed) {}
+    public PoolState poolState() {
+        var state = pool.getHikariPoolMXBean();
+        return new PoolState(state.getActiveConnections(), state.getIdleConnections(), state.getTotalConnections(),
+                state.getThreadsAwaitingConnection(), pool.getMaximumPoolSize(), pool.isClosed());
+    }
     @Override public void close() { pool.close(); }
 }
