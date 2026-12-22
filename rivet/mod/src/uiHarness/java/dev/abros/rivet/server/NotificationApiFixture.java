@@ -129,13 +129,26 @@ public final class NotificationApiFixture {
         ServerApiKeys.authorization().state(issued.key().id(), "revoke"); token = null;
     }
     private static void expired() throws Exception {
-        ServerDatabase.get().transaction(() -> {
-            try (var query = ServerDatabase.get().connection().prepareStatement("SELECT count(*) FILTER (WHERE recipient=?),count(*) FILTER (WHERE recipient=?) FROM notices")) {
-                query.setString(1, recipient.toString()); query.setString(2, OTHER.toString());
-                try (var rows = query.executeQuery()) { rows.next(); check(rows.getLong(1) == 0 && rows.getLong(2) == 1, "Expiry failed physical cleanup or affected another recipient"); }
+        // HUD expiry can precede the once-per-second publisher sweep. Observe it
+        // from the fixture worker, releasing the transaction between samples.
+        long deadline = System.nanoTime() + Duration.ofSeconds(5).toNanos();
+        while (!ServerDatabase.get().transaction(() -> {
+            try (var query = ServerDatabase.get().connection().prepareStatement(
+                    "SELECT count(*) FILTER (WHERE recipient=?), count(*) FILTER (WHERE recipient=?), "
+                    + "count(*) FILTER (WHERE recipient=? AND id=? AND expires_at>0) FROM notices")) {
+                query.setString(1, recipient.toString()); query.setString(2, OTHER.toString()); query.setString(3, recipient.toString()); query.setLong(4, id);
+                try (var rows = query.executeQuery()) {
+                    rows.next();
+                    check(rows.getLong(2) == 1, "Expiry affected another recipient");
+                    if (rows.getLong(1) == 0) return true;
+                    check(rows.getLong(1) == 1 && rows.getLong(3) == 1, "Unexpected notice after expiry");
+                    return false;
+                }
             }
-            return null;
-        });
+        })) {
+            check(System.nanoTime() < deadline, "Expiry failed physical cleanup");
+            Thread.sleep(100);
+        }
         System.out.println("RIVET_NOTIFICATION_API_EXPIRY_OK physical=true otherRecipientPreserved=true");
     }
     private static JsonObject request(HttpClient http, String secret, String method, UUID to, long expected, String body, int status) throws Exception {

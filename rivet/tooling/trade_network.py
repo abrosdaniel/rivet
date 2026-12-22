@@ -79,6 +79,11 @@ def main():
     if args.prepare:
         root = Path(__file__).resolve().parents[2]
         prepare_fixture(root, work, args.database_port, args.database, args.port)
+        if args.suite == 'moderation':
+            # Avoid NeoForge's async splash font race across repeated client boots.
+            # Only the fresh test profile changes. Minecraft still renders the full UI.
+            with (work / 'client/config/fml.toml').open('x') as config:
+                config.write('earlyWindowControl = false\n')
     env = dict(os.environ, RIVET_TRADE_FIXTURE='true')
     env['MOD_CLASSES'] = os.pathsep.join('rivet%%' + str(work / 'build' / part) for part in (
         'mod/classes/java/main', 'mod/resources/main', 'mod/classes/java/uiHarness',
