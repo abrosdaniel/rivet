@@ -88,6 +88,40 @@ class ServerBackup(unittest.TestCase):
             with self.assertRaises(ValueError):
                 backup.world_name(self.server)
 
+    def trade_fixture(self, identifier='01234567-89ab-cdef-0123-456789abcdef', missing=False):
+        root = self.server / 'world/rivet/trades'
+        root.mkdir(parents=True)
+        source = {name: dict(bytes=-1, hash='') for name in
+                  ('book.json', 'aborted-drops.json', 'notice-receipts.json')}
+        if missing:
+            source['book.json'] = dict(bytes=0, hash=hashlib.sha256(b'').hexdigest())
+        (root / 'migration-v2.json').write_text(json.dumps(dict(id=identifier, source=source)))
+        return root / 'legacy-backups' / identifier
+
+    def test_empty_trade_backup_survives_file_only_snapshot(self):
+        empty = self.trade_fixture()
+        empty.mkdir(parents=True)
+        self.create()
+        destination = self.root / 'restore'
+        backup.restore(self.saved, destination, 'rivet_restore_fixture', FakePostgres())
+        restored = destination / empty.relative_to(self.server)
+        self.assertTrue(restored.is_dir())
+        self.assertEqual(list(restored.iterdir()), [])
+
+    def test_missing_trade_file_is_not_an_empty_snapshot(self):
+        self.trade_fixture(missing=True)
+        self.create()
+        pg = FakePostgres()
+        with self.assertRaisesRegex(ValueError, 'Trade'):
+            backup.restore(self.saved, self.root / 'restore', 'rivet_restore_fixture', pg)
+        self.assertEqual(pg.calls, [])
+
+    def test_trade_directory_requires_canonical_id(self):
+        self.trade_fixture('../../escape')
+        self.create()
+        with self.assertRaisesRegex(ValueError, 'Trade'):
+            backup.verify(self.saved)
+
     def test_complete_snapshot_restores_new_targets_and_retains_originals(self):
         self.create()
         manifest = backup.verify(self.saved)

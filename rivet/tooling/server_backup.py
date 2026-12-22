@@ -13,6 +13,7 @@ import stat
 import subprocess
 import tempfile
 import tomllib
+import uuid
 
 from database_backup import IDENTIFIER
 
@@ -250,6 +251,34 @@ def create(server, destination, database, postgres, stopped, extra=()):
     return manifest
 
 
+def trade_backup_directory(world):
+    """File-only manifests omit an empty migration backup required by TradeMigration."""
+    root = world / 'rivet/trades'
+    state = root / 'migration-v2.json'
+    if not state.exists():
+        return None
+    if not state.is_file() or state.stat().st_size > 16384:
+        raise ValueError('Invalid Trade migration metadata')
+    data = json.loads(state.read_text(encoding='utf-8'))
+    identifier = data.get('id') if isinstance(data, dict) else None
+    try:
+        if not isinstance(identifier, str) or str(uuid.UUID(identifier)) != identifier:
+            raise ValueError
+    except ValueError as error:
+        raise ValueError('Invalid Trade migration identifier') from error
+    source = data.get('source')
+    if not isinstance(source, dict) or set(source) != {'book.json', 'aborted-drops.json', 'notice-receipts.json'}:
+        raise ValueError('Invalid Trade migration file set')
+    directory = root / 'legacy-backups' / identifier
+    for name, proof in source.items():
+        path = directory / name
+        if proof == {'bytes': -1, 'hash': ''} and not path.exists():
+            continue
+        if not path.is_file() or proof != {'bytes': path.stat().st_size, 'hash': sha256(path)}:
+            raise ValueError('Trade migration backup missing or inconsistent')
+    return directory
+
+
 def verify(directory):
     directory = safe_path(directory)
     manifest_path = safe_path(directory / 'manifest.json')
@@ -297,6 +326,7 @@ def verify(directory):
             raise ValueError('Unexpected non-regular backup file')
     if actual != names | {'manifest.json', 'manifest.sha256'}:
         raise ValueError('Unexpected or unlisted backup files')
+    trade_backup_directory(directory / 'server' / manifest['world'])
     return manifest
 
 
@@ -349,6 +379,10 @@ def restore(directory, destination, target, postgres):
     for item in manifest['files']:
         if item['path'].startswith('server/'):
             copy_private(directory / item['path'], pending / item['path'][len('server/'):])
+    trade = trade_backup_directory(pending / manifest['world'])
+    if trade is not None and not trade.exists():
+        trade.parent.mkdir(mode=0o700, exist_ok=True)
+        trade.mkdir(mode=0o700)
     restore_config(pending / 'config/rivet-server.toml', postgres, target)
     properties = pending / 'server.properties'
     text = properties.read_text(encoding='utf-8')
