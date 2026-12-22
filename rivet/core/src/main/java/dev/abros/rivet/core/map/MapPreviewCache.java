@@ -44,11 +44,16 @@ public final class MapPreviewCache {
     /** Preserve an overview even when that zoom level has never been opened. */
     public void writePyramid(MapLayer layer,int x,int z,int level,int[] pixels)throws IOException{
         write(layer,x,z,level,pixels);
+        // An intermediate preview can be absent or evicted while its parent
+        // still exists. Propagate only the footprint of this write, including
+        // intentional zeroes inside it, never blank siblings from a cache miss.
+        int left=0,top=0,size=64;
         while(level<4){
             int parentX=Math.floorDiv(x,2),parentZ=Math.floorDiv(z,2);
             int[] parent=read(layer,parentX,parentZ,level+1).orElseGet(()->new int[PIXELS]);
             int offsetX=Math.floorMod(x,2)*32,offsetZ=Math.floorMod(z,2)*32;
-            for(int pz=0;pz<32;pz++)for(int px=0;px<32;px++){
+            left/=2;top/=2;size/=2;
+            for(int pz=top;pz<top+size;pz++)for(int px=left;px<left+size;px++){
                 int r=0,g=0,b=0,count=0;
                 for(int dz=0;dz<2;dz++)for(int dx=0;dx<2;dx++){
                     int color=pixels[(pz*2+dz)*64+px*2+dx];if(color==0)continue;
@@ -56,6 +61,7 @@ public final class MapPreviewCache {
                 }
                 parent[(offsetZ+pz)*64+offsetX+px]=count==0?0:0xff000000|(b/count)<<16|(g/count)<<8|r/count;
             }
+            left+=offsetX;top+=offsetZ;
             x=parentX;z=parentZ;level++;pixels=parent;write(layer,x,z,level,pixels);
         }
     }
