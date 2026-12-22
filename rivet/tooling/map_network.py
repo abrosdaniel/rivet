@@ -124,16 +124,20 @@ def notification_api_configuration(path, port):
         raise ValueError("Notification API fixture configuration is incomplete")
     path.write_text("\n".join(lines) + "\n")
 
-def prepare(root, work, db_port, db_name, game_port):
-    server, client = work / "server", work / "client"
-    for game in (server, client):
-        (game / "config").mkdir(parents=True, exist_ok=True)
+def prepare_client_window(client):
     # The NeoForge splash races the module loader when reading fonts/shaders.
     # Only new Actions fixtures skip this pre-game window. Retain the renderer.
     fml = client / "config/fml.toml"
     if os.getenv("GITHUB_ACTIONS") == "true" and not fml.exists():
+        fml.parent.mkdir(exist_ok=True)
         with fml.open("x", encoding="utf-8") as config:
             config.write("earlyWindowControl = false\n")
+
+def prepare(root, work, db_port, db_name, game_port):
+    server, client = work / "server", work / "client"
+    for game in (server, client):
+        (game / "config").mkdir(parents=True, exist_ok=True)
+    prepare_client_window(client)
     (server / "mods").mkdir(exist_ok=True)
     template = (root / "rivet/core/src/main/resources/rivet-server.toml").read_text()
     config = configuration(template, "default", db_port).replace('database = "rivet_test"', 'database = ' + json.dumps(db_name))

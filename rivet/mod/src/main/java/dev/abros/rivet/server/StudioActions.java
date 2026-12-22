@@ -10,6 +10,17 @@ final class StudioActions {
     private final StudioCast cast;
     private final ServerPlayer author;
     private final StudioPreparation preparation;
+    // Snapshot the initial recipients. Late joiners must never hold up a running show.
+    static final class Recipients {
+        private final Set<UUID> targets=new HashSet<>();
+        void include(StudioCommand command,UUID id,String name){
+            if(command.matches(name))targets.add(id);
+        }
+        boolean waiting(Set<UUID> ready,long now,long deadline){
+            return now<deadline && !ready.containsAll(targets);
+        }
+    }
+    private final Recipients recipients=new Recipients();
     private boolean skipped;
     private final int planned;
     private int completed;
@@ -25,6 +36,9 @@ final class StudioActions {
         for(var scene:preparation.project.scenes())for(var cue:scene.cues()){
             if(cue.command()==null || Boolean.TRUE.equals(cue.disabled()))continue;
             if(++count>24)throw new IllegalArgumentException("Invalid action budget");
+            preparation.participants.forEach((id,player)->{
+                if(cast.accepts(id))recipients.include(cue.command(),id,player.getGameProfile().getName());
+            });
             var text=cue.command().resolve(author.getGameProfile().getName());
             var parse=author.server.getCommands().getDispatcher().parse(text,author.server.createCommandSourceStack().withPermission(2));
             if(parse.getReader().canRead() || parse.getContext().getLastChild().getCommand()==null)
@@ -33,6 +47,10 @@ final class StudioActions {
         if(count==0)throw new IllegalArgumentException("No enabled actions");
         planned=count;
     }
+    boolean waitingForRecipients(long now){
+        return recipients.waiting(preparation.ready,now,preparation.deadline);
+    }
+
     boolean valid(ServerPlayer director){
         return (director==author || preparation.timeline!=null && director.getUUID().equals(author.getUUID()))
             && ServerFeatures.currentPlayer(director) && ServerStudio.canExecute(director) && director.isAlive() && AuthServer.authenticated(director);

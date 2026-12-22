@@ -13,7 +13,7 @@ import math
 import wave
 
 from ci_runtime import build_or_restore
-from map_network import command, download_lp, prepare, stop, stop_server, verify
+from map_network import command, download_lp, prepare, prepare_client_window, stop, stop_server, verify
 
 
 def wait(process, log, marker):
@@ -62,6 +62,7 @@ def stage(work, env, mode):
             profile = work / (mode + "-listener")
         if guest:
             profile.mkdir()
+            prepare_client_window(profile)
             shutil.copy(work / "client/options.txt", profile / "options.txt")
         log = work / (role + ".log")
         args = command(work, java, "client") + [

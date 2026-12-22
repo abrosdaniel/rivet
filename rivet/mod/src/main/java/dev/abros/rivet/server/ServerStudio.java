@@ -177,6 +177,8 @@ final class ServerStudio {
             return;
         }
         if(pending.timeline==null?pending.ready.size()!=pending.participants.size():!pending.ready.contains(pending.author.getUUID()))return;
+        // The first cue can fire at time zero. Wait before arming, never replay a command.
+        if(pending.actions!=null && pending.actions.waitingForRecipients(now()))return;
         show=pending.timeline==null?new StudioRun(pending.project,pending.index,pending.position,now()):
             new StudioRun(pending.timeline,pending.position,now());
         actions=pending.actions;
