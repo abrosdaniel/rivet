@@ -379,6 +379,12 @@ public final class StudioHarness {
             case 30 -> {
                 if(!(mc.screen instanceof UiContextPopup))return;
                 if(find(text("retry"))==null || find(text("export"))==null)throw new AssertionError("Missing recovery options");
+                try{
+                    var drafts=new StudioDrafts(mc.gameDirectory.toPath(),"server:"+mc.getCurrentServer().ip,mc.player.getUUID()).list();
+                    if(drafts.stream().noneMatch(d->d.name().equals(montage+" draft") && d.revision()>0))
+                        throw new AssertionError("Private recovery draft missing");
+                }catch(java.io.IOException ex){throw new AssertionError(ex);}
+                System.out.println("RIVET_PRIVATE_RECOVERY_OK");
                 shot("library-recovery");requireClick(text("discard"));confirm();
                 step=13;after=System.currentTimeMillis()+800;
             }
@@ -1174,6 +1180,7 @@ public final class StudioHarness {
                     case 7 -> {
                         requireClick(text("showTo"));
                         if(mode.equals("packages")){requireClick(text("specific"));step=43;after=t+750;return;}
+                        requireClick(text("fxAll"));
                         next(400);
                     }
                     case 43 -> {shot("package-roster");requireClick("StudioGuest");step=8;after=t+300;}
@@ -1182,7 +1189,7 @@ public final class StudioHarness {
                         if(ClientStudio.active()!=null)throw new AssertionError("Preflight started playback");
                         shot("package-ready");
                         if(mode.equals("packages")){requireClick(text("goLive"));step=40;after=t+500;}
-                        else{requireClick(text("startShow"));next(300);}
+                        else{requireClick(text("startShow"));confirm();next(300);}
                     }
                     case 40 -> {confirm();step=10;after=t+500;}
                     case 10 -> {
@@ -1198,7 +1205,7 @@ public final class StudioHarness {
                     }
                     case 13 -> {requireClick(text("transport"));next(1100);}
                     case 14 -> {
-                        if(mode.equals("late")){requireClick(text("shortStop"));step=16;next(850);return;}
+                        if(mode.equals("late")){requireClick(text("shortStop"));confirm();step=16;next(850);return;}
                         var state=ClientStudio.active();run=state.run();frozen=state.position();
                         mc.level.disconnect();mc.disconnect();rejoin=true;next(2800);
                     }
@@ -1210,7 +1217,7 @@ public final class StudioHarness {
                         System.out.println("STUDIO_DIRECTOR_RETURN "+frozen+" "+state.position());
                         mc.setScreen(new HudInteractionScreen(false,null));next(3600);
                     }
-                    case 16 -> {shot("package-director");requireClick(text("shortStop"));next(850);}
+                    case 16 -> {shot("package-director");requireClick(text("shortStop"));confirm();next(850);}
                     case 17 -> finish();
                 }
                 return;
@@ -1264,11 +1271,11 @@ public final class StudioHarness {
                     }
                     case 7 -> {
                         if(StudioAudio.playing()!=1)throw new AssertionError("Chime preview");
-                        shot("starter-preview");requireClick(text("pause"));requireClick(text("showTo"));next(400);
+                        shot("starter-preview");requireClick(text("pause"));requireClick(text("showTo"));requireClick(text("fxAll"));next(400);
                     }
-                    case 8 -> {requireClick(text("startShow"));next(300);}
+                    case 8 -> {requireClick(text("startShow"));confirm();next(300);}
                     case 9 -> {if(ClientStudio.active()!=null)next(3400);}
-                    case 10 -> {requireClick(text("shortStop"));next(850);}
+                    case 10 -> {requireClick(text("shortStop"));confirm();next(850);}
                     case 11 -> finish();
                 }
                 return;
@@ -1386,7 +1393,7 @@ public final class StudioHarness {
                     case 8 -> {
                         if(ClientStudio.active()==null || ClientStudio.active().scene().markers().size()!=15)
                             throw new AssertionError("Server project did not start");
-                        requireClick(text("shortStop"));next(1500);
+                        requireClick(text("shortStop"));confirm();next(1500);
                     }
                     case 9 -> {
                         if(!(mc.screen instanceof StudioWorkbench)){mc.getConnection().sendCommand("rivet studio");after=t+1000;return;}
@@ -1458,7 +1465,28 @@ public final class StudioHarness {
                             || ClientStudio.active()!=null)throw new AssertionError("Reopened montage differs");
                         requireClick(text("transport"));next(2100);
                     }
-                    case 6 -> {shot("sequence-reopen");finish();}
+                    case 6 -> {shot("sequence-reopen");requireClick(text("library"));next(800);}
+                    case 7 -> {
+                        if(find(text("new"))==null)return;
+                        requireClick(text("new"));edit(0,text("camCreate"));requireClick(text("camCreate"));
+                        requireClick(text("flight"));next(1300);
+                    }
+                    case 8 -> {
+                        if(!(mc.screen instanceof StudioFlight flight) || flight.pose()==null)throw new AssertionError("Camera flight refused");
+                        flight.mouseDragged(100,120,0,13.4,6.7);
+                        flight.keyPressed(75,0,0);flight.keyReleased(75,0,0);
+                        flight.onClose();
+                        var pose=((StudioWorkbench)mc.screen).preview().camera().shots().getFirst().pose();
+                        if(pose.yaw()==mc.player.getYRot())throw new AssertionError("Camera capture");
+                        requireClick(text("acceptEdit"));requireClick(text("onlyMe"));next(1800);
+                    }
+                    case 9 -> {
+                        var run=ClientStudio.active();
+                        if(run==null || run.scene().camera()==null || run.scene().camera().shots().size()!=2 ||
+                            StudioCamera.current(mc.gameRenderer.getMainCamera())==null)throw new AssertionError("Server camera roundtrip failed");
+                        requireClick(text("shortStop"));confirm();next(800);
+                    }
+                    case 10 -> {if(ClientStudio.active()==null)finish();}
                 }
                 return;
             }
@@ -1512,6 +1540,24 @@ public final class StudioHarness {
                     case 3 -> {
                         if(find(text("fx.RIFT"))==null)return;
                         verifyStudioMenu(mc);
+                        var timeline=(StudioWorkbench)mc.screen;
+                        edit(0,text("camCreate"));requireClick(text("camCreate"));
+                        var camera=timeline.preview().camera();
+                        if(camera==null || camera.shots().size()!=2 || !camera.shots().getFirst().pose().equals(StudioCamera.body())
+                            || !camera.shots().getFirst().pose().equals(camera.shots().getLast().pose()))
+                            throw new AssertionError("Camera endpoints");
+                        edit(3,"137.1337");requireClick(text("acceptEdit"));
+                        if(timeline.preview().camera().shots().getFirst().pose().yaw()!=137.1337f)throw new AssertionError("Camera angle");
+                        int cy=timeline.height-timeline.height/3+72;
+                        timeline.mouseClicked(380,cy,0);timeline.mouseReleased(380,cy,0);
+                        requireClick(text("camInsert"));
+                        if(timeline.preview().camera().shots().size()!=3)throw new AssertionError("Missing camera key");
+                        int old=timeline.preview().camera().shots().get(1).ms();
+                        timeline.mouseClicked(380,cy,0);timeline.mouseDragged(405,cy,0,25,0);timeline.mouseReleased(405,cy,0);
+                        if(timeline.preview().camera().shots().get(1).ms()<=old)throw new AssertionError("Camera key drag");
+                        requireClick(text("undo"));requireClick(text("undo"));requireClick(text("undo"));requireClick(text("undo"));
+                        if(timeline.preview().camera()!=null)throw new AssertionError("Camera undo");
+                        edit(0,"");
                         if(!"editor".equals(System.getenv("RIVET_STUDIO_DEMO"))){
                             edit(1,java.util.Objects.requireNonNull(System.getenv("RIVET_TEST_MONTAGE")));
                             requireClick(text("acceptEdit"));
@@ -1667,7 +1713,9 @@ public final class StudioHarness {
                     }
                     case 9 -> {
                         requireClick(text("showTo"));
-                        if(find("StudioAuthor")!=null || find("StudioGuest")!=null || !find(text("startShow")).active)throw new AssertionError("Default audience");
+                        if(find(text("startShow")).active)throw new AssertionError("Empty default audience required");
+                        requireClick(text("fxAll"));
+                        if(find("StudioAuthor")!=null || find("StudioGuest")!=null || !find(text("startShow")).active)throw new AssertionError("Open audience");
                         requireClick(text("exceptions"));
                         requireClick("StudioGuest");
                         if(find(text("viewOptions")).active || !find(text("startShow")).active)
@@ -1679,7 +1727,7 @@ public final class StudioHarness {
                     }
                     case 10 -> {
                         if(ClientStudio.active()==null){
-                            if(find(text("startShow"))!=null){shot("sequence-audience");requireClick(text("startShow"));}
+                            if(find(text("startShow"))!=null){shot("sequence-audience");requireClick(text("startShow"));confirm();}
                             after=t+600;return;
                         }
                         shot("sequence-hud");
@@ -1778,7 +1826,7 @@ public final class StudioHarness {
                         shot("sequence-suggest");requireClick("/scoreboard ");
                         edit(0,"/scoreboard players add StudioGuest studio_test 1");requireClick(text("insert"));step=22;after=t+1600;
                     }
-                    case 22 -> {requireClick(text("showTo"));requireClick(text("goLive"));next(800);}
+                    case 22 -> {requireClick(text("showTo"));requireClick(text("fxAll"));requireClick(text("goLive"));next(800);}
                     case 23 -> {confirm();next(2300);}
                     case 24 -> {
                         if(ClientStudio.active()==null || !ClientStudio.commands.endsWith("1/1"))throw new AssertionError("Command failed: "+ClientStudio.commands);
@@ -1793,7 +1841,7 @@ public final class StudioHarness {
                     case 25 -> {requireClick(text("transport"));next(700);}
                     case 26 -> {
                         if(!ClientStudio.commands.endsWith("1/1"))throw new AssertionError("Replay");
-                        requireClick(text("shortStop"));next(1000);
+                        requireClick(text("shortStop"));confirm();next(1000);
                     }
                     case 27 -> finish();
                 }

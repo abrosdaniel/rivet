@@ -23,7 +23,7 @@ final class StudioConsole {
             for(int i=0;i<PADS.length;i++)if(consume(PADS[i]) && slot==0)slot=i+1;
             var active=ClientStudio.active();
             if(active==null || !ClientStudio.director)return;
-            if(stop)control("stop");
+            if(stop)confirmStop();
             else if(Minecraft.getInstance().screen==null){
                 if(pause)control(active.phase()==StudioRun.Phase.PAUSED?"resume":"pause");
                 else if(next)control("next");
@@ -44,6 +44,17 @@ final class StudioConsole {
         q.addProperty("run",action.run().toString());q.addProperty("pass",action.pass());
         q.addProperty("actor",action.actor().toString());
         ServerMenuClient.request(q);
+    }
+    static void confirmStop(){
+        var run=ClientStudio.active();
+        if(run==null || !ClientStudio.director)return;
+        var mc=Minecraft.getInstance();
+        var parent=mc.screen;
+        mc.setScreen(new UiConfirmDialog(ok->{
+            mc.setScreen(parent);
+            var active=ClientStudio.active();
+            if(ok && active!=null && active.run().equals(run.run()) && ClientStudio.director)control("stop");
+        },Client.tr("studio.stop"),Client.tr("studio.stopAsk")));
     }
     static void control(String command) {send(command,0);}
     static void trigger(int slot) {send("trigger",slot);}

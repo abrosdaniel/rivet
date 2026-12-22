@@ -22,7 +22,8 @@ final class ClientStudio {
         return run.padTime()+(!timeline && run.phase()==StudioRun.Phase.PAUSED?0:elapsed());
     }
     static int audience;
-    static String commands="",stage="";
+    static String commands="",stage="",nextStage="",outside="";
+    static boolean hasDraft(StudioRun.Snapshot run){return bench!=null && bench.changedSince(run);}
     record ActorAction(java.util.UUID run,int pass,java.util.UUID actor,StudioPoint target,StudioRun.MoveStatus status){}
     static ActorAction action;
     static boolean available() {
@@ -48,7 +49,7 @@ final class ClientStudio {
         editor.returnTo(parent);
         Minecraft.getInstance().setScreen(editor);
     }
-    static void reset() { StudioAudio.stop();StudioTextures.reset();epoch=-1; commands=stage="";action=null; director=false; audience=0; state=null; editor=null;bench=null; }
+    static void reset() { StudioAudio.stop();StudioTextures.reset();epoch=-1; commands=stage=nextStage=outside="";action=null; director=false; audience=0; state=null; editor=null;bench=null; }
     static long now() { return System.nanoTime()/1_000_000; }
     static StudioRun.Snapshot active() {
         if(state==null || now()-received>2500) return null;
@@ -66,6 +67,8 @@ final class ClientStudio {
                 if(generation>epoch || generation==epoch && state!=null && update.sequence()>state.sequence()) {
                     timeline=packet.has("timeline");
                     director=packet.has("director") && packet.get("director").getAsBoolean();
+                    nextStage=director?Json.opt(packet,"nextStage",""):"";
+                    outside=director?Json.opt(packet,"outside",""):"";
                     stage=director && packet.has("stage")?Json.str(packet,"stage"):"";
                     if(director && packet.has("gate")){
                         String reason=switch(Json.str(packet,"gate")){

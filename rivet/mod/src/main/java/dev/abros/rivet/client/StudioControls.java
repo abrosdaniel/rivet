@@ -6,6 +6,7 @@ import java.util.List;
 
 /** Only the common HUD cursor can dispatch director actions. Layout previews are inert. */
 final class StudioControls {
+    private String lastHint="";
     private List<Button> attached=List.of();
 
     static StudioRun.Snapshot active(){
@@ -19,6 +20,15 @@ final class StudioControls {
         var run=active();
         List<Button> next=run==null || screen.layoutEditing()?List.of():
             StudioHud.INSTANCE.controls(screen.width,screen.height,run);
+        if(run!=null && next.size()>=2){
+            String waiting=ClientStudio.outside;
+            var pause=next.get(1);
+            String hint=pause.getMessage().getString()+(waiting.isBlank()?"":" · "+Client.text("studio.absent")+" · "+waiting);
+            if(!hint.equals(lastHint) || next!=attached){
+                pause.setTooltip(net.minecraft.client.gui.components.Tooltip.create(net.minecraft.network.chat.Component.literal(hint)));
+                lastHint=hint;
+            }
+        }
         if(next==attached)return;
         screen.attachStudio(next);
         attached=next;

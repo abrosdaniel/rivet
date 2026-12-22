@@ -5,6 +5,9 @@ import static org.junit.jupiter.api.Assertions.*;
 class ConnectionCompatibilityTest {
  @Test void clientsCanUpdateBeforeTheServerButOlderClientsMustUpdateBeforeJoining(){
   var wire=WireProtocols.current();
+  assertEquals("",ConnectionCompatibility.failure("2.13.0","2.14.0",wire));
+  assertTrue(ConnectionCompatibility.failure("2.14.0","2.13.0",wire).contains("2.14.0"));
+  assertEquals("",ConnectionCompatibility.failure("2.14.0","2.14.0",wire));
   assertEquals("",ConnectionCompatibility.failure("2.12.3","2.13.0",wire));
   assertTrue(ConnectionCompatibility.failure("2.13.0","2.12.3",wire).contains("2.13.0"));
   assertEquals("",ConnectionCompatibility.failure("2.13.0","2.13.0",wire));

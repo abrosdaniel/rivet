@@ -192,4 +192,44 @@ class StudioSequenceTest {
         assertThrows(java.io.IOException.class,()->StudioMaterial.read(root,"Two.json"));
         assertThrows(IllegalArgumentException.class,()->new StudioEffect.Point(Double.NaN,0));
     }
+
+    @Test void cameraPathUsesTimedKeys(){
+        var pose=new StudioPath.Pose(1,2,3,179,4,0,70);
+        var path=StudioPath.start("minecraft:overworld",100,5000,pose);
+        assertEquals(pose,path.shots().getLast().pose());
+        var mid=new StudioPath.Shot(UUID.randomUUID(),2100,new StudioPath.Pose(5,2,3,-179,4,0,70));
+        var keyed=path.update(mid);
+        assertEquals(3,keyed.shots().size());
+        assertEquals(180,keyed.sample(1100,5000,pose).yaw(),.001);
+        assertEquals(3,keyed.sample(1100,5000,pose).x(),.001);
+        assertThrows(IllegalArgumentException.class,()->keyed.update(new StudioPath.Shot(mid.id(),100,pose)));
+        assertEquals(2500,keyed.update(new StudioPath.Shot(mid.id(),2500,pose)).shots().get(1).ms());
+    }
+    @Test void cameraOnWireAndDisk(@TempDir Path home)throws Exception{
+        var seq=sample();
+        var pose=new StudioPath.Pose(1.25,69.1,-13,137.1337f,-8.12345f,0,70);
+        var path=new StudioPath("minecraft:overworld",List.of(new StudioPath.Shot(UUID.randomUUID(),0,pose),
+            new StudioPath.Shot(UUID.randomUUID(),4500,pose)),500);
+        var doc=new StudioSequence(2,seq.id(),seq.owner(),0,seq.name(),5000,true,seq.anchors(),seq.tracks(),path,seq.organization());
+        assertEquals(doc,StudioSequence.decode(Json.parse(doc.storage().toString())));
+        assertEquals(doc.playback(),StudioProject.decode(Json.parse(doc.playback().json().toString())));
+        var drafts=new StudioDrafts(home,"alpha",doc.owner());
+        drafts.remember(doc.id(),Set.of(member));
+        assertEquals(Set.of(member),drafts.audience(doc.id()));
+        assertTrue(new StudioDrafts(home,"beta",doc.owner()).audience(doc.id()).isEmpty());
+        drafts.write(doc);
+        assertEquals(List.of(doc),drafts.list());
+        assertTrue(new StudioDrafts(home,"beta",doc.owner()).list().isEmpty());
+        assertTrue(new StudioDrafts(home,"alpha",UUID.randomUUID()).list().isEmpty());
+        drafts.write(doc.version(1));
+        assertEquals(List.of(doc.version(1)),drafts.list());
+        drafts.remove(doc.id());
+        assertTrue(drafts.list().isEmpty());
+        var imported=StudioTemplate.readSequence(StudioTemplate.export(home,doc),doc.owner());
+        assertEquals(path,imported.camera());
+        assertTrue(imported.library().groups().get("Blue").isEmpty());
+        var invalid=Json.parse(doc.json().toString());
+        invalid.addProperty("unknown",1);
+        assertThrows(IllegalArgumentException.class,()->StudioSequence.decode(invalid));
+    }
 }

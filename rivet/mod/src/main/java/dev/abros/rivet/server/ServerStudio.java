@@ -117,6 +117,9 @@ final class ServerStudio {
         return !viewers.isEmpty() && (gate.condition()==StudioSequence.Condition.ALL?inside==viewers.size():inside>0);
     }
     private static int countInside(StudioSequence.Gate gate,Set<UUID> viewers){
+        return countInside(gate,viewers,null);
+    }
+    private static int countInside(StudioSequence.Gate gate,Set<UUID> viewers,List<String> outside){
         var center=gate.point();
         int inside=0;
         for(var id:viewers){
@@ -124,6 +127,7 @@ final class ServerStudio {
             if(player!=null && player.isAlive() && AuthServer.authenticated(player)
                 && center.dimension().equals(player.level().dimension().location().toString())
                 && player.distanceToSqr(center.x(),center.y(),center.z())<=gate.value()*gate.value())inside++;
+            else if(outside!=null && player!=null && outside.size()<12)outside.add(player.getGameProfile().getName());
         }
         return inside;
     }
@@ -133,12 +137,17 @@ final class ServerStudio {
         String name=state.scene().name();
         for(var anchor:timeline.anchors())if(anchor.ms()<=state.position())name=anchor.name();
         frame.addProperty("stage",name);
+        for(var anchor:timeline.anchors())if(anchor.ms()>state.position()){
+            frame.addProperty("nextStage",anchor.name());break;
+        }
         var gate=show.waiting();
         if(gate==null)return;
         frame.addProperty("gate",gate.condition().name());
         if(gate.point()!=null){
             var viewers=gateViewers();
-            frame.addProperty("progress",countInside(gate,viewers)+" / "+viewers.size());
+            var outside=new ArrayList<String>();
+            frame.addProperty("progress",countInside(gate,viewers,outside)+" / "+viewers.size());
+            if(!outside.isEmpty())frame.addProperty("outside",String.join(", ",outside));
         }else if(gate.condition()==StudioSequence.Condition.TIMER)
             frame.addProperty("secondsLeft",Math.max(0,(gate.value()-state.paused()+999)/1000));
         else if(gate.condition()==StudioSequence.Condition.SCORE)

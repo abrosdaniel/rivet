@@ -1,10 +1,11 @@
 """Packaged UI -> helper -> packaged reconnect. Never targets an existing game profile.
 
-The source fixture is the candidate with older metadata, NOT a historical release.
+Use --source-2-13-0 for the pinned published client. The default fixture rewrites candidate metadata.
 Unpublished core bytes are supplied through the verified download cache; pack bytes
 travel through the real server transport. Production URL policy stays unchanged.
 """
 import argparse
+import hashlib
 import io
 import itertools
 import json
@@ -142,7 +143,13 @@ def main():
     parser.add_argument('--prefer-ipv6', action='store_true', help='Prefer IPv6 in client JVMs to cover localhost resolution independently of host defaults')
     parser.add_argument('--alias-reconnect', action='store_true', help='Also reconnect through the other game address without reinstalling')
     parser.add_argument('--routes', nargs='+', choices=['direct', 'proxy', 'fallback'], default=['direct'])
+    parser.add_argument('--source-2-13-0', type=Path, help='Original Rivet 2.13.0 client bundle')
     args = parser.parse_args()
+    if args.source_2_13_0:
+        with args.source_2_13_0.open('rb') as stream:
+            if hashlib.file_digest(stream, 'sha256').hexdigest() != '4190eecd98f33310d12dce450faeb488e189d0c36d6c721cf84f3b1cb7851ec0':
+                parser.error('Expected unmodified 2.13.0 release bundle')
+        print('Verified published 2.13.0 client SHA-256', flush=True)
     if 'fallback' in args.routes and args.routes[-1] != 'fallback':
         parser.error('fallback must be the last route (it closes the pack proxy)')
     root = Path(__file__).resolve().parents[2]
@@ -203,7 +210,10 @@ def main():
                 game = work / f'client-{route}-{profile}-{scale}'
                 (game / 'mods').mkdir(parents=True)
                 (game / 'config').mkdir()
-                (game / 'mods/rivet-old.jar').write_bytes(old_fixture(bundle, args.version))
+                if args.source_2_13_0:
+                    shutil.copyfile(args.source_2_13_0, game / 'mods/rivet-old.jar')
+                else:
+                    (game / 'mods/rivet-old.jar').write_bytes(old_fixture(bundle, args.version))
                 shutil.copy2(args.fixtures, game / 'mods')
                 (game / 'config/preview.toml').write_text('personal=true\n')
                 (game / 'options.txt').write_text(f'onboardAccessibility:false\nlang:ru_ru\nguiScale:{scale}\npauseOnLostFocus:false\n')

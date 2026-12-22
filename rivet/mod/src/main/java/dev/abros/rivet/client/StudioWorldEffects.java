@@ -32,6 +32,7 @@ final class StudioWorldEffects {
         if(run!=null){
             return run.scene().frame(ClientStudio.position(run),run.pad(),ClientStudio.padTime(run),ClientStudio.paused(run));
         }
+        if(mc.screen instanceof StudioFlight flight)return flight.frame();
         if(mc.screen instanceof StudioWorkbench bench)return bench.preview().frame(bench.position(),0,0,bench.pausedTime());
         if(mc.screen instanceof StudioScreen screen && screen.editingWorld())return screen.previewFrame();
         return null;

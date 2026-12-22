@@ -37,6 +37,18 @@ public record StudioPath(String dimension,List<Shot> shots,int returnMs) {
             last=shot.ms;
         }
     }
+    public static StudioPath start(String dimension,int start,int end,Pose pose){
+        if(start>=end)throw new IllegalArgumentException("Empty camera interval");
+        return new StudioPath(dimension,List.of(new Shot(UUID.randomUUID(),start,pose),
+            new Shot(UUID.randomUUID(),end,pose)),0);
+    }
+    public StudioPath update(Shot shot){
+        var next=new ArrayList<>(shots);
+        next.removeIf(old->old.id().equals(shot.id()));
+        next.add(shot);
+        next.sort(Comparator.comparingInt(Shot::ms));
+        return new StudioPath(dimension,next,returnMs);
+    }
     public Pose sample(long position,int length,Pose body) {
         var before=shots.getFirst();
         if(position<before.ms)return body;

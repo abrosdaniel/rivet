@@ -128,6 +128,8 @@ version=$(sed -n 's/^rivetVersion=//p' gradle.properties)
 python3 rivet/tooling/combined_update.py /tmp/rivet-update --runtime /tmp/rivet-native --fixtures /tmp/rivet-native/build/mod/compatibility-tests/rivet-compatibility-tests.jar --bundle "rivet/mod/build/libs/rivet-$version-mc1.21.1-neoforge.jar" --version "$version"
 ```
 
+Для проверки перехода с опубликованной 2.13.0 добавьте `--source-2-13-0 /path/to/rivet-2.13.0-mc1.21.1-neoforge.jar`. Скрипт проверяет SHA-256 исходного JAR. Без параметра используется тестовый клиент с изменённой версией.
+
 Укажите версию проверяемого кандидата и отдельную тестовую PostgreSQL через
 `--database-port`, `--database` и `RIVET_TEST_DB_PASSWORD`. Требуется графическая
 сессия; на Linux используйте `xvfb-run`. Каталог `/tmp/rivet-update` должен быть

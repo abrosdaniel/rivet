@@ -33,7 +33,8 @@ final class StudioHud {
     private int rows(StudioRun.Snapshot run){return run==null?0:(pads(run).size()+2)/3;}
     private int height(StudioRun.Snapshot run){
         return px(46+22*rows(run))+(run!=null&&!ClientStudio.commands.isEmpty()?14:0)
-            +(run!=null&&!ClientStudio.stage.isEmpty()?14:0);
+            +(run!=null&&!ClientStudio.stage.isEmpty()?14:0)
+            +(run!=null&&(!ClientStudio.nextStage.isEmpty() || ClientStudio.hasDraft(run))?14:0);
     }
     private int travel(int h){return Math.max(0,h-40-height(StudioControls.active()));}
     int x(int w){return 8+(int)Math.round((w-width(w)-16)*anchorX);}
@@ -101,6 +102,7 @@ final class StudioHud {
             var tone=i==3?UiActions.Tone.DANGER:i==1?UiActions.Tone.PRIMARY:UiActions.Tone.NORMAL;
             var button=UiActions.button(Client.tr("studio."+names[i]),tone,"",unused->{
                 if(action.isEmpty())ClientStudio.open(null);
+                else if(action.equals("stop"))StudioConsole.confirmStop();
                 else StudioConsole.control(action);
             }).bounds(x+5+cell*i,y,cell-2,px(20)).build();
             list.add(button);
@@ -130,6 +132,11 @@ final class StudioHud {
         }
         if(active!=null&&!ClientStudio.stage.isEmpty())
             Ui.text(g,font,UiKit.fit(font,ClientStudio.stage,w-16),x+8,line,UiKit.text(),false);
+        if(active!=null){
+            String next=ClientStudio.nextStage.isEmpty()?"":Client.text("studio.nextStage")+" · "+ClientStudio.nextStage;
+            if(ClientStudio.hasDraft(active))next=Client.text("studio.draftLive")+"  "+next;
+            if(!next.isEmpty())Ui.text(g,font,UiKit.fit(font,next,w-16),x+8,line+(ClientStudio.stage.isEmpty()?0:14),UiKit.accent(),false);
+        }
         boolean captured=Minecraft.getInstance().screen==null;
         if(captured || editing)for(var button:controls(vw,vh,active))UiTheme.button(button,g);
         if(editing)UiDragHandle.draw(g,x,y+1,grabbed);

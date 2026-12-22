@@ -223,13 +223,12 @@ def stage(work, env, mode):
             server.stdin.flush()
             wait(server, path, "[Server] STUDIO_ACTION_OK")
         if mode == "library":
-            import json
-            copies = set(templates.glob("*.rivetstudio")) - previous
-            if len(copies) != 1:
-                raise RuntimeError("Missing local recovery copy")
-            copy = json.loads(copies.pop().read_text())
-            if not copy["name"].endswith(" draft") or copy["format"] != 2 or "owner" in copy:
-                raise RuntimeError("Recovery copy does not contain the pending edit")
+            if "RIVET_PRIVATE_RECOVERY_OK" not in (work / "library.log").read_text(errors="replace"):
+                raise RuntimeError("Private recovery draft was not verified")
+            if set(templates.glob("*.rivetstudio")) != previous:
+                raise RuntimeError("Recovery draft leaked into public templates")
+            if any((work / "client/rivet/studio/drafts").rglob("*.json")):
+                raise RuntimeError("Discarded draft still present")
         if mode == "montage":
             import json
             new = set(templates.glob("*.rivetstudio")) - previous

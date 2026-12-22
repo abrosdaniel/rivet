@@ -243,6 +243,9 @@ public record StudioSequence(int format,UUID id,UUID owner,long revision,String 
         var frame=new Scene(id,name,length,false,cues,anchors.stream().map(Anchor::ms).toList(),camera);
         return new StudioProject(id,1,revision,owner,name,List.of(frame));
     }
+    public StudioSequence withCamera(StudioPath path){
+        return new StudioSequence(format,id,owner,revision,name,length,anchored,anchors,tracks,path,organization);
+    }
     public StudioSequence version(long value){return new StudioSequence(format,id,owner,value,name,length,anchored,anchors,tracks,camera,organization);}
     public JsonObject json(){return Json.GSON.toJsonTree(this).getAsJsonObject();}
     // Keep the format discriminator readable by StudioStore and old rows unchanged.
@@ -285,7 +288,7 @@ public record StudioSequence(int format,UUID id,UUID owner,long revision,String 
         if(data.has("zlib"))data=unpack(data);
         check(data.toString().getBytes(UTF_8).length<=DOCUMENT_BYTES);
         var result=Json.GSON.fromJson(data,StudioSequence.class);
-        check(result.json().equals(data));
+        check(StudioProject.matches(result.json(),data));
         result.playback();
         return result;
     }

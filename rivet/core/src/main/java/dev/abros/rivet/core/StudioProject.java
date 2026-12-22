@@ -233,11 +233,17 @@ public record StudioProject(UUID id, int format, long revision, UUID owner, Stri
     public boolean hasSound(){return scenes.stream().flatMap(scene->scene.cues().stream()).anyMatch(c->c.sound()!=null);}
     public boolean hasCamera() {return scenes.stream().anyMatch(s->s.camera!=null);}
     public StudioProject version(long value) { return new StudioProject(id,format,value,owner,name,scenes); }
+    // Parsed decimals use the written value of a float, not its widened double.
+    static boolean matches(JsonObject encoded,JsonObject input){
+        if(encoded.equals(input))return true;
+        try{return Json.parse(encoded.toString(),22000).equals(input);}
+        catch(java.io.IOException invalid){return false;}
+    }
     public JsonObject json() { return Json.GSON.toJsonTree(this).getAsJsonObject(); }
     public static StudioProject decode(JsonObject data) {
         check(data.toString().getBytes(UTF_8).length <= 7400);
         var project = Json.GSON.fromJson(data,StudioProject.class);
-        check(project.json().equals(data));
+        check(matches(project.json(),data));
         return project;
     }
 }
