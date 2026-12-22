@@ -5,7 +5,7 @@ import tempfile
 import tomllib
 import unittest
 import subprocess
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 TOOLS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(TOOLS))
@@ -14,6 +14,22 @@ m = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(m)
 
 class MapNetwork(unittest.TestCase):
+    def test_only_new_actions_profiles_skip_the_splash(self):
+        for actions, existing in [('true', False), ('true', True), ('false', False)]:
+            with self.subTest(actions=actions, existing=existing), tempfile.TemporaryDirectory() as directory:
+                work = Path(directory)
+                config = work / 'client/config/fml.toml'
+                if existing:
+                    config.parent.mkdir(parents=True)
+                    config.write_text('earlyWindowControl = true\n')
+                with patch.dict(m.os.environ, GITHUB_ACTIONS=actions):
+                    m.prepare(TOOLS.parents[1], work, 5432, 'rivet_test', 25579)
+                if actions == 'false':
+                    self.assertFalse(config.exists())
+                else:
+                    self.assertEqual(config.read_text(), 'earlyWindowControl = ' + str(existing).lower() + '\n')
+
+
     def test_server_shutdown_uses_console_and_requires_zero_exit(self):
         with tempfile.TemporaryDirectory() as directory:
             log = Path(directory) / 'server.log'

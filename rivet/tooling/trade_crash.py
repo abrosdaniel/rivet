@@ -213,10 +213,6 @@ def main():
             listener.bind(('127.0.0.1', 0))
             port = listener.getsockname()[1]
         init = prepare(root, work, args.database_port, args.database, port)
-        # Avoid NeoForge's async splash font race across repeated client boots.
-        # Only the fresh test profile changes. Minecraft still renders the full UI.
-        with (work / 'client/config/fml.toml').open('x') as config:
-            config.write('earlyWindowControl = false\n')
         config = work / 'server/config/rivet-server.toml'
         content = config.read_text()
         content = re.sub(r'(\[pack\][^\[]*?\nenabled = )true', r'\g<1>false', content)
