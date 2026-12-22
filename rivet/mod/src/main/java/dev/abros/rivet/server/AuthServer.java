@@ -82,7 +82,11 @@ public final class AuthServer {
         }catch(Exception ex){throw new IllegalStateException("Cannot initialize Rivet Auth; startup aborted",ex);}
     }
     public static boolean mayReset(ServerPlayer p){return enabled()&&authenticated(p)&&ServerPermissions.profile(p).getAsJsonObject("capabilities").get("rivet.auth.reset").getAsBoolean();}
-    public static boolean authenticated(ServerPlayer p){return authenticated(p.connection.getConnection());}
+    public static boolean authenticated(ServerPlayer p){
+        if(!enabled())return true;
+        var listener=p.connection;
+        return listener!=null&&authenticated(listener.getConnection());
+    }
     /** Uses only the concurrent session index and volatile authorization state, never live world data. */
     static boolean authenticated(Connection connection){if(!enabled())return true;var s=SESSIONS.get(connection);return s!=null&&s.joined&&s.account!=null;}
     private static void tasks(RegisterConfigurationTasksEvent e){

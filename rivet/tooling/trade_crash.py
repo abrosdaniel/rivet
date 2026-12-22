@@ -271,6 +271,9 @@ def main():
             marker = ('RIVET_TRADE_CRASH_CHECKPOINT ' + args.fault if args.fault.startswith('after-')
                       else 'Rivet trade storage failed; transfers suspended until recovery')
             await_marker(server, baseline_log, marker)
+            if not args.fault.startswith('after-'):
+                await_marker(server, baseline_log, 'RIVET_TRADE_CRASH_DISCONNECT_COMPLETE')
+                _saved_player(work / 'server/world')
             if 'RIVET_TRADE_CRASH_ACK' in log.read_text(errors='replace'):
                 raise RuntimeError('Client acknowledged failed or incomplete handoff')
             proof = confirm_v2_pending(work / 'server/world', args.operation, args.fault, read_v2_proof(baseline_log, 'baseline'))

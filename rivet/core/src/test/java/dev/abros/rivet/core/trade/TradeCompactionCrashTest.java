@@ -37,6 +37,7 @@ class TradeCompactionCrashTest {
             var physical = new HashMap<>(Map.of(TradeCompactionTest.A, Json.str(proof, "receipt"))); String id = Json.str(proof, "id");
             assertThrows(java.io.IOException.class, () -> TradeRepository.open(root, TradeCompactionTest.STORE, physical));
             child.destroyForcibly(); assertTrue(child.waitFor(10, TimeUnit.SECONDS)); assertNotEquals(0, child.exitValue());
+            dev.abros.rivet.core.CrashProcess.awaitRelease(temporary);
             try (var repository = TradeRepository.open(root, TradeCompactionTest.STORE, physical)) {
                 assertEquals(62, repository.deal(id).left.getFirst().count()); assertEquals(1, repository.historySize(id));
                 repository.compact(128); TradeCompactionTest.edit(repository, id, 61, physical);

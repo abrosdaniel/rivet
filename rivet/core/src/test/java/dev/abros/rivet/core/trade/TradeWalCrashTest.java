@@ -36,6 +36,7 @@ class TradeWalCrashTest {
             });
             assertThrows(java.io.IOException.class, () -> new TradeWal(directory.resolve("wal")), "A live foreign writer must retain its lock");
             child.destroyForcibly(); assertTrue(child.waitFor(10, TimeUnit.SECONDS));
+            dev.abros.rivet.core.CrashProcess.awaitRelease(directory);
             try (var journal = new TradeWal(directory.resolve("wal"))) {
                 var entries = new ArrayList<TradeWal.Entry>(); journal.replay(entries::add);
                 assertEquals(expected, entries.size()); assertEquals(tail, journal.incompleteTail().isPresent());

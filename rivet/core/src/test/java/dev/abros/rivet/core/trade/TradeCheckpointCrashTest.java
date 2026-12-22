@@ -32,6 +32,7 @@ class TradeCheckpointCrashTest {
                 }
             });
             child.destroyForcibly(); assertTrue(child.waitFor(10, TimeUnit.SECONDS)); assertNotEquals(0, child.exitValue());
+            dev.abros.rivet.core.CrashProcess.awaitRelease(root);
             try (var wal = new TradeWal(root.resolve("wal"))) {
                 var checkpoint = TradeCheckpoint.open(root); checkpoint.requireJournal(wal);
                 var entries = new ArrayList<TradeCheckpoint.Entry>(); checkpoint.replay(entries::add);

@@ -33,6 +33,7 @@ class TradeMigrationCrashTest {
             });
             assertThrows(java.io.IOException.class, () -> TradeMigration.open(root.resolve("trades"), (player, receipt) -> false));
             child.destroyForcibly(); assertTrue(child.waitFor(10, TimeUnit.SECONDS)); assertNotEquals(0, child.exitValue());
+            dev.abros.rivet.core.CrashProcess.awaitRelease(root);
             Path target;
             try (var migration = TradeMigration.open(root.resolve("trades"), (player, receipt) -> { throw new AssertionError("Recovered backup must not repeat legacy mutation"); })) {
                 migration.convert(); migration.fence(); target = migration.activate();

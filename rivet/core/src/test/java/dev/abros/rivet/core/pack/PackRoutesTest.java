@@ -71,6 +71,12 @@ class PackRoutesTest {
    assertFalse(Files.exists(target),"another publication must never replace the reviewed file");
   }finally{primary.close();}
  }
+ @Test void fallbackKeepsResolverOrderAndBoundsAttemptsByFamily()throws Exception{
+  var v6=InetAddress.getByName("::1");var v4=InetAddress.getByName("127.0.0.1");
+  assertEquals(List.of(v6,v4),PackRouteConnector.routeAddresses(new InetAddress[]{v6,v6,v4}));
+  assertEquals(List.of(v4,v6),PackRouteConnector.routeAddresses(new InetAddress[]{v4,v6}));
+  assertEquals(List.of(v4),PackRouteConnector.routeAddresses(new InetAddress[]{v4,v4}));
+ }
  @Test void allUnavailableIncludesAddresses()throws Exception{
   int port;try(var reserved=new ServerSocket(0)){port=reserved.getLocalPort();}
   var failure=assertThrows(java.io.IOException.class,()->new PackClient(List.of(endpoint(port,"a".repeat(64))),new AtomicBoolean()));assertTrue(failure.getMessage().contains("127.0.0.1:"+port));

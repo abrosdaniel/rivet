@@ -48,6 +48,7 @@ class TradeLedgerCrashTest {
                 }
             });
             child.destroyForcibly(); assertTrue(child.waitFor(10, TimeUnit.SECONDS)); assertNotEquals(0, child.exitValue());
+            dev.abros.rivet.core.CrashProcess.awaitRelease(root);
             TradeWal.Head first = null;
             for (int attempt = 0; attempt < 2; attempt++) try (var wal = new TradeWal(root.resolve("wal"))) {
                 var physical = playerFile(root); var state = new State(null, "");

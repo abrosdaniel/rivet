@@ -36,6 +36,7 @@ class TradeJournalCrashTest {
             });
             process.destroyForcibly();
             assertTrue(process.waitFor(10, TimeUnit.SECONDS));
+            dev.abros.rivet.core.CrashProcess.awaitRelease(directory);
             var journal = new TradeJournal(directory);
             var book = journal.recover((player, receipt) -> {
                 try { return Files.exists(directory.resolve("player-receipt")) && receipt.equals(Files.readString(directory.resolve("player-receipt"))); }

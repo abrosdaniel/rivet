@@ -2,6 +2,7 @@ package dev.abros.rivet.client;
 
 import com.google.gson.JsonObject;
 import dev.abros.rivet.core.Json;
+import dev.abros.rivet.core.PermissionCatalog;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.components.*;
 import net.minecraft.client.gui.screens.*;
@@ -61,7 +62,7 @@ public final class RoleNetworkHarness {
    case 34->{probe=new Probe();mc.setScreen(probe);var q=new JsonObject();q.addProperty("action","community");q.addProperty("section","events");q.addProperty("op","create");q.addProperty("title","Retired creation must fail");probe.send(q);phase=35;}
    case 35->{if(probe.response==null)return;check(probe.response.has("error")&&Json.opt(probe.response,"code","").equals("UNAVAILABLE"),"Admin reactivated retired events: "+probe.response);if(System.getenv("RIVET_PERMISSION_EDIT_TEST")!=null){command("roleFixture permissionSetup");phase=60;}else{command("roleFixture prepareModules");phase=39;}}
    case 60->{if(ready("permissionSetup")==null)return;mc.setScreen(new RolePreviewScreen(null));phase=61;}
-   case 61->{if((boolean)field(mc.screen,"busy"))return;var roles=(com.google.gson.JsonArray)field(mc.screen,"roles");int selected=-1;for(int i=0;i<roles.size();i++)if(Json.str(roles.get(i).getAsJsonObject(),"name").equals("rivet_test"))selected=i;check(selected>=0,"Test role missing");var f=RolePreviewScreen.class.getDeclaredField("selected");f.setAccessible(true);f.setInt(mc.screen,selected);var editor=(RolePreviewScreen)mc.screen;editor.restoreScroll(5);editor.rebuildWidgets();var button=editor.children().stream().filter(c->c instanceof Button b&&b.active&&b.getMessage().getString().startsWith(Client.text("permissions.map.seeHiddenPlayers"))).map(c->(Button)c).findFirst().orElseThrow();button.onPress();phase=62;}
+   case 61->{if((boolean)field(mc.screen,"busy"))return;var roles=(com.google.gson.JsonArray)field(mc.screen,"roles");int selected=-1;for(int i=0;i<roles.size();i++)if(Json.str(roles.get(i).getAsJsonObject(),"name").equals("rivet_test"))selected=i;check(selected>=0,"Test role missing");var f=RolePreviewScreen.class.getDeclaredField("selected");f.setAccessible(true);f.setInt(mc.screen,selected);var editor=(RolePreviewScreen)mc.screen;editor.revealRow(PermissionCatalog.ENTRIES.indexOf(PermissionCatalog.require("rivet.map.seeHiddenPlayers")));editor.rebuildWidgets();var button=editor.children().stream().filter(c->c instanceof Button b&&b.active&&b.getMessage().getString().startsWith(Client.text("permissions.map.seeHiddenPlayers"))).map(c->(Button)c).findFirst().orElseThrow();button.onPress();phase=62;}
    case 62->{check(mc.screen instanceof ChoicePopup,"Permission choices");press("permissions.true");phase=63;}
    case 63->{check(mc.screen instanceof UiConfirmDialog,"Permission confirmation");press("ui.confirm_0467ae4b");phase=64;}
    case 64->{if((boolean)field(mc.screen,"busy"))return;var roles=(com.google.gson.JsonArray)field(mc.screen,"roles");boolean saved=roles.asList().stream().anyMatch(e->Json.str(e.getAsJsonObject(),"name").equals("rivet_test")&&Json.opt(e.getAsJsonObject().getAsJsonObject("direct"),"rivet.map.seeHiddenPlayers","").equals("true"));if(!saved)return;command("roleFixture permissionCheck");phase=65;}

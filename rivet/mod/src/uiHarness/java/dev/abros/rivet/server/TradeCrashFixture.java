@@ -19,6 +19,16 @@ import net.neoforged.fml.common.EventBusSubscriber;
 @EventBusSubscriber(modid = "rivet")
 public final class TradeCrashFixture {
     private static String fault = "";
+    private static ServerPlayer opening;
+    private static String openingId;
+    private static int retryTicks;
+    private static UUID faultPlayer;
+
+    private static void openFixture(ServerPlayer player, String id) {
+        opening = player;
+        openingId = id;
+        retryTicks = 0;
+    }
     private static boolean enabled() { return "true".equals(System.getenv("RIVET_TRADE_CRASH_FIXTURE")); }
 
     @SubscribeEvent
@@ -49,6 +59,21 @@ public final class TradeCrashFixture {
     @SubscribeEvent
     public static void tick(net.neoforged.neoforge.event.tick.ServerTickEvent.Post event) {
         if (!enabled()) return;
+        if (faultPlayer != null && event.getServer().getPlayerList().getPlayer(faultPlayer) == null) {
+            // Logout replaces player.dat during the disconnect tick. Do not kill
+            // that independent save when testing an injected trade I/O failure.
+            System.out.println("RIVET_TRADE_CRASH_DISCONNECT_COMPLETE");
+            faultPlayer = null;
+        }
+        if (opening != null) {
+            if (opening.containerMenu instanceof TradeMenu || event.getServer().getPlayerList().getPlayer(opening.getUUID()) != opening) opening = null;
+            else if (retryTicks-- <= 0 && ServerTrades.require(opening).available()) {
+                // A concurrent maintenance job can reject an asynchronous view.
+                // Only repeat the read, never the seed or a transfer.
+                ServerTrades.open(opening, openingId);
+                retryTicks = 40;
+            }
+        }
         var samples = dev.abros.rivet.core.PerformanceMetrics.snapshot();
         var blocked = samples.get("trade.drop.block");
         if (blocked == null || blocked.count() == lastMeasurement) return;
@@ -169,15 +194,16 @@ public final class TradeCrashFixture {
             }), id -> {
                 player.server.saveEverything(false, true, true);
                 proof(player, "baseline", () -> {
-                    ServerTrades.open(player, id); System.out.println("RIVET_TRADE_CRASH_BASELINE expected=64");
+                    openFixture(player, id); System.out.println("RIVET_TRADE_CRASH_BASELINE expected=64");
                 });
             });
         } else if (operation.equals("open")) {
             fault = System.getenv().getOrDefault("RIVET_TRADE_CRASH_FAULT", "");
+            if (!fault.isEmpty()) faultPlayer = player.getUUID();
             if (java.util.Set.of("write", "sync", "after-write", "after-sync", "autosave").contains(fault)) {
                 try { TradeCrashStorage.install(player.serverLevel(), fault); } catch (Exception error) { throw new IllegalStateException(error); }
             }
-            TradeCandidateFixture.onGame(player, storage.query(repository -> TradeCandidateFixture.latest(repository, deal -> deal.visible(who)).id()), id -> ServerTrades.open(player, id));
+            TradeCandidateFixture.onGame(player, storage.query(repository -> TradeCandidateFixture.latest(repository, deal -> deal.visible(who)).id()), id -> openFixture(player, id));
         } else if (operation.equals("verify")) {
             var expected = TradeItems.encode(expected(), player.registryAccess());
             TradeCandidateFixture.onGame(player, storage.query(repository -> ownership(repository, who, expected)), owned -> {

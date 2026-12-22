@@ -1294,6 +1294,9 @@ public final class StudioHarness {
                     if(state.scene().cues().size()!=3)throw new AssertionError("Missing sequence layers");
                     if(state.scene().cues().stream().noneMatch(q->q.motion()!=null && q.motion().in().ms()>0 &&
                         q.motion().in().curve().ease()==dev.abros.rivet.core.StudioMotion.Ease.CUSTOM))throw new AssertionError("Missing animated transition");
+                    // The director JVM starts only after the viewer has joined.
+                    // Give the observed show its own bounded timeout after startup.
+                    deadline=t+90000;
                     frozen=state.position();shot("watcher-before");next(300);
                 }
                 if(step==3 && state!=null && state.scene().cues().size()==4){
