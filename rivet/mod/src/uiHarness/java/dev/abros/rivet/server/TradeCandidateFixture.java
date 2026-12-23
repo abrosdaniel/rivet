@@ -76,6 +76,7 @@ public final class TradeCandidateFixture {
                             ((ServerTradeRuntimeV2) ServerTrades.require(player).runtime()).adminChange(player, deal.id, deal.revision, "freeze", "queued revocation fixture");
                             player.server.getPlayerList().deop(player.getGameProfile());
                             if (ServerCommands.allowed(player, "rivet.trade.freeze")) throw new IllegalStateException("Fixture revocation did not take effect");
+                            ServerFeatures.sendState(player, false);
                             revocation = new Revocation(player, deal.id, deal.revision, System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(10));
                         } finally { release.countDown(); }
                     });
@@ -119,6 +120,9 @@ public final class TradeCandidateFixture {
             pending.player().server.getPlayerList().op(pending.player().getGameProfile());
             if (deal.frozenAt != 0 || deal.revision != pending.revision()) throw new IllegalStateException("RIVET_TRADE_QUEUED_REVOKE_FAILED revoked mutation committed");
             System.out.println("RIVET_TRADE_QUEUED_REVOKE_OK current rights checked after IO barrier");
+            // The screen checks the client's current permissions on every tick.
+            // Send the restored snapshot before returning the administrative list.
+            ServerFeatures.sendState(pending.player(), false);
             service.runtime().adminList(pending.player(), 0);
         });
     }

@@ -68,7 +68,7 @@ public final class TradeHarness {
   }
   if(scenario.equals("admin")||scenario.equals("adminResume")||scenario.equals("adminCancel")){
    RivetHud.QUEUE.clear();
-   if(step==0){command("rivet tradeadmin");step++;}
+   if(step==0&&ServerMenuClient.may("rivet.trade.view")){command("rivet tradeadmin");step++;}
    else if(step==1&&mc.screen instanceof TradeAdminScreen){var row=mc.screen.children().stream().filter(c->c instanceof net.minecraft.client.gui.components.Button b&&b.getMessage().getString().contains("RivetTradeA")).map(c->(net.minecraft.client.gui.components.Button)c).findFirst().orElseThrow();row.onPress();step++;}
    else if(step==2&&mc.screen instanceof TradeAdminScreen admin){check(!(mc.player.containerMenu instanceof TradeMenu),"staff inspection has no inventory container");var field=TradeAdminScreen.class.getDeclaredField("data");field.setAccessible(true);var data=(com.google.gson.JsonObject)field.get(admin);check(data.get("mode").getAsString().equals("detail"),"staff detail");var input=admin.children().stream().filter(c->c instanceof net.minecraft.client.gui.components.EditBox).map(c->(net.minecraft.client.gui.components.EditBox)c).findFirst().orElseThrow();input.setValue("Trade dispute review");String key=scenario.equals("admin")?"trade.admin.freeze":scenario.equals("adminResume")?"trade.admin.unfreeze":"trade.admin.cancel";admin.children().stream().filter(c->c instanceof net.minecraft.client.gui.components.Button b&&b.getMessage().getString().equals(Client.text(key))).map(c->(net.minecraft.client.gui.components.Button)c).findFirst().orElseThrow().onPress();step++;}
    else if(step==3&&mc.screen instanceof UiConfirmDialog){mc.screen.children().stream().filter(c->c instanceof net.minecraft.client.gui.components.Button b&&b.getMessage().getString().equals(Client.text("ui.confirm_0467ae4b"))).map(c->(net.minecraft.client.gui.components.Button)c).findFirst().orElseThrow().onPress();step++;}
@@ -90,8 +90,16 @@ public final class TradeHarness {
   if(scenario.equals("latency")){if(TradeTimingHarness.tick(mc))finish(scenario);return;}
   if(scenario.equals("navigation")){if(TradeNavigationHarness.tick(mc))finish(scenario);return;}
   if(scenario.equals("adminQueuedRevoke")){
-   if(step==0){command("tradeFixture queuedRevoke");step++;}
-   else if(step==1&&mc.screen instanceof TradeAdminScreen){finish(scenario);}return;
+   if(step==0&&ServerMenuClient.may("rivet.trade.view")&&ServerMenuClient.may("rivet.trade.freeze")){
+    command("tradeFixture queuedRevoke");step++;
+   }else if(step==1&&mc.screen instanceof TradeAdminScreen){
+    check(ServerMenuClient.may("rivet.trade.view"),"admin list arrived before restored permissions");
+    step++;
+   }else if(step==2){
+    check(mc.screen instanceof TradeAdminScreen&&ServerMenuClient.may("rivet.trade.view"),"restored admin list must stay open");
+    finish(scenario);
+   }
+   return;
   }
   if(scenario.equals("adminDenied")){
    if(step==0){command("tradeFixture adminDenied");command("rivet tradeadmin");step++;}
