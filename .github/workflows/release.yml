@@ -42,14 +42,16 @@ jobs:
           intent = json.loads(Path('release-gate/release-intent.json').read_text())
           if intent['commit'] != os.environ['COMMIT']:
               raise SystemExit('Release gate belongs to a different commit')
+          source = int(intent['source'])
           with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+              output.write(f'source={source}\n')
               output.write('publish=' + str(intent['publish'] is True).lower() + '\n')
           PYGATE
       - name: Download tested Linux bundle
         if: steps.gate.outputs.publish == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-          RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_ID: ${{ steps.gate.outputs.source }}
         run: gh run download "$RUN_ID" --name rivet-ubuntu-latest --dir tested
       - name: Configure mirror push authentication
         if: steps.gate.outputs.publish == 'true'
@@ -60,7 +62,7 @@ jobs:
         if: steps.gate.outputs.publish == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-          RIVET_TEST_RUN: ${{ github.event.workflow_run.id }}
+          RIVET_TEST_RUN: ${{ steps.gate.outputs.source }}
           RIVET_RELEASE_COMMIT: ${{ github.event.workflow_run.head_sha }}
           RIVET_UPDATE_SIGNING_KEY: ${{ secrets.RIVET_UPDATE_SIGNING_KEY }}
         run: python rivet/tooling/release.py --artifact tested --publish --signed-updates --require-provenance

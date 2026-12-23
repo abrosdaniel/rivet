@@ -65,9 +65,12 @@ class Workflow(unittest.TestCase):
             self.assertLess(job.index('build_provenance.py finish'), job.index('dependency_inventory.py'))
             self.assertLess(job.index('dependency_inventory.py'), job.index('actions/upload-artifact'))
 
-    def test_release_requires_exact_artifact_provenance_from_the_triggering_run(self):
+    def test_release_requires_exact_artifact_provenance_from_the_verified_run(self):
         text = (ROOT / '.github/workflows/release.yml').read_text()
-        self.assertIn('RIVET_TEST_RUN: ${{ github.event.workflow_run.id }}', text)
+        self.assertIn('RUN_ID: ${{ github.event.workflow_run.id }}', text)
+        self.assertIn('RUN_ID: ${{ steps.gate.outputs.source }}', text)
+        self.assertIn('RIVET_TEST_RUN: ${{ steps.gate.outputs.source }}', text)
+        self.assertIn("intent['commit'] != os.environ['COMMIT']", text)
         self.assertIn('--publish --signed-updates --require-provenance', text)
 
     def test_studio_sequence_requires_two_clients_and_restart(self):
@@ -174,7 +177,9 @@ class Workflow(unittest.TestCase):
         self.assertIn('needs: [plan, java-linux, java-platforms]', gate)
         self.assertIn('test "$LINUX" = success', gate)
         self.assertIn('test "$PLATFORMS" = success', gate)
-        self.assertIn('os: [windows-latest, macos-latest]', text)
+        self.assertIn('os: ${{ fromJSON(needs.plan.outputs.platforms) }}', text)
+        self.assertIn('          - os: ubuntu-latest', text)
+        self.assertIn('    runs-on: ${{ matrix.os }}', text)
         for name in ('ui', 'modules', 'map-network', 'builder', 'envelope', 'adapters', 'permissions', 'trade', 'trade-durability'):
             self.assertIn('  ' + name + ':\n    needs: [plan, java-linux]', text)
         self.assertIn('needs: [plan, java, contracts, postgres, ui, modules, map-network, builder, envelope, adapters, permissions, trade, trade-durability, api-proxy]', text)

@@ -110,3 +110,45 @@ class CiPlan(unittest.TestCase):
             self.assertTrue(result['native'])
         self.assertIn('trade-durability', m.affected(None))
         self.assertIn('trade-durability', m.affected(['unknown']))
+
+    def test_feature_push_unions_owners_and_keeps_recovery_for_trade(self):
+        src = 'rivet/mod/src/main/java/dev/abros/rivet/'
+        studio = src + 'client/StudioCamera.java'
+        self.assertEqual(['java', 'ui', 'map-network'], m.affected([studio]))
+        self.assertEqual(['java', 'postgres', 'ui', 'map-network', 'trade', 'trade-durability'],
+                         m.affected([studio, src + 'server/TradeItems.java']))
+        self.assertEqual(list(m.CHECKS), m.affected([studio, 'rivet/core/build.gradle']))
+
+    def test_version_branch_always_runs_every_platform_without_publishing(self):
+        for runner in ('macos-26-intel', 'macos-15-intel', 'macos-latest'):
+            plan = m.plan('push', 'refs/heads/verify/rivet-2.14.0', 'main', False,
+                          paths=['README.md'], macos=runner)
+            self.assertTrue(plan['full'])
+            self.assertFalse(plan['publish'])
+            self.assertEqual(list(m.CHECKS), plan['checks'])
+            self.assertEqual(['ubuntu-latest', 'windows-latest', runner], plan['platforms'])
+            self.assertEqual([17, 18], plan['postgres'])
+
+    def test_reuse_requires_exact_successful_push_and_both_live_artifacts(self):
+        sha = 'a' * 40
+        run = dict(id=19, head_sha=sha, head_branch='verify/rivet-2.14.0', event='push',
+                   conclusion='success', path='.github/workflows/ci.yml', head_repository={'full_name': 'a/b'})
+        files = [dict(name=name, expired=False) for name in ('release-intent', 'rivet-ubuntu-latest')]
+
+        def lookup(**changes):
+            def get(endpoint):
+                if endpoint.startswith('actions/workflows/ci.yml/runs?'):
+                    return {'workflow_runs': [dict(run, **changes)]}
+                self.assertEqual('actions/runs/19/artifacts?per_page=100', endpoint)
+                return {'artifacts': files}
+            return m.verified_run('a/b', sha, '2.14.0', get)
+
+        self.assertEqual(19, lookup())
+        for key, value in dict(head_sha='b' * 40, event='pull_request', path='other.yml',
+                               head_branch='verify/rivet-2.13.0', conclusion='cancelled',
+                               head_repository={'full_name': 'fork/b'}).items():
+            self.assertIsNone(lookup(**{key: value}))
+        files[1]['expired'] = True
+        self.assertIsNone(lookup())
+        files.pop()
+        self.assertIsNone(lookup())
