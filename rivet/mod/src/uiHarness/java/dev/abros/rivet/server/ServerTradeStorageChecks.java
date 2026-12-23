@@ -158,8 +158,16 @@ final class ServerTradeStorageChecks {
         });
         try {
             assertTrue(entered.await(10, TimeUnit.SECONDS));
+            server.submit(ServerTrades::stop).get(35, TimeUnit.SECONDS);
+            // Executor termination can precede repository.close() in the owner's outer finally.
+            // Wait on the fixture thread, keeping all lifecycle access on the server thread.
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+            while (!await(server.submit(ServerTrades::finishStop))) {
+                if (System.nanoTime() >= deadline)
+                    throw new AssertionError("Previous Trade owner did not close before failed construction");
+                Thread.sleep(10);
+            }
             server.submit(() -> {
-                ServerTrades.stop();
                 assertTrue(ServerTrades.finishStop(), "No active Trade runtime before failed construction");
                 ServerTrades.retainStartup(storage); storage.stopAccepting(); storage.worker().shutdownNow();
                 assertFalse(storage.terminated());
