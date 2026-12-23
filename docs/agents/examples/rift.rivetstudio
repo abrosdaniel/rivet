@@ -9,7 +9,7 @@
   ],
   "tracks": [
     {
-      "name": "Титры", "locked": false, "muted": false,
+      "name": "Текст", "locked": false, "muted": false,
       "clips": [
         {"cue": {
           "id": "a837fb39-fbf6-49af-a5c6-b80fd66af0d2",

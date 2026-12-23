@@ -14,7 +14,7 @@ public record StudioAsset(String name,String hash,int size,int width,int height,
     public static final String CHIME="@rivet-chime-v1.wav";
     public boolean program(){return StudioPackage.isFile(name);}
     public boolean audio(){return rate!=null;}
-    public static final int MAX_BYTES=256*1024, MAX_FILES=8, TOTAL_BYTES=1024*1024, MAX_PIXELS=4*1024*1024;
+    public static final int MAX_BYTES=16*1024*1024, MAX_FILES=64, TOTAL_BYTES=64*1024*1024, MAX_PIXELS=16*1024*1024;
     public static final int PART=16384;
     public StudioAsset {
         Hashes.check(hash);
@@ -30,18 +30,20 @@ public record StudioAsset(String name,String hash,int size,int width,int height,
     private static boolean validName(String name){
         return name!=null && name.matches("[\\p{L}0-9_-][\\p{L}0-9 _-]{0,59}\\.(png|wav)");
     }
-    private static Path directory(Path root)throws IOException{
+    private static Path directory(Path root)throws IOException{return directory(root,false);}
+    private static Path directory(Path root,boolean create)throws IOException{
         var dir=root.toRealPath();
         for(String part:List.of("rivet","studio","media")){
             dir=dir.resolve(part);
+            if(create && Files.notExists(dir,LinkOption.NOFOLLOW_LINKS))Files.createDirectory(dir);
             if(!Files.isDirectory(dir,LinkOption.NOFOLLOW_LINKS))throw new IOException("Missing media directory");
         }
         return dir;
     }
     public static List<String> catalog(Path root)throws IOException{
-        try(var stream=Files.list(directory(root))){
+        try(var stream=Files.list(directory(root,true))){
             return stream.filter(p->validName(p.getFileName().toString()) && Files.isRegularFile(p,LinkOption.NOFOLLOW_LINKS))
-                .limit(128).map(p->p.getFileName().toString()).sorted().toList();
+                .map(p->p.getFileName().toString()).sorted().limit(4096).toList();
         }
     }
     public record Data(StudioAsset asset,byte[] bytes){}
@@ -65,6 +67,37 @@ public record StudioAsset(String name,String hash,int size,int width,int height,
             var image=new StudioAsset(name,Hashes.sha256(png),png.length,header.getInt(16),header.getInt(20));
             return new Data(image,png);
         }
+    }
+    /** Validate and publish only complete files. Existing names are never replaced. */
+    public static void install(Path root,String name,byte[] input,int kib,int files)throws IOException{
+        install(root,name,input,kib,files,Long.MAX_VALUE);
+    }
+    public static synchronized void install(Path root,String name,byte[] input,int kib,int files,long libraryBytes)throws IOException{
+        if(!validName(name) || input.length<33 || input.length>Math.min(kib*1024,MAX_BYTES))throw new IOException("Invalid upload");
+        if(name.endsWith(".wav"))audioData(name,input);
+        else{
+            input=PngPixels.pixelsOnly(input);
+            var b=ByteBuffer.wrap(input);
+            new StudioAsset(name,Hashes.sha256(input),input.length,b.getInt(16),b.getInt(20)).decode(input);
+        }
+        var dir=directory(root,true);
+        var target=dir.resolve(name);
+        if(Files.exists(target,LinkOption.NOFOLLOW_LINKS))throw new FileAlreadyExistsException(name);
+        long size=input.length;
+        int count=0;
+        if(size>libraryBytes)throw new IOException("Media limit");
+        try(var stream=Files.newDirectoryStream(dir)){
+            for(var file:stream){
+                if(!validName(file.getFileName().toString()) || !Files.isRegularFile(file,LinkOption.NOFOLLOW_LINKS))continue;
+                if(++count>=Math.min(files,4096) || Files.size(file)>libraryBytes-size)throw new IOException("Media limit");
+                size+=Files.size(file);
+            }
+        }
+        var tmp=Files.createTempFile(dir,".studio-",".part");
+        try{
+            Files.write(tmp,input,StandardOpenOption.WRITE,LinkOption.NOFOLLOW_LINKS);
+            Files.move(tmp,target);
+        }finally{Files.deleteIfExists(tmp);}
     }
     private static Data audioData(String name,byte[] input)throws IOException{
         int rate=StudioPcm.sampleRate(input);

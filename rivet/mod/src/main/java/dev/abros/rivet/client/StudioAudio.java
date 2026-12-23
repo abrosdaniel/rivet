@@ -27,6 +27,9 @@ final class StudioAudio {
         if(run!=null){
             long position=ClientStudio.position(run);
             update(run.run(),run.scene(),position,run.pad(),ClientStudio.padTime(run),run.trigger(),ClientStudio.paused(run),run.phase()==StudioRun.Phase.PAUSED);
+        }else if(Minecraft.getInstance().screen instanceof StudioWorkbench editor && editor.samplePlaying()){
+            var scene=editor.sampleScene();
+            update(scene.id(),scene,editor.samplePosition(),0,0,0,0,false);
         }else if(run==null && Minecraft.getInstance().screen instanceof StudioWorkbench bench && (bench.running() || bench.localPause())){
             var scene=bench.preview();
             update(scene.id(),scene,bench.position(),0,0,0,bench.pausedTime(),bench.localPause());

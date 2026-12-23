@@ -23,6 +23,8 @@ def main():
         "llms.txt": SITE / "llms.txt",
         "llms-full.txt": SITE / "llms-full.txt",
     }
+    public["examples/Star.json"] = DOCS / "server/examples/Star.json"
+
     for name in ("StudioGate.java", "status.mjs", "check-status.mjs", "rift.rivetstudio"):
         public["examples/" + name] = DOCS / "agents/examples" / name
     for name in ("material.json", "effect.rfx"):

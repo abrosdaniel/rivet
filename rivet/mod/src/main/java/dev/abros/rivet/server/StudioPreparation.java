@@ -14,7 +14,11 @@ final class StudioPreparation {
     final StudioActions actions;
     final StudioImages media;
     private final Set<UUID> sent=new HashSet<>();
-    private final Map<UUID,ArrayDeque<StudioImages.Block>> transfers=new LinkedHashMap<>();
+    private final int idle;
+    private final com.google.gson.JsonElement manifest;
+    private final Set<String> hashes;
+    private final boolean large;
+    private static StudioDelivery.Key key(UUID id){return new StudioDelivery.Key(id,false);}
     private final Map<UUID,Long> expires=new HashMap<>();
     final StudioProject project;
     StudioSequence timeline;
@@ -25,6 +29,7 @@ final class StudioPreparation {
     String problem="";
     boolean warm;
     int reported=-1;
+    long lastReport;
     private final Map<UUID,Long> rendered=new HashMap<>();
     private final Set<UUID> mediaReady=new HashSet<>();
     int materials(){return mediaReady.size();}
@@ -41,10 +46,20 @@ final class StudioPreparation {
 
     StudioPreparation(ServerPlayer author,StudioProject project,StudioCast cast,JsonObject q,JsonObject reply,long now,StudioImages media) {
         this.media=media;
+        var settings=ServerDatabase.settings();
+        // One full round of 22 KiB chunks plus room for disk reads and network jitter.
+        long round=(22L*cast.assignments().size()+settings.number("studio.mediaBandwidthKiBps")-1)
+            /settings.number("studio.mediaBandwidthKiBps");
+        round=Math.max(round,(long)Math.ceil(cast.assignments().size()/(20.0*settings.number("studio.mediaBlocksPerTick"))));
+        idle=(int)Math.max(settings.number("studio.mediaIdleSeconds"),Math.min(600,round+15))*1000;
+        manifest=Json.GSON.toJsonTree(media.manifest());
+        hashes=media.chunks().keySet().stream().map(StudioAsset::hash).collect(java.util.stream.Collectors.toUnmodifiableSet());
+        large=hashes.size()>8 || media.chunks().keySet().stream().mapToLong(StudioAsset::size).sum()>1048576 ||
+            media.chunks().keySet().stream().mapToLong(a->(long)a.width()*a.height()).sum()>4194304;
         this.author=author;this.project=project;this.cast=cast;this.reply=reply;
         index=q.get("index").getAsInt();position=q.get("position").getAsInt();
         if(position<0 || position>=project.scenes().get(index).length())throw new IllegalArgumentException();
-        deadline=now+(media.chunks().isEmpty() && !project.hasCamera()?6000:16000);
+        deadline=now+(media.chunks().isEmpty()?(project.hasCamera()?16000:6000):idle);
         for(var id:cast.assignments().keySet()) {
             var p=author.server.getPlayerList().getPlayer(id);
             if(!available(p)){
@@ -53,7 +68,7 @@ final class StudioPreparation {
                 reply.addProperty("reason","disconnected");
                 throw new IllegalStateException();
             }
-            if(!supportsProject(p,project) || !media.chunks().isEmpty() && (!ServerIntegration.supports(p,"studio-images") || project.hasSound() && !ServerIntegration.supports(p,"studio-audio"))){
+            if(large && !ServerIntegration.supports(p,"studio-stream") || !supportsProject(p,project) || !media.chunks().isEmpty() && (!ServerIntegration.supports(p,"studio-images") || project.hasSound() && !ServerIntegration.supports(p,"studio-audio"))){
                 if(q.has("sequence") && !id.equals(author.getUUID()) && !Json.str(q,"op").equals("prepare"))continue;
                 fail(p,"mediaUnsupported");reply.addProperty("reason",problem);throw new IllegalStateException();
             }
@@ -62,7 +77,13 @@ final class StudioPreparation {
         actions=q.has("live") && q.get("live").getAsBoolean()?new StudioActions(this):null;
     }
     static boolean supportsProject(ServerPlayer p,StudioProject project){
-        return (p.connection.hasChannel(dev.abros.rivet.network.StudioTerrainWire.TYPE)
+        return (ServerIntegration.supports(p,"studio-stream") || project.scenes().stream().flatMap(scene->scene.cues().stream())
+            .noneMatch(c->c.resource()!=null && c.resource().size()>1024*1024))
+            && (ServerIntegration.supports(p,"studio-upload") || project.scenes().stream().flatMap(scene->scene.cues().stream())
+            .noneMatch(c->c.resource()!=null && c.resource().size()>256*1024))
+            && (ServerIntegration.supports(p,"studio-text") || project.scenes().stream().flatMap(scene->scene.cues().stream())
+            .noneMatch(c->c.styles()!=null || c.text().length()>160))
+            && (p.connection.hasChannel(dev.abros.rivet.network.StudioTerrainWire.TYPE)
             || project.scenes().stream().noneMatch(scene->scene.camera()!=null && scene.camera().clips()!=null))
             && (!project.hasEffects() || ServerIntegration.supports(p,"studio-fx"))
             && (ServerIntegration.supports(p,"studio-rfx") || project.scenes().stream().flatMap(scene->scene.cues().stream())
@@ -81,7 +102,8 @@ final class StudioPreparation {
     private void probe(ServerPlayer p,int from,boolean joining){
         var packet=ServerFeatures.message("studioProbe","");
         packet.addProperty("ticket",ticket.toString());
-        packet.add("images",Json.GSON.toJsonTree(media.manifest()));
+        packet.add("images",manifest);StudioImages.policy(packet);
+        packet.addProperty("mediaIdleSeconds",idle/1000);
         var paths=project.scenes().stream().skip(from).map(StudioProject.Scene::camera).filter(Objects::nonNull).toList();
         if(!cast.controlsBody(p.getUUID()) && StudioTerrain.enabled(p) && !paths.isEmpty()){
             packet.addProperty("stream",true);
@@ -104,17 +126,19 @@ final class StudioPreparation {
     void retain(Set<UUID> current){
         rendered.keySet().retainAll(current);mediaReady.retainAll(current);
         participants.keySet().retainAll(current);ready.retainAll(current);
-        sent.retainAll(current);transfers.keySet().retainAll(current);expires.keySet().retainAll(current);
+        sent.retainAll(current);expires.keySet().retainAll(current);
     }
     boolean watching(ServerPlayer p,StudioRun.Snapshot state,long now){
         var id=p.getUUID();
-        if(!cast.accepts(id) || !available(p) || !supportsProject(p,project) || !ServerIntegration.supports(p,"studio-images") || project.hasSound() && !ServerIntegration.supports(p,"studio-audio"))return false;
+        if(!cast.accepts(id) || !available(p))return false;
+        if(participants.get(id)!=p && (large && !ServerIntegration.supports(p,"studio-stream") || !supportsProject(p,project)
+            || !ServerIntegration.supports(p,"studio-images") || project.hasSound() && !ServerIntegration.supports(p,"studio-audio")))return false;
         if(timeline!=null && (!ServerIntegration.supports(p,"studio-sequence") || !ServerIntegration.supports(p,"studio-layers")
             || !ServerIntegration.supports(p,"studio-motion")))return false;
         if(participants.get(id)!=p || !ready.contains(id) && now>expires.getOrDefault(id,deadline)+3000){
             participants.put(id,p);
-            ready.remove(id);sent.remove(id);transfers.remove(id);
-            expires.put(id,now+16000);
+            ready.remove(id);sent.remove(id);StudioImages.delivery.cancel(key(id));
+            expires.put(id,now+idle);
             rendered.remove(id);mediaReady.remove(id);
             probe(p,state.pass(),true);
         }
@@ -122,20 +146,6 @@ final class StudioPreparation {
             StudioTerrain.playback(p,state.scene().camera(),state.scene().length(),state.position(),
                 state.phase()==StudioRun.Phase.PLAYING);
         return ready.contains(id);
-    }
-    void pump(long now){
-        int remaining=16;
-        var it=transfers.entrySet().iterator();
-        while(it.hasNext() && remaining>0){
-            var entry=it.next();
-            var player=participants.get(entry.getKey());
-            if(!available(player) || expires.getOrDefault(entry.getKey(),deadline)<now){it.remove();continue;}
-            var queue=entry.getValue();
-            queue.removeFirst().send(player,ticket.toString());
-            expires.put(entry.getKey(),now+16000);
-            if(queue.isEmpty())it.remove();
-            remaining--;
-        }
     }
     void acknowledge(ServerPlayer p,JsonObject packet,long now) {
         var id=p.getUUID();
@@ -154,18 +164,29 @@ final class StudioPreparation {
             var missing=new HashSet<String>();
             for(var hash:packet.getAsJsonArray("hashes"))missing.add(hash.getAsString());
             var blocks=media.blocks(missing);
-            if(!blocks.isEmpty())transfers.put(id,blocks);
+            if(blocks.hasNext()){
+                expires.put(id,now+idle);
+                String token=ticket.toString();
+                StudioImages.delivery.offer(key(id),
+                    ()->ServerStudio.serving(this) && participants.get(id)==p && available(p) &&
+                        StudioImages.now()<=expires.getOrDefault(id,deadline),
+                    ()->p.connection.getConnection().channel().isWritable(),()->{
+                        blocks.next().send(p,token);
+                        expires.put(id,StudioImages.now()+idle);
+                        return blocks.hasNext();
+                    });
+            }
             return;
         }
         if(reason.equals("ready") || reason.equals("materials")){
             if(!media.chunks().isEmpty()){
                 var hashes=new HashSet<String>();
                 if(packet.has("hashes"))for(var hash:packet.getAsJsonArray("hashes"))hashes.add(hash.getAsString());
-                if(hashes.size()!=media.chunks().size() || media.chunks().keySet().stream().anyMatch(image->!hashes.contains(image.hash()))){
+                if(!this.hashes.equals(hashes)){
                     fail(p,"mediaInvalid");return;
                 }
             }
-            if(!transfers.containsKey(id)){
+            if(!StudioImages.delivery.busy(key(id))){
                 mediaReady.add(id);
                 if(reason.equals("ready"))ready.add(id);
             }
@@ -174,7 +195,7 @@ final class StudioPreparation {
     boolean valid(long now) {
         for(var player:participants.values()){
             if(!available(player))fail(player,"disconnected");
-            else if(now>deadline && !ready.contains(player.getUUID()))fail(player,"timeout");
+            else if(now>expires.getOrDefault(player.getUUID(),deadline) && !ready.contains(player.getUUID()))fail(player,"timeout");
         }
         return problem.isEmpty();
     }

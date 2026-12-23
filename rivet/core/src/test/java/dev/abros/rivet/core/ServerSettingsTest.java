@@ -226,6 +226,20 @@ class ServerSettingsTest {
   Files.writeString(file,template.replaceAll("(?m)^camera(Distance|Packets|Radius) = .*\\n",""));
   var defaults=ServerSettings.load(root);
   assertEquals(4096,defaults.number("studio.cameraDistance"));
+  assertEquals(10240,defaults.studioFileKiB());
+  assertEquals(1000,defaults.studioLibraryFiles());
+  assertEquals(50,defaults.number("studio.maxProjectMediaMiB"));
+  assertTrue(defaults.flag("studio.mediaUpload"));
+  var limits=ServerSettings.parse(template.replace("maxFileMiB = 10","maxFileMiB = 12")
+      .replace("maxLibraryFiles = 1000","maxLibraryFiles = 256").replace("mediaUpload = true","mediaUpload = false"));
+  assertEquals(12288,limits.studioFileKiB());
+  assertEquals(256,limits.studioLibraryFiles());
+  assertFalse(limits.flag("studio.mediaUpload"));
+  var old=ServerSettings.parse(template.replace("[studio]","[studio]\nmediaKiB = 256\nmediaFiles = 128"));
+  assertEquals(256,old.studioFileKiB());
+  assertEquals(128,old.studioLibraryFiles());
+  assertThrows(IllegalArgumentException.class,()->ServerSettings.parse(template.replace("maxFileMiB = 10","maxFileMiB = 17")));
+  assertThrows(IllegalArgumentException.class,()->ServerSettings.parse(template.replace("maxLibraryFiles = 1000","maxLibraryFiles = 0")));
   assertEquals(3,defaults.number("studio.cameraRadius"));
   assertEquals(8,defaults.number("studio.cameraPackets"));
   String custom=Files.readString(file).replace("cameraDistance = 4096","cameraDistance = 0")

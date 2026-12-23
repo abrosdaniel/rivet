@@ -56,6 +56,7 @@ final class StudioReadiness {
     }
     private static String current="";
     static void respond(JsonObject probe) {
+        StudioTextures.policy(probe);
         pending=null;prepared=java.util.Set.of();
         String ticket=Json.str(probe,"ticket");
         String issue=reason(probe);
@@ -69,7 +70,7 @@ final class StudioReadiness {
             boolean complete=ok && manifest.stream().allMatch(StudioTextures::ready);
             if(!ticket.equals(current))return;
             if(complete && !loaded(probe)){
-                pending=probe;prepared=hashes;
+                deadline=ClientStudio.now()+13000;pending=probe;prepared=hashes;
                 answer(ticket,"materials",hashes);
             }else answer(ticket,complete?reason(probe):"mediaInvalid",hashes);
         },needed->answer(ticket,"need",needed));

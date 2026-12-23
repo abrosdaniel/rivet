@@ -14,7 +14,7 @@ record StudioImages(Map<StudioAsset,List<String>> chunks) {
         for(var expected:manifest){
             var data=StudioAsset.load(root,expected.name());
             if(!expected.equals(data.asset()))throw new IOException("Image revision changed");
-            result.put(expected,encode(data.bytes()));
+            result.put(expected,encoded(expected,data.bytes()));
         }
         return new StudioImages(Map.copyOf(result));
     }
@@ -37,17 +37,76 @@ record StudioImages(Map<StudioAsset,List<String>> chunks) {
         }
     }
     List<StudioAsset> manifest(){return List.copyOf(chunks.keySet());}
-    ArrayDeque<Block> blocks(Set<String> requested){
-        var queue=new ArrayDeque<Block>();
-        chunks.forEach((image,parts)->{
-            if(requested.contains(image.hash()))
-                for(int i=0;i<parts.size();i++)queue.add(new Block(image.hash(),i,parts.get(i)));
-        });
-        return queue;
+    static final StudioDelivery delivery=new StudioDelivery();
+    private static long tickTime;
+    static long now(){return tickTime;}
+    static void tick(long now){
+        tickTime=now;
+        if(delivery.size()==0)return;
+        var settings=ServerDatabase.settings();
+        delivery.tick(now,settings.number("studio.mediaBandwidthKiBps"),settings.number("studio.viewerBandwidthKiBps"),settings.number("studio.mediaBlocksPerTick"));
+    }
+    static void clear(){
+        delivery.clear();
+        synchronized(encoded){encoded.clear();used=0;}
+    }
+    private static final Map<String,List<String>> encoded=new LinkedHashMap<>(64,.75f,true);
+    private static long used;
+    // The file is still validated on the read lane before reusing its wire representation.
+    private static List<String> encoded(StudioAsset image,byte[] bytes){
+        synchronized(encoded){
+            var hit=encoded.get(image.hash());
+            if(hit!=null)return hit;
+        }
+        var result=List.copyOf(encode(bytes));
+        synchronized(encoded){
+            if(encoded.putIfAbsent(image.hash(),result)==null)used+=result.size();
+            var config=ServerDatabase.settings();
+            while(used>config.number("studio.serverMediaCacheMiB")*64L || encoded.size()>config.number("studio.serverMediaCacheFiles")){
+                var it=encoded.values().iterator();used-=it.next().size();it.remove();
+            }
+        }
+        return result;
+    }
+    static String limit(StudioProject project,ServerSettings settings){
+        var files=StudioAsset.manifest(project.scenes());
+        if(files.size()>settings.number("studio.maxProjectFiles"))return "tooManyMedia";
+        long total=0,pixels=0;
+        for(var f:files){
+            if(f.size()>settings.studioFileKiB()*1024)return "largeFile";
+            total+=f.size();pixels+=(long)f.width()*f.height();
+        }
+        if(total>settings.number("studio.maxProjectMediaMiB")*1048576L)return "largeMedia";
+        if(pixels>settings.number("studio.maxProjectPixels"))return "largePixels";
+        return "";
+    }
+    Iterator<Block> blocks(Set<String> requested){
+        var files=chunks.entrySet().stream().filter(e->requested.contains(e.getKey().hash())).iterator();
+        return new Iterator<>(){
+            Map.Entry<StudioAsset,List<String>> entry;
+            int index;
+            public boolean hasNext(){return entry!=null && index<entry.getValue().size() || files.hasNext();}
+            public Block next(){
+                if(entry==null || index==entry.getValue().size()){entry=files.next();index=0;}
+                return new Block(entry.getKey().hash(),index,entry.getValue().get(index++));
+            }
+        };
+    }
+    static void policy(JsonObject packet){
+        var settings=ServerDatabase.settings();
+        for(String key:List.of("maxProjectMediaMiB","maxProjectFiles","maxProjectPixels","mediaIdleSeconds","mediaCacheMiB","mediaCacheFiles"))
+            packet.addProperty(key,settings.number("studio."+key));
     }
     static void browse(ServerPlayer p,JsonObject q,JsonObject reply,boolean select){
         var root=p.server.getServerDirectory();
         var ticket=Json.str(q,"request");
+        boolean modern=ServerIntegration.supports(p,"studio-stream");
+        int max=ServerDatabase.settings().studioFileKiB()*1024;
+        if(!select){
+            policy(reply);
+            var settings=ServerDatabase.settings();
+            reply.addProperty("mediaKiB",settings.flag("studio.mediaUpload")?Math.min(settings.studioFileKiB(),settings.number("studio.uploadBufferMiB")*1024):0);
+        }
         ServerDataRuntime.workers().execute(ServerWorkQueues.Lane.READ,()->{
             StudioAsset image=null;
             List<String> chunks=List.of();
@@ -55,10 +114,21 @@ record StudioImages(Map<StudioAsset,List<String>> chunks) {
                 if(select){
                     var data=StudioAsset.load(root,Json.str(q,"name"));
                     image=data.asset();
+                    if(image.size()>max || !modern && image.size()>1024*1024)throw new IOException("Media limit");
+                    if(image.size()>256*1024 && !q.has("largeMedia"))throw new IOException("Client update required");
                     if(q.has("hash") && !image.hash().equals(Json.str(q,"hash")))throw new IOException("Image changed");
-                    chunks=encode(data.bytes());
+                    if(modern && q.has("describe"))reply.addProperty("describe",true);
+                    else chunks=encoded(image,data.bytes());
                     reply.add("image",Json.GSON.toJsonTree(image));
-                }else reply.add("catalog",Json.GSON.toJsonTree(StudioAsset.catalog(root)));
+                }else{
+                    var names=StudioAsset.catalog(root);
+                    int start=modern && q.has("offset")?q.get("offset").getAsInt():0;
+                    if(start<0 || start>names.size())throw new IOException("Catalog changed");
+                    if(start>0)reply.addProperty("offset",start);
+                    int end=Math.min(names.size(),start+256);
+                    reply.add("catalog",Json.GSON.toJsonTree(names.subList(start,end)));
+                    if(modern && end<names.size())reply.addProperty("next",end);
+                }
             }catch(Exception failure){
                 image=null;
                 reply.addProperty("error",true);
@@ -69,8 +139,18 @@ record StudioImages(Map<StudioAsset,List<String>> chunks) {
             p.server.execute(()->{
                 if(!ServerStudio.assets(p))return;
                 ServerFeatures.send(p,reply);
-                if(selected!=null)for(int i=0;i<parts.size();i++)
-                    new Block(selected.hash(),i,parts.get(i)).send(p,ticket);
+                if(selected!=null && !parts.isEmpty()){
+                    var key=new StudioDelivery.Key(p.getUUID(),true);
+                    int[] index={0};
+                    long[] last={now()};
+                    delivery.offer(key,()->StudioPreparation.available(p) && ServerStudio.assets(p) && now()-last[0]<ServerDatabase.settings().number("studio.mediaIdleSeconds")*1000L,
+                        ()->p.connection.getConnection().channel().isWritable(),()->{
+                            int i=index[0]++;
+                            new Block(selected.hash(),i,parts.get(i)).send(p,ticket);
+                            last[0]=now();
+                            return index[0]<parts.size();
+                        });
+                }
             });
         });
     }

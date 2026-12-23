@@ -7,6 +7,7 @@ public final class MenuRequestLane {
  private MenuRequestLane(){}
  public static String key(JsonObject query,boolean negotiated){
   String action=Json.opt(query,"action","");
+  if(action.equals("studio") && Json.opt(query,"op","").equals("uploadMedia"))return "studioUpload";
   return negotiated&&action.equals("community")&&MAP_READS.contains(Json.opt(query,"op",""))&&MenuRequests.read(query)?"mapData":action;
  }
 }

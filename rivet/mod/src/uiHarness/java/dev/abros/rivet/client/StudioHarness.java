@@ -26,6 +26,34 @@ public final class StudioHarness {
         ConnectScreen.startConnecting(new TitleScreen(),mc,ServerAddress.parseString(address),
             new ServerData("Studio",address,ServerData.Type.OTHER),false,null);
     }
+    private static boolean checkedLoops;
+    @SubscribeEvent public static void verifyLoops(net.neoforged.neoforge.client.event.ScreenEvent.Render.Pre event){
+        if(!"packages".equals(mode) || checkedLoops || !(event.getScreen() instanceof StudioWorkbench))return;
+        var g=event.getGuiGraphics();
+        for(var type:java.util.List.of(StudioEffect.Type.RIFT,StudioEffect.Type.AURORA,StudioEffect.Type.PULSE,
+                StudioEffect.Type.STREAMS,StudioEffect.Type.VORTEX,StudioEffect.Type.HAZE,StudioEffect.Type.DUST,
+                StudioEffect.Type.DEBRIS,StudioEffect.Type.LIGHTNING)){
+            int[] first=effectPixels(g,type,531);
+            int[] middle=effectPixels(g,type,1170);
+            int[] end=effectPixels(g,type,531+3377);
+            if(!java.util.Arrays.equals(first,end) || java.util.Arrays.equals(first,middle))
+                throw new AssertionError("Loop pixels "+type);
+        }
+        checkedLoops=true;
+        System.out.println("STUDIO_EFFECT_LOOP_PIXELS_OK");
+    }
+    private static int[] effectPixels(net.minecraft.client.gui.GuiGraphics g,StudioEffect.Type type,int ms){
+        var mc=Minecraft.getInstance();
+        g.fill(0,0,96,96,0xff000000);g.flush();
+        var sample=new StudioEffect.Sample(new StudioEffect(type,85,null),ms,1,0x996aff,StudioMotion.Pose.STILL,3377);
+        StudioEffects.draw(g,sample,0,0,96,96);g.flush();
+        int n=(int)(96*mc.getWindow().getGuiScale());
+        int[] pixels=new int[n*n];
+        try(var image=net.minecraft.client.Screenshot.takeScreenshot(mc.getMainRenderTarget())){
+            for(int y=0;y<n;y++)for(int x=0;x<n;x++)pixels[y*n+x]=image.getPixelRGBA(x,y);
+        }
+        return pixels;
+    }
     private static int frame;
     private static java.util.List<VisualMatrixHarness.Frame> frames;
     private static void edit(int index,String value) {
@@ -349,11 +377,28 @@ public final class StudioHarness {
             case 5 -> {if(click(text("library")))next(500);}
             case 6 -> {
                 if(find(montage)==null)return;
-                shot("library-active");projectAction(montage,text("archive"));confirm();next(800);
+                shot("library-active");projectAction(montage,text("delete"));
+                if(!(mc.screen instanceof UiConfirmDialog dialog))throw new AssertionError("Active delete without confirmation");
+                dialog.onClose();
+                if(find(montage)==null)throw new AssertionError("Cancel lost active project");
+                requireClick(montage);step=60;after=System.currentTimeMillis()+800;
+            }
+            case 60 -> {
+                if(!montage.equals(((StudioWorkbench)mc.screen).preview().name()))return;
+                // Seed a legacy archive without exposing archive creation in the new UI.
+                var action=new com.google.gson.JsonObject();
+                action.addProperty("action","studio");action.addProperty("sequence",true);
+                action.addProperty("request",java.util.UUID.randomUUID().toString());
+                action.addProperty("op","archive");action.addProperty("revision",1);
+                action.addProperty("id",((StudioWorkbench)mc.screen).preview().id().toString());
+                ServerMenuClient.request(action);step=7;after=System.currentTimeMillis()+1200;
             }
             case 7 -> {
-                if(find(montage)!=null)return;
-                requireClick(text("archived"));next(600);
+                requireClick(text("library"));step=70;after=System.currentTimeMillis()+500;
+            }
+            case 70 -> {
+                if(find(montage)!=null || !click(text("archived")))return;
+                step=8;after=System.currentTimeMillis()+600;
             }
             case 8 -> {
                 if(find(montage)==null)return;
@@ -400,10 +445,163 @@ public final class StudioHarness {
                 confirm.onPress();next(800);
             }
             case 15 -> {if(find(montage)==null){requireClick(text("activeProjects"));next(600);}}
-            case 16 -> {requireClick(text("archived"));next(600);}
+            case 16 -> {
+                if(find(montage)!=null || find(text("archived"))!=null)throw new AssertionError("Archive deletion failed");
+                requireClick(text("new"));next(500);
+            }
             case 17 -> {
-                if(find(montage)!=null || find(text("activeProjects"))==null)throw new AssertionError("Delete failed");
-                finish();
+                edit(1,montage+" text");requireClick(text("acceptEdit"));
+                requireClick(text("effects"));requireClick(text("titles"));requireClick(text("textClip"));
+                requireClick(text("editText"));
+                var box=mc.screen.children().stream().filter(MultiLineEditBox.class::isInstance)
+                    .map(MultiLineEditBox.class::cast).findFirst().orElseThrow();
+                box.setValue("Hello");
+                var model=((dev.abros.rivet.mixin.StudioTextSelection)box).rivet$textField();
+                model.seekCursor(Whence.END,0);model.insertText("\nМир");
+                model.seekCursor(Whence.ABSOLUTE,6);model.setSelecting(true);model.seekCursor(Whence.END,0);model.setSelecting(false);
+                requireClick("B");requireClick("I");
+                var sliders=mc.screen.children().stream().filter(UiColorSlider.class::isInstance)
+                    .map(UiColorSlider.class::cast).toList();
+                if(sliders.size()!=3)throw new AssertionError("Missing color picker");
+                var hue=sliders.getFirst();
+                mc.screen.mouseClicked(hue.getX()+hue.getWidth()/2,hue.getY()+9,0);
+                mc.screen.mouseReleased(hue.getX()+hue.getWidth()/2,hue.getY()+9,0);
+                if(!model.getSelectedText().equals("Мир"))throw new AssertionError("Color picker lost selection");
+                edit(0,"#ff2244");requireClick(text("color"));
+                next(500);
+            }
+            case 18 -> {
+                verifyDesk(mc.screen);shot("styled-text");
+                mc.options.guiScale().set(1);mc.resizeDisplay();step=81;after=System.currentTimeMillis()+450;
+            }
+            case 81 -> {
+                verifyDesk(mc.screen);shot("styled-text-large");
+                mc.options.guiScale().set(3);UiPalette.preview(UiPalette.names().indexOf("Sky Light"));
+                mc.resizeDisplay();step=82;after=System.currentTimeMillis()+450;
+            }
+            case 82 -> {
+                verifyDesk(mc.screen);shot("styled-text-light");
+                var box=mc.screen.children().stream().filter(MultiLineEditBox.class::isInstance)
+                    .map(MultiLineEditBox.class::cast).findFirst().orElseThrow();
+                var field=((dev.abros.rivet.mixin.StudioTextSelection)box).rivet$textField();
+                if(!"Мир".equals(field.getSelectedText()))throw new AssertionError("Lost formatted selection on resize");
+                UiPalette.reload();mc.options.guiScale().set(2);mc.resizeDisplay();step=83;after=System.currentTimeMillis()+500;
+            }
+            case 83 -> {
+                step=18;
+                requireClick(text("acceptEdit"));
+                var bench=(StudioWorkbench)mc.screen;
+                var q=bench.preview().cues().getFirst();
+                if(!"Hello\nМир".equals(q.text()) || q.styles()==null || q.styles().size()!=1 ||
+                    q.styles().getFirst().from()!=6 || !q.styles().getFirst().style().bold() ||
+                    !q.styles().getFirst().style().italic() || q.styles().getFirst().style().color()!=0xff2244)
+                    throw new AssertionError("Rich text selection "+q);
+                bench.mouseClicked(305,180,0);bench.mouseDragged(322,193,0,17,13);bench.mouseReleased(322,193,0);
+                var before=bench.preview().cues().getFirst().animation();
+                if(before.keys().size()!=2)throw new AssertionError("Position keys");
+                int deck=bench.height-bench.height/3,ky=deck+88+16,kx=bench.pixel(q.start()+before.keys().getFirst().ms()-q.sourceOffset());
+                bench.mouseClicked(kx+13,deck+38,0);bench.mouseReleased(kx+13,deck+38,0);
+                bench.mouseClicked(kx,ky,0);bench.mouseDragged(kx+1,ky,0,1,0);bench.mouseReleased(kx+1,ky,0);
+                if(!before.equals(bench.preview().cues().getFirst().animation()))throw new AssertionError("Click moved a key");
+                bench.mouseScrolled(305,180,0,1);
+                bench.mouseClicked(305,180,0);bench.mouseDragged(315,170,0,10,-10);bench.mouseReleased(315,170,0);
+                var edited=bench.preview().cues().getFirst().animation();
+                if(edited.keys().size()!=2 || edited.equals(before) || edited.keys().stream().anyMatch(k->k.ms()!=before.keys().getFirst().ms()))
+                    throw new AssertionError("Wrong text key "+edited);
+                bench.mouseClicked(kx,ky,0);bench.mouseDragged(kx+9,ky,0,9,0);bench.mouseReleased(kx+9,ky,0);
+                var moved=bench.preview().cues().getFirst().animation().keys();
+                if(moved.size()!=2 || moved.getFirst().ms()<=before.keys().getFirst().ms() || moved.getFirst().ms()!=moved.getLast().ms())
+                    throw new AssertionError("Split position "+moved);
+                next(1700);
+            }
+            case 19 -> {shot("text-position");requireClick(text("library"));next(800);}
+            case 20 -> {
+                if(find(montage+" text")==null)return;
+                requireClick(montage+" text");next(800);
+            }
+            case 21 -> {
+                var bench=(StudioWorkbench)mc.screen;
+                var q=bench.preview().cues().getFirst();
+                if(q.styles()==null || q.styles().getFirst().style().color()!=0xff2244 || q.animation().keys().size()!=2)
+                    throw new AssertionError("Styled text did not survive reopen");
+                requireClick(text("library"));next(650);
+            }
+            case 22 -> {
+                if(find(montage+" text")==null)return;
+                projectAction(montage+" text",text("delete"));
+                mc.screen.children().stream().filter(Button.class::isInstance).map(Button.class::cast)
+                    .filter(b->b.getMessage().getString().equals(Client.text("ui.confirm_deletion_e0971a72")))
+                    .findFirst().orElseThrow().onPress();next(800);
+            }
+            case 23 -> {
+                if(find(montage+" text")!=null)return;
+                requireClick(text("library"));next(800);
+            }
+            case 24 -> {
+                if(find(montage+" text")!=null || find(text("archived"))!=null)throw new AssertionError("Active project retained");
+                System.out.println("STUDIO_TEXT_DELETE_OK");
+                var path=mc.gameDirectory.toPath().resolve("StudioImport.wav");
+                try(var in=dev.abros.rivet.core.StudioAsset.class.getResourceAsStream("/rivet/studio/chime-v1.wav")){
+                    java.nio.file.Files.copy(in,path,java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                }catch(Exception e){throw new AssertionError(e);}
+                mc.screen.onFilesDrop(java.util.List.of(path));next(500);
+            }
+            case 25 -> {
+                if(mc.screen instanceof UiConfirmDialog){shot("upload-media");confirm();next(600);}
+            }
+            case 26 -> {
+                var b=find("StudioImport.wav");
+                if(b==null)return;
+                var bench=(StudioWorkbench)mc.screen;
+                bench.mouseClicked(b.getX()+5,b.getY()+5,0);bench.mouseReleased(b.getX()+5,b.getY()+5,0);
+                next(500);
+            }
+            case 27 -> {
+                var bench=(StudioWorkbench)mc.screen;
+                if(!bench.samplePlaying())return;
+                if(!bench.preview().cues().isEmpty())throw new AssertionError("Preview changed project");
+                shot("library-sound");
+                bench.keyPressed(org.lwjgl.glfw.GLFW.GLFW_KEY_SPACE,0,0);
+                if(bench.samplePlaying())throw new AssertionError("Sample still playing");
+                bench.keyPressed(org.lwjgl.glfw.GLFW.GLFW_KEY_ESCAPE,0,0);
+                requireClick(text("assetMenu"));requireClick(text("makeShape"));edit(0,"StudioStar");
+                next(600);
+            }
+            case 28 -> {
+                shot("library-drawing");requireClick(text("saveComposition"));next(800);
+            }
+            case 29 -> {
+                edit(0,"StudioStar");
+                if(find("StudioStar")==null)return;
+                requireClick("StudioStar");step=31;after=System.currentTimeMillis()+800;
+            }
+            case 31 -> {
+                var cues=((StudioWorkbench)mc.screen).preview().cues();
+                if(cues.isEmpty())return;
+                if(cues.size()!=1 || cues.getFirst().effect().shape()==null)throw new AssertionError("Shape insert");
+                var item=find("StudioStar");
+                if(item==null)throw new AssertionError("Server material hidden");
+                mc.screen.mouseClicked(item.getX()+5,item.getY()+5,1);
+                requireClick(text("favorite"));
+                requireClick(text("assetMenu"));requireClick(text("favorites"));
+                if(find("StudioStar")==null)throw new AssertionError("Missing favorite");
+                requireClick(text("assetMenu"));requireClick(text("asTiles"));
+                var tile=find("StudioStar");
+                mc.screen.mouseClicked(tile.getX()+5,tile.getY()+5,0);
+                mc.screen.mouseReleased(tile.getX()+5,tile.getY()+5,0);
+                next(750);
+            }
+            case 32 -> {
+                var bench=(StudioWorkbench)mc.screen;
+                if(!bench.samplePlaying())return;
+                shot("library-tiles");
+                if(bench.preview().cues().size()!=1)throw new AssertionError("Preview changed timeline");
+                bench.keyPressed(org.lwjgl.glfw.GLFW.GLFW_KEY_ESCAPE,0,0);
+                var tile=find("StudioStar");
+                bench.mouseClicked(tile.getX()+5,tile.getY()+5,1);
+                requireClick(text("tags"));edit(0,"festival");requireClick(text("acceptEdit"));edit(0,"festival");
+                if(find("StudioStar")==null)throw new AssertionError("Tag search");
+                System.out.println("STUDIO_MATERIALS_OK");finish();
             }
         }
     }
@@ -483,7 +681,7 @@ public final class StudioHarness {
                 mc.getConnection().sendCommand("rivet studio");next(1400);
             }}
             case 2 -> {
-                if(!click(text("demo")))return;
+                if(!(mc.screen instanceof StudioScreen screen) || screen.listing() || !click(text("demo")))return;
                 requireClick(text("setup"));edit(0,"Studio PNG");edit(5,"Тестовый сигнал");
                 requireClick(text("editor"));next(1700);
             }
@@ -862,6 +1060,11 @@ public final class StudioHarness {
             }
             case 2 -> {
                 if(find(text("fx.RIFT"))==null)return;
+                for(int width=0;width<=12;width++)for(int x=201;x<=215;x++){
+                    int pixel=StudioWorkbench.cameraKeyPixel(x,202,202+width);
+                    boolean fits=width>=5 && x>=202 && x<=202+width;
+                    if(fits?(pixel<204 || pixel+2>=202+width):pixel!=-1)throw new AssertionError("Cropped key "+width);
+                }
                 var initial=(StudioWorkbench)mc.screen;
                 var plus=find(text("camCreate"));
                 if(plus==null || plus.getY()!=initial.height-initial.height/3+64 || initial.preview().camera()!=null)
@@ -871,7 +1074,7 @@ public final class StudioHarness {
                 if(initial.preview().camera()!=null || find(text("camCreate"))==null)
                     throw new AssertionError("Empty camera track removed");
                 requireClick(text("camCreate"));
-                edit(0,"392");edit(1,"120");edit(2,"8");requireClick(text("acceptEdit"));
+                edit(0,"392");edit(1,"120");edit(2,"8");edit(3,"-90");edit(4,"8");requireClick(text("acceptEdit"));
                 var bench=(StudioWorkbench)mc.screen;
                 int y=bench.height-bench.height/3+72;
                 int x=bench.pixel(0);
@@ -885,9 +1088,28 @@ public final class StudioHarness {
                 if(!remoteActor(mc,false))return;
                 shot("remote-flight");flight.onClose();requireClick(text("acceptEdit"));next(900);
             }
-            case 4 -> {
-                if(StudioTerrainClient.lookup(cache,24,0)!=null)return;
+            case 4,40 -> {
+                if(StudioTerrainClient.lookup(cache,24,0)==null || Math.abs(camera.getPosition().x-392)>1)return;
                 var bench=(StudioWorkbench)mc.screen;
+                if(bench.monitorPose()==null || !remoteActor(mc,false))return;
+                if(!mc.levelRenderer.isSectionCompiled(new net.minecraft.core.BlockPos(398,119,8)))return;
+                if(step==4){step=40;after=System.currentTimeMillis()+600;return;}
+                shot("monitor-remote");
+                mc.setScreen(new StudioTextEditor(bench,new dev.abros.rivet.core.StudioText("Studio",java.util.List.of()),value->true));
+                frozen=System.currentTimeMillis();step=45;return;
+            }
+            case 45 -> {
+                if(!(mc.screen instanceof StudioTextEditor editor) || Math.abs(camera.getPosition().x-392)>1 ||
+                    StudioCamera.current(camera)==null || StudioTerrainClient.lookup(cache,24,0)==null)
+                    throw new AssertionError("Lost monitor camera under text properties");
+                if(System.currentTimeMillis()-frozen<3200)return;
+                editor.onClose();step=46;after=System.currentTimeMillis()+250;
+            }
+            case 46 -> {
+                var bench=(StudioWorkbench)mc.screen;
+                if(Math.abs(camera.getPosition().x-392)>1 || StudioCamera.current(camera)==null)
+                    throw new AssertionError("Lost monitor camera on return");
+                System.out.println("STUDIO_EDITOR_CAMERA_OK");
                 int y=bench.height-bench.height/3+72;
                 int x=bench.pixel(10000);
                 bench.mouseClicked(x,y,0);bench.mouseReleased(x,y,0);
@@ -966,7 +1188,7 @@ public final class StudioHarness {
                     if(pose==null || StudioTerrainClient.lookup(cache,cx,0)==null || Math.abs(camera.getPosition().x-pose.x())>2)return;
                     if(step==6){
                         if(!actorsSeen){
-                            if(!remoteActor(mc,false))return;
+                            if(!remoteActor(mc,false) || !mc.levelRenderer.isSectionCompiled(new net.minecraft.core.BlockPos(398,119,8)))return;
                             actorsSeen=true;
                             System.out.println("STUDIO_ACTORS_PAIRED");return;
                         }
@@ -1115,14 +1337,19 @@ public final class StudioHarness {
     private static String text(String key){return Client.text("studio."+key);}
     private static Button find(String label) {
         var screen=Minecraft.getInstance().screen;
-        if(!(screen instanceof StudioScreen) && !(screen instanceof StudioWorkbench) && !(screen instanceof HudInteractionScreen) && !(screen instanceof UiContextPopup))return null;
+        if(!(screen instanceof StudioScreen) && !(screen instanceof StudioWorkbench) && !(screen instanceof StudioDrawing) && !(screen instanceof StudioTextEditor) && !(screen instanceof HudInteractionScreen) && !(screen instanceof UiContextPopup))return null;
         for(var child:screen.children()) if(child instanceof Button b && b.getMessage().getString().equals(label)) return b;
         return null;
     }
     private static boolean click(String label) {
         var b=find(label);
         var screen=Minecraft.getInstance().screen;
+        boolean material=screen instanceof StudioWorkbench bench && bench.isMaterial(b);
         if(b==null || !screen.mouseClicked(b.getX()+5,b.getY()+5,0))return false;
+        if(material){
+            screen.mouseReleased(b.getX()+5,b.getY()+5,0);
+            if(!screen.mouseClicked(b.getX()+5,b.getY()+5,0))throw new AssertionError("Double click "+label);
+        }
         if(screen instanceof StudioWorkbench)screen.mouseReleased(b.getX()+5,b.getY()+5,0);
         return true;
     }
@@ -1334,6 +1561,7 @@ public final class StudioHarness {
                         if(mode.equals("late")){
                             edit(1,System.getenv("RIVET_TEST_FX_NAME"));requireClick(text("acceptEdit"));
                         }
+                        if(mode.equals("packages") && !checkedLoops)throw new AssertionError("Loop renderer not checked");
                         shot("package-catalog");
                         for(var type:java.util.List.of(StudioEffect.Type.RIFT,StudioEffect.Type.PULSE,StudioEffect.Type.AURORA))
                             if(StudioSkyShader.definition(new StudioEffect(type,70,null))==null)throw new AssertionError(type);
@@ -1359,7 +1587,7 @@ public final class StudioHarness {
                         shot("package-compact-panel");mc.screen.onClose();
                         mc.options.guiScale().set(2);mc.resizeDisplay();
                         step=6;
-                        if(mode.equals("packages")){edit(0,"StudioClock");requireClick("StudioClock.json");}
+                        if(mode.equals("packages")){edit(0,"StudioClock");requireClick("Clock");}
                         next(2000);
                     }
                     case 7 -> {
@@ -1442,8 +1670,10 @@ public final class StudioHarness {
                         requireClick(text("audioBin"));next(550);
                     }
                     case 4 -> {
-                        shot("starter-library");requireClick(text("introTitle"));requireClick(text("transformTime"));
-                        edit(2,"Aurora");requireClick(text("acceptEdit"));mc.screen.onClose();next(400);
+                        shot("starter-library");requireClick(text("introTitle"));requireClick(text("editText"));
+                        mc.screen.children().stream().filter(MultiLineEditBox.class::isInstance).map(MultiLineEditBox.class::cast)
+                            .findFirst().orElseThrow().setValue("Aurora");
+                        requireClick(text("acceptEdit"));next(400);
                     }
                     case 5 -> {
                         requireClick(text("flash"));requireClick(text("chime"));next(2000);
@@ -1750,8 +1980,8 @@ public final class StudioHarness {
                             requireClick(text("groups"));requireClick(text("newGroup"));edit(0,"Blue");
                             requireClick("StudioGuest");requireClick(text("save"));requireClick("×");
                         }
-                        requireClick(text("addFolder"));edit(0,"Intro");requireClick(text("addFolder"));
-                        requireClick(text("addFolder"));edit(0,"Sky");requireClick(text("addFolder"));
+                        requireClick(text("assetMenu"));requireClick(text("addFolder"));edit(0,"Intro");requireClick(text("addFolder"));
+                        requireClick(text("assetMenu"));requireClick(text("addFolder"));edit(0,"Sky");requireClick(text("addFolder"));
                         var rift=find(text("fx.RIFT"));var folder=find("Sky");
                         if(rift==null || folder==null)throw new AssertionError("Missing folders");
                         var screen=mc.screen;
@@ -1841,7 +2071,7 @@ public final class StudioHarness {
                         requireClick(text("undo"));
                         edit(0,"prism");next(800);
                     }
-                    case 6 -> {shot("sequence-filter");requireClick("Prism.json");edit(0,"");next(1800);}
+                    case 6 -> {shot("sequence-filter");requireClick("Призма");edit(0,"");next(1800);}
                     case 7 -> {
                         if(find(text("motionCurve"))==null)requireClick(text("entrance"));
                         if(!find(text("motionCurve")).active){
@@ -1985,11 +2215,14 @@ public final class StudioHarness {
                     }
                     case 56 -> {
                         edit(0,montage);
-                        requireClick(montage+".json");next(800);
+                        requireClick(montage);next(800);
                     }
                     case 57 -> {
                         var bench=(StudioWorkbench)mc.screen;
-                        if(bench.preview().cues().size()!=5)throw new AssertionError("Reinsert saved material");
+                        if(bench.preview().cues().size()!=5){
+                            shot("failed-reinsert");
+                            throw new AssertionError("Reinsert saved material "+bench.preview().cues().size());
+                        }
                         shot("sequence-composition");requireClick(text("undo"));edit(0,"");
                         if(bench.preview().cues().size()!=4)throw new AssertionError("Undo composition");
                         bench.mouseClicked(280,484,0);bench.mouseReleased(280,484,0);
@@ -2005,7 +2238,7 @@ public final class StudioHarness {
                     case 20 -> {confirm();next(1100);}
                     case 21 -> {
                         var upload=java.nio.file.Path.of(System.getenv("RIVET_TEST_MATERIAL")).getFileName().toString();
-                        edit(0,upload);if(find(upload)==null)throw new AssertionError("Uploaded material absent");
+                        edit(0,upload);if(find("Призма · "+upload)==null)throw new AssertionError("Uploaded material absent");
                         shot("sequence-upload");
                         edit(0,text("command"));requireClick(text("prevAnchor"));requireClick(text("prevAnchor"));
                         requireClick(text("command"));edit(0,"/sco");

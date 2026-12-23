@@ -27,13 +27,20 @@ public record StudioProject(UUID id, int format, long revision, UUID owner, Stri
     public record Source(int offset,int length){
         public Source{check(offset>=0 && offset<length && length<=3600000);}
     }
-    public record Cue(UUID id, Kind kind, int start, int duration, String text, UUID group, Boolean locked, Boolean disabled, List<Key> keys, Integer pad, StudioAsset image, StudioAsset sound, StudioMix mix,StudioEffect effect,StudioCommand command,Source source,StudioMotion motion) {
+    public record Cue(UUID id, Kind kind, int start, int duration, String text, UUID group, Boolean locked, Boolean disabled, List<Key> keys, Integer pad, StudioAsset image, StudioAsset sound, StudioMix mix,StudioEffect effect,StudioCommand command,Source source,StudioMotion motion,List<StudioText.Span> styles) {
+        public Cue(UUID id, Kind kind, int start, int duration, String text, UUID group, Boolean locked, Boolean disabled, List<Key> keys, Integer pad, StudioAsset image, StudioAsset sound, StudioMix mix,StudioEffect effect,StudioCommand command,Source source,StudioMotion motion){
+            this(id,kind,start,duration,text,group,locked,disabled,keys,pad,image,sound,mix,effect,command,source,motion,null);
+        }
+        public Cue withText(StudioText value){
+            return new Cue(id,kind,start,duration,value.text(),group,locked,disabled,keys,pad,image,sound,mix,effect,command,source,motion,
+                value.spans().isEmpty()?null:value.spans());
+        }
         public Cue(UUID id,Kind kind,int start,int duration,String text,UUID group,Boolean locked,Boolean disabled,List<Key> keys,Integer pad,StudioAsset image,StudioAsset sound,StudioMix mix,StudioEffect effect,StudioCommand command,Source source){
             this(id,kind,start,duration,text,group,locked,disabled,keys,pad,image,sound,mix,effect,command,source,null);
         }
         public StudioMotion animation(){return motion==null?StudioMotion.initial(sourceLength(),keys!=null || effect!=null):motion;}
         public Cue animate(StudioMotion value){
-            return new Cue(id,kind,start,duration,text,group,locked,disabled,keys,pad,image,sound,mix,effect,command,source,value);
+            return new Cue(id,kind,start,duration,text,group,locked,disabled,keys,pad,image,sound,mix,effect,command,source,value,styles);
         }
         public long clock(long ms,long padTime,long paused){
             if(pad!=null)return padTime;
@@ -97,7 +104,8 @@ public record StudioProject(UUID id, int format, long revision, UUID owner, Stri
             check((kind==Kind.EFFECT)==(effect!=null));
             check(mix==null || kind==Kind.SOUND);
             check((kind==Kind.SOUND)==(sound!=null) && (sound==null || sound.audio()));
-            check(text.length() <= 160 && (kind == Kind.TITLE ? !text.isBlank() : text.isEmpty()));
+            if(styles!=null){check(kind==Kind.TITLE);styles=new StudioText(text,styles).spans();}
+            check(text.length() <= StudioText.LIMIT && (kind == Kind.TITLE ? !text.isBlank() : text.isEmpty()));
         }
         public Key sample(int elapsed) {
             if(keys==null)return new Key(0,100,kind==Kind.TITLE?0xffffff:kind==Kind.EFFECT?(effect.type()==StudioEffect.Type.PULSE?0xffac57:0x996aff):0,Curve.LINEAR);
@@ -147,7 +155,7 @@ public record StudioProject(UUID id, int format, long revision, UUID owner, Stri
                 for(int time:markers) {check(time>last && time<=length);last=time;}
             }
             cues = List.copyOf(cues);
-            check(cues.size() <= 48);
+            check(cues.size() <= 64);
             for (var cue : cues) check(cue.start <= length - cue.duration);
         }
         // List order breaks ties. The last active cue owns its channel.
@@ -169,6 +177,7 @@ public record StudioProject(UUID id, int format, long revision, UUID owner, Stri
         private Frame sample(long ms,int pad,long padTime,long paused,List<Frame> layers){
             float fade = 0, opacity = 0;
             String title = "",caption="";
+            List<StudioText.Span> styles=null;
             var effects=new ArrayList<StudioEffect.Sample>();
             StudioAsset image=null;float imageOpacity=0;
             int background=0,ink=0xffffff;
@@ -188,21 +197,27 @@ public record StudioProject(UUID id, int format, long revision, UUID owner, Stri
                 }
                 int rgb=cue.sample((int)(cue.sourceTime(time))).color;
                 var pose=cue.motion==null?StudioMotion.Pose.STILL:cue.motion.pose(cue.sourceTime(time),cue.sourceLength());
-                if(cue.effect!=null)effects.add(new StudioEffect.Sample(cue.effect,(int)(cue.sourceTime(time)),value,rgb,pose));
+                if(cue.effect!=null){
+                    int period=cue.motion!=null && cue.motion.pause()==StudioMotion.Pause.LOOP && cue.pad==null?cue.duration:0;
+                    effects.add(new StudioEffect.Sample(cue.effect,(int)cue.sourceTime(time),value,rgb,pose,period));
+                }
                 else if (cue.kind == Kind.FADE) {fade = value; background=rgb;}
                 else if(cue.kind==Kind.IMAGE){image=cue.image;imageOpacity=value;}
-                else { title = cue.text; opacity = value; ink=rgb; }
+                else { title = cue.text; styles=cue.styles; opacity = value; ink=rgb; }
                 if(layers!=null){
-                    layers.add(new Frame(fade,title,opacity,background,ink,image,imageOpacity,"",List.copyOf(effects),pose));
+                    layers.add(new Frame(fade,title,opacity,background,ink,image,imageOpacity,"",List.copyOf(effects),pose,styles));
                     effects.clear();
                     fade=opacity=imageOpacity=0;
-                    title="";image=null;
+                    title="";styles=null;image=null;
                 }
             }
-            return new Frame(fade, title, opacity,background,ink,image,imageOpacity,caption,List.copyOf(effects));
+            return new Frame(fade, title, opacity,background,ink,image,imageOpacity,caption,List.copyOf(effects),StudioMotion.Pose.STILL,styles);
         }
     }
-    public record Frame(float fade, String title, float opacity, int background, int ink,StudioAsset image,float imageOpacity,String caption,List<StudioEffect.Sample> effects,StudioMotion.Pose pose) {
+    public record Frame(float fade, String title, float opacity, int background, int ink,StudioAsset image,float imageOpacity,String caption,List<StudioEffect.Sample> effects,StudioMotion.Pose pose,List<StudioText.Span> styles) {
+        public Frame(float fade,String title,float opacity,int background,int ink,StudioAsset image,float imageOpacity,String caption,List<StudioEffect.Sample> effects,StudioMotion.Pose pose){
+            this(fade,title,opacity,background,ink,image,imageOpacity,caption,effects,pose,null);
+        }
         public Frame(float fade,String title,float opacity,int background,int ink,StudioAsset image,float imageOpacity,String caption,List<StudioEffect.Sample> effects){
             this(fade,title,opacity,background,ink,image,imageOpacity,caption,effects,StudioMotion.Pose.STILL);
         }

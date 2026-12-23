@@ -19,14 +19,14 @@ final class StudioTextures {
     private static final Map<String,Batch> batches=new HashMap<>();
     private static final class Part {
         final StudioAsset image;
-        final byte[] bytes;
+        byte[] bytes;
         int offset;
-        Part(StudioAsset image){this.image=image;bytes=new byte[image.size()];}
+        Part(StudioAsset image){this.image=image;}
     }
     private static final class Batch {
         final Map<String,Part> missing;
         final Consumer<Boolean> complete;
-        long expires=ClientStudio.now()+14000;
+        long expires=ClientStudio.now()+idle;
         Batch(Map<String,Part> missing,Consumer<Boolean> complete){
             this.missing=missing;
             this.complete=complete;
@@ -34,14 +34,30 @@ final class StudioTextures {
     }
     private static Set<StudioAsset> pinned=Set.of();
     private static int parts;
+    private static int cacheMiB=256,cacheFiles=512,idle=60000;
+    static long activity;
+    static void policy(JsonObject p){
+        if(!p.has("mediaIdleSeconds"))return;
+        idle=Math.clamp(p.get("mediaIdleSeconds").getAsInt(),30,600)*1000;
+        cacheMiB=Math.clamp(p.get("mediaCacheMiB").getAsInt(),0,512);
+        cacheFiles=Math.clamp(p.get("mediaCacheFiles").getAsInt(),1,2048);
+    }
+    static int timeout(){return idle+5000;}
     static int parts(){return parts;}
     static void reset(){
-        parts=0;StudioSkyShader.reset();
+        parts=0;queue.clear();activity=0;idle=60000;cacheMiB=256;cacheFiles=512;StudioSkyShader.reset();
         batches.clear();pinned=Set.of();
         textures.values().forEach(id->Minecraft.getInstance().getTextureManager().release(id));
         textures.clear();audio.clear();
     }
     static void tick(){
+        while(decoding<2 && !queue.isEmpty()){
+            var job=queue.removeFirst();
+            if(batches.get(job.ticket)!=job.batch)continue;
+            decoding++;
+            try{decode(job.ticket,job.batch,job.part,job.cache);}
+            catch(RejectedExecutionException busy){decoding--;finish(job.ticket,job.batch,false);}
+        }
         for(var ticket:List.copyOf(batches.keySet())){
             var batch=batches.get(ticket);
             if(batch!=null && ClientStudio.now()>batch.expires)finish(ticket,batch,false);
@@ -68,7 +84,7 @@ final class StudioTextures {
     private static StudioCache cache(){
         var mc=Minecraft.getInstance();
         var server=mc.getCurrentServer();
-        return server==null || mc.player==null?null:new StudioCache(mc.gameDirectory.toPath(),server.ip,mc.player.getUUID());
+        return server==null || mc.player==null?null:new StudioCache(mc.gameDirectory.toPath(),server.ip,mc.player.getUUID(),cacheMiB,cacheFiles);
     }
     static void restore(StudioAsset asset,Consumer<Boolean> complete){
         var ticket=UUID.randomUUID().toString();
@@ -83,33 +99,38 @@ final class StudioTextures {
         var batch=batches.get(ticket);
         var cache=cache();
         if(cache==null){need.accept(missing);return;}
-        var files=List.copyOf(batch.missing.values());
+        readNext(ticket,batch,cache,new ArrayDeque<>(batch.missing.values()),new LinkedHashSet<>(),need);
+    }
+    private static void readNext(String ticket,Batch batch,StudioCache cache,Deque<Part> parts,
+                                 Set<String> missing,Consumer<Set<String>> need){
+        if(batches.get(ticket)!=batch)return;
+        if(parts.isEmpty()){
+            if(!missing.isEmpty())need.accept(missing);
+            return;
+        }
+        var part=parts.removeFirst();
         var mc=Minecraft.getInstance();
         try{
-            CompletableFuture.supplyAsync(()->{
-                var hits=new HashMap<String,byte[]>();
-                for(var part:files){
-                    var data=cache.read(part.image);
-                    if(data!=null)hits.put(part.image.hash(),data);
-                }
-                return hits;
-            },Client.NETWORK).whenComplete((hits,error)->mc.execute(()->{
+            CompletableFuture.supplyAsync(()->cache.read(part.image),Client.NETWORK).whenComplete((data,error)->mc.execute(()->{
                 if(batches.get(ticket)!=batch)return;
-                if(error!=null){need.accept(missing);return;}
-                var request=new HashSet<>(missing);
-                request.removeAll(hits.keySet());
-                if(!request.isEmpty())need.accept(request);
-                for(var part:files){
-                    var data=hits.get(part.image.hash());
-                    if(data==null || part.offset!=0)continue;
-                    System.arraycopy(data,0,part.bytes,0,data.length);
-                    part.offset=data.length;
-                    decode(ticket,batch,part,null);
+                batch.expires=ClientStudio.now()+idle;
+                if(error!=null || data==null)missing.add(part.image.hash());
+                else if(part.offset==0){
+                    part.bytes=data;part.offset=data.length;
+                    enqueue(ticket,batch,part,null);
                 }
+                readNext(ticket,batch,cache,parts,missing,need);
             }));
-        }catch(RejectedExecutionException busy){need.accept(missing);}
+        }catch(RejectedExecutionException busy){finish(ticket,batch,false);}
+    }
+    private record Decode(String ticket,Batch batch,Part part,StudioCache cache){}
+    private static final Deque<Decode> queue=new ArrayDeque<>();
+    private static int decoding;
+    private static void enqueue(String ticket,Batch batch,Part part,StudioCache cache){
+        queue.addLast(new Decode(ticket,batch,part,cache));
     }
     private static void finish(String ticket,Batch batch,boolean ok){
+        queue.removeIf(job->job.batch==batch);
         if(batches.remove(ticket,batch))batch.complete.accept(ok);
     }
     static void receive(JsonObject packet){
@@ -118,16 +139,17 @@ final class StudioTextures {
         if(batch==null)return;
         String hash=Json.opt(packet,"hash","");
         var part=batch.missing.get(hash);
-        if(part==null || part.offset==part.bytes.length)return;
+        if(part==null || part.offset==part.image.size())return;
         try{
             if(packet.get("part").getAsInt()!=part.offset/StudioAsset.PART)throw new IllegalArgumentException();
             byte[] data=Base64.getDecoder().decode(Json.str(packet,"data"));
+            if(part.bytes==null)part.bytes=new byte[part.image.size()];
             if(data.length!=Math.min(StudioAsset.PART,part.bytes.length-part.offset))throw new IllegalArgumentException();
             System.arraycopy(data,0,part.bytes,part.offset,data.length);
-            batch.expires=ClientStudio.now()+14000;
-            part.offset+=data.length;parts++;
+            batch.expires=ClientStudio.now()+idle;
+            part.offset+=data.length;parts++;activity=ClientStudio.now();
             if(part.offset<part.bytes.length)return;
-            decode(ticket,batch,part,cache());
+            enqueue(ticket,batch,part,cache());
         }catch(RuntimeException invalid){finish(ticket,batch,false);}
     }
     private static void decode(String ticket,Batch batch,Part part,StudioCache cache){
@@ -141,14 +163,19 @@ final class StudioTextures {
             }
             catch(Exception bad){throw new CompletionException(bad);}
         },Client.NETWORK).whenComplete((pixels,failure)->mc.execute(()->{
+            decoding--;
+            if(batches.get(ticket)==batch)batch.expires=ClientStudio.now()+idle;
             if(batches.get(ticket)!=batch)return;
             try{
                 if(failure!=null)throw new IllegalArgumentException();
                 if(pixels instanceof StudioPackage pack)StudioSkyShader.install(pack,pinned);
                 else if(pixels instanceof StudioPcm pcm){
-                    if(audio.size()>=16){
+                    long bytes=part.image.size();
+                    for(var asset:audio.keySet())bytes+=asset.size();
+                    while(audio.size()>=StudioAsset.MAX_FILES || bytes>StudioAsset.TOTAL_BYTES){
+                        if(audio.containsKey(part.image))break;
                         var old=audio.keySet().stream().filter(key->!pinned.contains(key)).findFirst().orElseThrow();
-                        audio.remove(old);
+                        audio.remove(old);bytes-=old.size();
                     }
                     audio.put(part.image,pcm);
                 }else install(part.image,(int[])pixels);
@@ -165,13 +192,13 @@ final class StudioTextures {
         int pixels=image.width()*image.height();
         for(var item:textures.keySet())pixels+=item.width()*item.height();
         var it=textures.entrySet().iterator();
-        while((pixels>2*StudioAsset.MAX_PIXELS || textures.size()>=16) && it.hasNext()){
+        while((pixels>2*StudioAsset.MAX_PIXELS || textures.size()>=StudioAsset.MAX_FILES) && it.hasNext()){
             var old=it.next();
             if(pinned.contains(old.getKey()))continue;
             Minecraft.getInstance().getTextureManager().release(old.getValue());
             pixels-=old.getKey().width()*old.getKey().height();it.remove();
         }
-        if(pixels>2*StudioAsset.MAX_PIXELS || textures.size()>=16)throw new IllegalStateException();
+        if(pixels>2*StudioAsset.MAX_PIXELS || textures.size()>=StudioAsset.MAX_FILES)throw new IllegalStateException();
         var id=ResourceLocation.fromNamespaceAndPath("rivet","studio/"+image.hash());
         var png=new NativeImage(image.width(),image.height(),false);
         for(int i=0;i<argb.length;i++){

@@ -59,7 +59,7 @@ public final class MenuTransport<O> {
                 iterator.remove(); forget(queued.packet); continue;
             }
             String action = MenuRequestLane.key(queued.packet,pageDeltas);
-            if (now - dispatched.getOrDefault(action, -ACTION_INTERVAL) < ACTION_INTERVAL) continue;
+            if (now - dispatched.getOrDefault(action, -ACTION_INTERVAL) < (action.equals("studioUpload")?100:ACTION_INTERVAL)) continue;
             iterator.remove(); dispatched.put(action, now);
             while (dispatched.size() > CAPACITY) dispatched.remove(dispatched.keySet().iterator().next());
             var packet=queued.packet.deepCopy();

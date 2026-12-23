@@ -1,0 +1,114 @@
+package dev.abros.rivet.client;
+
+import dev.abros.rivet.core.*;
+import java.awt.image.BufferedImage;
+import java.io.*;
+import java.nio.*;
+import java.nio.file.*;
+import java.util.*;
+import javax.imageio.ImageIO;
+import javax.sound.sampled.*;
+import net.minecraft.client.sounds.JOrbisAudioStream;
+
+/** Convert local files on a worker. Only bounded still PNG or canonical PCM crosses the wire. */
+record StudioImport(String name,byte[] bytes,String details) {
+    private static final int LIMIT=16*1024*1024;
+    private static final List<String> formats=List.of("png","jpg","jpeg","webp","wav","ogg");
+    static boolean accepts(String name){return formats.contains(extension(name));}
+    private static String extension(String name){return name.substring(name.lastIndexOf('.')+1).toLowerCase(Locale.ROOT);}
+    static Path choose(String label){
+        try(var stack=org.lwjgl.system.MemoryStack.stackPush()){
+            var patterns=stack.mallocPointer(formats.size()+2);
+            for(String format:formats)patterns.put(stack.UTF8("*."+format));
+            patterns.put(stack.UTF8("*.json")).put(stack.UTF8("*.rivetstudio")).flip();
+            var file=org.lwjgl.util.tinyfd.TinyFileDialogs.tinyfd_openFileDialog(label,null,patterns,"Studio",false);
+            return file==null?null:Path.of(file);
+        }
+    }
+    static StudioImport read(Path path,int kib)throws Exception{
+        if(!Files.isRegularFile(path,LinkOption.NOFOLLOW_LINKS) || Files.size(path)>LIMIT)throw new IOException();
+        String file=path.getFileName().toString(),ext=extension(file);
+        String base=file.substring(0,file.lastIndexOf('.')).strip().replaceAll("[^\\p{L}0-9 _-]","_");
+        if(base.isEmpty() || base.length()>60 || !accepts(file))throw new IOException();
+        byte[] raw;
+        try(var in=Files.newInputStream(path,LinkOption.NOFOLLOW_LINKS)){raw=in.readNBytes(LIMIT+1);}
+        if(raw.length>LIMIT)throw new IOException();
+        int max=Math.min(StudioAsset.MAX_BYTES,kib*1024);
+        if(ext.equals("ogg") || ext.equals("wav"))return sound(base,raw,ext,max);
+        if(ext.equals("png"))raw=dev.abros.rivet.core.skins.PngPixels.pixelsOnly(raw);
+        if(ext.equals("webp")){
+            try(var data=io.github.humbleui.skija.Data.makeFromBytes(raw);
+                var codec=io.github.humbleui.skija.Codec.makeFromData(data)){
+                dimensions(codec.getImageInfo().getWidth(),codec.getImageInfo().getHeight());
+                if(codec.getFrameCount()>1)throw new IOException();
+                try(var image=io.github.humbleui.skija.Image.makeFromEncoded(raw);
+                    var png=image.encodeToData(io.github.humbleui.skija.EncodedImageFormat.PNG)){
+                    raw=png.getBytes();
+                }
+            }catch(LinkageError unavailable){throw new IOException("WebP decoder not available",unavailable);}
+        }
+        try(var stream=new javax.imageio.stream.MemoryCacheImageInputStream(new ByteArrayInputStream(raw))){
+            var reader=ImageIO.getImageReadersByFormatName(ext.startsWith("jp")?"jpeg":"png").next();
+            BufferedImage original;
+            try{
+                reader.setInput(stream,true,true);
+                dimensions(reader.getWidth(0),reader.getHeight(0));
+                original=reader.read(0);
+            }finally{reader.dispose();}
+            int w=original.getWidth(),h=original.getHeight();
+            double scale=Math.min(1,Math.min(2048d/Math.max(w,h),Math.sqrt(2097152d/w/h)));
+            for(int i=0;i<24;i++,scale*=.8){
+                int x=Math.max(1,(int)(w*scale)),y=Math.max(1,(int)(h*scale));
+                var scaled=new BufferedImage(x,y,BufferedImage.TYPE_INT_ARGB);
+                var g=scaled.createGraphics();
+                try{
+                    g.setRenderingHint(java.awt.RenderingHints.KEY_INTERPOLATION,java.awt.RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+                    g.drawImage(original,0,0,x,y,null);
+                }finally{g.dispose();}
+                var out=new ByteArrayOutputStream();
+                ImageIO.write(scaled,"png",out);
+                if(out.size()<=max)return new StudioImport(base+".png",out.toByteArray(),w+"×"+h+" → "+x+"×"+y);
+            }
+        }
+        throw new IOException();
+    }
+    private static void dimensions(int w,int h)throws IOException{
+        if(w<=0 || h<=0 || w>8192 || h>8192 || (long)w*h>16777216)throw new IOException();
+    }
+    private static StudioImport sound(String base,byte[] raw,String ext,int max)throws Exception{
+        AudioFormat f;
+        byte[] samples;
+        if(ext.equals("ogg")){
+            try(var audio=new JOrbisAudioStream(new ByteArrayInputStream(raw))){
+                f=audio.getFormat();
+                ByteBuffer b=audio.read(14*1024*1024);
+                samples=new byte[b.remaining()];b.get(samples);
+            }
+        }else try(var audio=AudioSystem.getAudioInputStream(new ByteArrayInputStream(raw))){
+            var source=audio.getFormat();
+            if(source.getChannels()<1 || source.getChannels()>2 || source.getSampleRate()>96000)throw new IOException();
+            f=new AudioFormat(source.getSampleRate(),16,source.getChannels(),true,false);
+            try(var pcm=AudioSystem.getAudioInputStream(f,audio)){samples=pcm.readNBytes(14*1024*1024);}
+        }
+        int channels=f.getChannels(),rate=(int)f.getSampleRate();
+        if(channels<1 || channels>2 || rate<8000 || rate>96000 || samples.length>=14*1024*1024)throw new IOException();
+        int frames=samples.length/(channels*2);
+        if(frames<rate/10)throw new IOException();
+        int hz=(int)Math.min(Math.min(rate,48000),(long)((max-44)/2)*rate/frames);
+        if(hz<8000)throw new IOException();
+        int count=(int)((long)frames*hz/rate);
+        var src=ByteBuffer.wrap(samples).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer();
+        var out=ByteBuffer.allocate(44+count*2).order(ByteOrder.LITTLE_ENDIAN);
+        out.putInt(0x46464952).putInt(36+count*2).putInt(0x45564157).putInt(0x20746d66).putInt(16)
+            .putShort((short)1).putShort((short)1).putInt(hz).putInt(hz*2).putShort((short)2)
+            .putShort((short)16).putInt(0x61746164).putInt(count*2);
+        int start=0;
+        for(int i=1;i<=count;i++){
+            int end=(int)((long)i*frames/count)*channels,sum=0;
+            for(int j=start;j<end;j++)sum+=src.get(j);
+            out.putShort((short)(sum/(end-start)));start=end;
+        }
+        StudioPcm.sampleRate(out.array());
+        return new StudioImport(base+".wav",out.array(),hz+" Hz · "+StudioDesk.time((int)(count*1000L/hz)));
+    }
+}

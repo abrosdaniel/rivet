@@ -102,7 +102,7 @@ final class StudioSkyShader {
     static void install(StudioPackage pack,Set<StudioAsset> pinned){
         var file=pack.data().asset();
         if(ready(file))return;
-        if(external.size()>=16){
+        if(external.size()>=StudioAsset.MAX_FILES){
             var old=external.keySet().stream().filter(key->!pinned.contains(key)).findFirst().orElseThrow();
             external.remove(old).close();
         }
@@ -124,20 +124,27 @@ final class StudioSkyShader {
     static void draw(Matrix4f matrix,VertexConsumer mesh,StudioEffect.Sample sample,float x,float y,float radius){
         int color=Math.round(255*sample.strength())<<24 | sample.color();
         // UV2 is two signed shorts. Carry milliseconds and whole seconds without float precision loss.
-        int ms=sample.elapsed()%1000;
+        int elapsed=sample.elapsed();
         var loaded=resolve(sample.effect());
         shader=loaded.instance();
         int i=0;
         for(var p:loaded.pack.definition().parameters()){
             var binding=sample.effect().binding();
             double value=binding==null?p.value():binding.value(p,sample.elapsed());
+            // Only Rivet's three built-ins use this time convention. Parameter keys
+            // and uploaded RFX programs keep the author's original local clock.
+            if(sample.period()>0 && sample.effect().type()!=StudioEffect.Type.PACKAGE && p.id().equals("speed") &&
+                (binding==null || binding.keys().stream().noneMatch(key->key.id().equals("speed")))){
+                elapsed=(int)Math.round(sample.shaderSeconds(value)*1000);
+                value=1;
+            }
             var u=shader.safeGetUniform("u"+i++);
             if(p.type().equals("color")){
                 int rgb=(int)value;
                 u.set((rgb>>16)/255f,((rgb>>8)&255)/255f,(rgb&255)/255f);
             }else u.set((float)value);
         }
-        int seconds=sample.elapsed()/1000;
+        int ms=elapsed%1000,seconds=elapsed/1000;
         mesh.addVertex(matrix,x-radius,y-radius,0).setColor(color).setUv(-1,-1).setUv2(ms,seconds);
         mesh.addVertex(matrix,x-radius,y+radius,0).setColor(color).setUv(-1,1).setUv2(ms,seconds);
         mesh.addVertex(matrix,x+radius,y+radius,0).setColor(color).setUv(1,1).setUv2(ms,seconds);

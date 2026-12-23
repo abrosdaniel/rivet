@@ -396,6 +396,27 @@ enabled = false
 
 # Дальность полёта от автора в блоках. 0 — до границы мира.
 cameraDistance = 4096
+# Загрузка PNG и WAV из игры для авторов с правами studio.assets и studio.create.
+mediaUpload = true
+maxFileMiB = 10
+maxProjectMediaMiB = 50
+maxProjectFiles = 64
+maxProjectPixels = 8388608
+maxLibraryFiles = 1000
+maxLibraryMiB = 1024
+# Одновременный импорт, общая память приёма и кэш раздачи в пересчёте на исходные данные.
+maxConcurrentUploads = 16
+uploadBufferMiB = 64
+serverMediaCacheMiB = 64
+serverMediaCacheFiles = 512
+# Бюджет на сервер и на зрителя с учётом Base64. Один блок содержит до 16 КиБ данных.
+mediaBlocksPerTick = 32
+mediaBandwidthKiBps = 4096
+viewerBandwidthKiBps = 1024
+mediaIdleSeconds = 60
+# Кэш на диске клиента для пары сервер и игрок. Ноль МиБ отключает кэш.
+mediaCacheMiB = 256
+mediaCacheFiles = 512
 # Радиус дополнительной области в чанках (0 — только обычная загрузка игрока).
 cameraRadius = 3
 # Общий бюджет отправки чанков Studio за тик для всех зрителей.

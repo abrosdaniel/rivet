@@ -4,6 +4,12 @@ import net.minecraft.network.chat.Component;
 import java.util.function.Consumer;
 /** Shared field initialization; the containing form owns state, validation and submission. */
 final class UiFields {
+ static UiStyledTextBox styled(Font font,int x,int y,int w,int h,Component hint,Component label){
+  return new UiStyledTextBox(font,x,y,w,h,hint,label);
+ }
+ static UiColorSlider colorSlider(int x,int y,int w,Component label,java.util.function.DoubleToIntFunction gradient,java.util.function.DoubleConsumer change){
+  return new UiColorSlider(x,y,w,label,gradient,change);
+ }
  private static final java.util.Map<net.minecraft.client.gui.components.AbstractWidget,String> issues=new java.util.WeakHashMap<>();
  static void issue(net.minecraft.client.gui.components.AbstractWidget widget,String message){if(message==null||message.isBlank()){issues.remove(widget);widget.setTooltip(null);}else{issues.put(widget,message);widget.setTooltip(net.minecraft.client.gui.components.Tooltip.create(Component.literal(widget.getMessage().getString()+": "+message)));}}
  static int outline(net.minecraft.client.gui.components.AbstractWidget widget){return issues.containsKey(widget)?UiPalette.color(0xFFEF7777):widget.isFocused()?UiKit.accent():UiTheme.mix(UiKit.border(),UiKit.muted(),UiTheme.hover(widget)*.35f);}

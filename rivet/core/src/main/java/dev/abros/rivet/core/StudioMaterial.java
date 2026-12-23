@@ -92,7 +92,7 @@ public record StudioMaterial(String name,List<Cue> layers) {
                 }
                 continue;
             }
-            if(!Set.of("kind","text","start","duration","effect","file","mix","keys","command","motion","pad","source").containsAll(layer.keySet()))
+            if(!Set.of("kind","text","styles","start","duration","effect","file","mix","keys","command","motion","pad","source").containsAll(layer.keySet()))
                 throw new IOException("Unexpected field");
             if(layer.has("effect") && layer.getAsJsonObject("effect").has("package")){
                 var effect=layer.getAsJsonObject("effect");

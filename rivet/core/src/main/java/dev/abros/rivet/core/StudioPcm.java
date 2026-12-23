@@ -17,7 +17,7 @@ public final class StudioPcm {
         this.samples=samples;
         var data=ByteBuffer.wrap(samples).order(ByteOrder.LITTLE_ENDIAN);
         for(int i=0;i<samples.length/2;i++){
-            int bucket=i*peaks.length/(samples.length/2);
+            int bucket=(int)((long)i*peaks.length/(samples.length/2));
             peaks[bucket]=Math.max(peaks[bucket],Math.abs((int)data.getShort()));
         }
         maximum=Math.max(1,Arrays.stream(peaks).max().orElse(0));

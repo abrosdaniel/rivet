@@ -2,8 +2,8 @@
 # Manual edits can break the build and are not advised.
 # This file is expected to be part of source control.
 ca.weblite:java-objc-bridge:1.1=compileClasspath,runtimeClasspath
-com.electronwill.night-config:core:3.8.3=compileClasspath,runtimeClasspath
-com.electronwill.night-config:toml:3.8.3=compileClasspath,runtimeClasspath
+com.electronwill.night-config:core:3.8.3=compileClasspath,runtimeClasspath,testRuntimeClasspath
+com.electronwill.night-config:toml:3.8.3=compileClasspath,runtimeClasspath,testRuntimeClasspath
 com.github.oshi:oshi-core:6.4.10=compileClasspath,runtimeClasspath
 com.google.code.findbugs:jsr305:3.0.2=compileClasspath,runtimeClasspath
 com.google.code.gson:gson:2.10.1=compileClasspath,neoFormRuntimeExternalTools,runtimeClasspath,testCompileClasspath,testRuntimeClasspath

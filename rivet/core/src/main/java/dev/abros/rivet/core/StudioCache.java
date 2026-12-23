@@ -10,7 +10,12 @@ import static java.nio.file.LinkOption.NOFOLLOW_LINKS;
 public final class StudioCache {
     private final Path root;
     private final String scope;
-    public StudioCache(Path root,String server,UUID player){
+    private final long limit;
+    private final int entries;
+    public StudioCache(Path root,String server,UUID player){this(root,server,player,256,512);}
+    public StudioCache(Path root,String server,UUID player,int mib,int entries){
+        this.limit=Math.clamp(mib,0,512)*1048576L;
+        this.entries=Math.clamp(entries,1,2048);
         this.root=root;
         scope=Hashes.sha256((server.toLowerCase(Locale.ROOT)+"\n"+player).getBytes(UTF_8));
     }
@@ -25,18 +30,23 @@ public final class StudioCache {
     }
     private Path file(Path dir,StudioAsset asset){return dir.resolve(scope+"-"+asset.hash()+".bin");}
     public byte[] read(StudioAsset asset){
+        if(asset.size()>limit)return null;
         try{
             var path=file(directory(false),asset);
             if(!Files.isRegularFile(path,NOFOLLOW_LINKS))return null;
             try(var in=Files.newInputStream(path,NOFOLLOW_LINKS)){
                 var bytes=in.readNBytes(asset.size()+1);
-                if(bytes.length==asset.size() && asset.hash().equals(Hashes.sha256(bytes)))return bytes;
+                if(bytes.length==asset.size() && asset.hash().equals(Hashes.sha256(bytes))){
+                    try{Files.setAttribute(path,"basic:lastModifiedTime",java.nio.file.attribute.FileTime.fromMillis(System.currentTimeMillis()),NOFOLLOW_LINKS);}
+                    catch(IOException | SecurityException ignored){}
+                    return bytes;
+                }
             }
         }catch(IOException | SecurityException ignored){}
         return null;
     }
     public void save(StudioAsset asset,byte[] bytes){
-        if(bytes.length!=asset.size() || !asset.hash().equals(Hashes.sha256(bytes)))return;
+        if(bytes.length>limit || bytes.length!=asset.size() || !asset.hash().equals(Hashes.sha256(bytes)))return;
         synchronized(StudioCache.class){
             try{
                 var dir=directory(true);
@@ -46,11 +56,21 @@ public final class StudioCache {
                     Files.write(temp,bytes,NOFOLLOW_LINKS);
                     Files.move(temp,target,StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);
                 }finally{Files.deleteIfExists(temp);}
-                // 128 entries of at most 256 KiB across all servers and accounts.
+                // Apply the server preference only to this profile. Keep the global hard cap local.
                 try(var paths=Files.list(dir)){
                     var files=paths.filter(p->p.getFileName().toString().matches("[a-f0-9]{64}-[a-f0-9]{64}\\.bin")
                         && Files.isRegularFile(p,NOFOLLOW_LINKS)).sorted(Comparator.comparingLong(p->p.toFile().lastModified())).toList();
-                    for(int i=0;i<files.size()-128;i++)Files.deleteIfExists(files.get(i));
+                    long used=0,local=0;int count=0,kept=0;
+                    for(int i=files.size()-1;i>=0;i--){
+                        var path=files.get(i);
+                        long size=Files.size(path);
+                        boolean own=path.getFileName().toString().startsWith(scope+"-");
+                        if((own && (local+size>limit || count>=entries)) || used+size>512L*1048576 || kept>=2048){
+                            Files.deleteIfExists(path);continue;
+                        }
+                        if(own){local+=size;count++;}
+                        used+=size;kept++;
+                    }
                 }
             }catch(IOException | SecurityException ignored){}
         }

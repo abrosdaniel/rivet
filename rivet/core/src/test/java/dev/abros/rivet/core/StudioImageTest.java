@@ -23,6 +23,30 @@ class StudioImageTest {
     private Cue clip(StudioAsset image){
         return new Cue(UUID.randomUUID(),Kind.IMAGE,200,1000,"",null,null,null,null,null,image);
     }
+    @Test void serverImportChecksQuotaNameAndContent()throws Exception{
+        var bytes=asset().bytes();
+        StudioAsset.install(root,"Copy.png",bytes,1,2);
+        assertThrows(java.nio.file.FileAlreadyExistsException.class,()->StudioAsset.install(root,"Copy.png",bytes,1,3));
+        assertThrows(IOException.class,()->StudioAsset.install(root,"Third.png",bytes,1,2));
+        assertThrows(IOException.class,()->StudioAsset.install(root,"../Escape.png",bytes,1,3));
+        assertThrows(IOException.class,()->StudioAsset.install(root,"Large.png",new byte[1025],1,3));
+        bytes[40]^=1;
+        assertThrows(IOException.class,()->StudioAsset.install(root,"Invalid.png",bytes,1,3));
+        assertEquals(2,StudioAsset.catalog(root).size());
+        var copy=StudioAsset.load(root,"Copy.png");
+        assertEquals(0x806632ff,copy.asset().decode(copy.bytes())[13]);
+    }
+    @Test void configuredLimitsCanBeRaised()throws Exception{
+        var image=new BufferedImage(410,410,BufferedImage.TYPE_INT_RGB);
+        var random=new java.util.Random(17);
+        for(int x=0;x<410;x++)for(int y=0;y<410;y++)image.setRGB(x,y,random.nextInt());
+        var bytes=new java.io.ByteArrayOutputStream();ImageIO.write(image,"png",bytes);
+        assertThrows(IOException.class,()->StudioAsset.install(root,"Large.png",bytes.toByteArray(),256,128));
+        StudioAsset.install(root,"Large.png",bytes.toByteArray(),1024,256);
+        assertEquals(410,StudioAsset.load(root,"Large.png").asset().width());
+        for(int i=0;i<128;i++)Files.createFile(root.resolve("rivet/studio/media/image"+i+".png"));
+        assertEquals(129,StudioAsset.catalog(root).size());
+    }
     @Test void checkedPixels() throws Exception {
         var data=asset();
         assertEquals(List.of("Панорама.png"),StudioAsset.catalog(root));
@@ -58,7 +82,7 @@ class StudioImageTest {
     }
     @Test void boundManifestMemory(){
         var items=new ArrayList<Cue>();
-        for(int i=0;i<5;i++)items.add(clip(new StudioAsset("x"+i+".png",Hashes.sha256(new byte[]{(byte)i}),100,1024,1024)));
+        for(int i=0;i<17;i++)items.add(clip(new StudioAsset("x"+i+".png",Hashes.sha256(new byte[]{(byte)i}),100,1024,1024)));
         var scene=new Scene(UUID.randomUUID(),"A",2000,false,items);
         assertThrows(IllegalArgumentException.class,()->StudioAsset.manifest(List.of(scene)));
     }

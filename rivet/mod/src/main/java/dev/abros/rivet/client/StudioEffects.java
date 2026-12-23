@@ -13,7 +13,9 @@ import org.joml.Matrix4f;
 final class StudioEffects {
     private final Matrix4f matrix;
     private final VertexConsumer mesh;
-    private final float x,y,r,t,alpha;
+    private final float x,y,r,alpha;
+    private final StudioEffect.Sample sample;
+    private final double t;
     private final int ink,count;
     private final StudioEffect.Shape shape;
 
@@ -39,7 +41,7 @@ final class StudioEffects {
 
     private StudioEffects(Matrix4f matrix,VertexConsumer mesh,StudioEffect.Sample sample,float x,float y,float radius,ParticleStatus density){
         shape=sample.effect().shape();
-        this.x=x;this.y=y;r=radius;t=sample.elapsed()*.001f;alpha=sample.strength();ink=sample.color();
+        this.x=x;this.y=y;r=radius;this.sample=sample;t=sample.radians(1);alpha=sample.strength();ink=sample.color();
         count=switch(density){case ALL->96;case DECREASED->48;case MINIMAL->24;};
         this.matrix=matrix;this.mesh=mesh;
     }
@@ -74,7 +76,7 @@ final class StudioEffects {
     private void render(StudioEffect.Type type){
         if(shape!=null){
             for(int i=0;i<shape.copies();i++){
-                double angle=Math.toRadians(t*shape.speed()+360d*i/shape.copies());
+                double angle=Math.toRadians(sample.cycles(shape.speed()*shape.copies()/360)*360/shape.copies()+360d*i/shape.copies());
                 double c=Math.cos(angle),s=Math.sin(angle),x0=0,y0=0;
                 boolean first=true;
                 for(var point:shape.points()){
@@ -107,7 +109,7 @@ final class StudioEffects {
                     prior=edge;last=half;
                 }
                 for(int i=0;i<count/2;i++){
-                    double phase=(i*.618034+t*.15)%1,v=Math.sin(i*72.3)*.95;
+                    double phase=(i*.618034+sample.cycles(.15))%1,v=Math.sin(i*72.3)*.95;
                     double u=(i%2==0?1:-1)*(.2+.45*phase)+.09*Math.sin(7*v+t);
                     double size=.009*(1-phase);
                     band(u-size,v,u+size,v,0,size,ink,Math.sin(phase*Math.PI));
@@ -116,7 +118,7 @@ final class StudioEffects {
             case AURORA -> {
                 for(int i=0;i<count;i++){
                     double a=i*2d/count-1,b=(i+1)*2d/count-1;
-                    double u=.23*Math.sin(a*5+t*.35),v=.23*Math.sin(b*5+t*.35);
+                    double u=.23*Math.sin(a*5+sample.radians(.35)),v=.23*Math.sin(b*5+sample.radians(.35));
                     int base=(int)(155*alpha*(1-a*a))<<24|0x55ffcb;
                     vertex(a,u,base);vertex(b,v,base);vertex(b,v-.65,0x8855ff);vertex(a,u-.65,0x8855ff);
                 }
@@ -143,21 +145,21 @@ final class StudioEffects {
                 }
             }
             case PULSE -> {
-                double phase=(t*.55)%1;
+                double phase=(sample.cycles(.55))%1;
                 for(int i=0;i<count;i++){
                     double a=i*2*Math.PI/count,b=(i+1)*2*Math.PI/count;
-                    line(Math.cos(a)*phase,Math.sin(a)*phase,Math.cos(b)*phase,Math.sin(b)*phase,.022,ink,1-phase);
+                    line(Math.cos(a)*phase,Math.sin(a)*phase,Math.cos(b)*phase,Math.sin(b)*phase,.022,ink,(1-phase)*Math.min(1,phase*18));
                 }
             }
             case STREAMS -> {
                 int segments=Math.max(16,count/2);
                 for(int arm=0;arm<4;arm++){
                     int tint=switch(arm){case 0->0xff8030;case 1->0x39cfff;case 2->0x7ae46c;default->ink;};
-                    double start=arm*Math.PI*.5+t*.35,px=Math.cos(start),py=Math.sin(start);
+                    double start=arm*Math.PI*.5+sample.radians(.35),px=Math.cos(start),py=Math.sin(start);
                     for(int i=1;i<=segments;i++){
                         double phase=i/(double)segments,angle=start+phase*3.35;
                         double u=Math.cos(angle)*(1-phase),v=Math.sin(angle)*(1-phase);
-                        double weight=.5+.5*Math.cos(phase*14-t*4);
+                        double weight=.5+.5*Math.cos(phase*14-sample.radians(4));
                         double width=.006+.022*Math.sin(phase*Math.PI)+.01*weight;
                         line(px,py,u,v,width*2.7,tint,.22);
                         line(px,py,u,v,width,tint,.95);
@@ -168,7 +170,7 @@ final class StudioEffects {
             }
             case VORTEX,DUST,DEBRIS -> {
                 for(int i=0;i<count;i++){
-                    double phase=(i*.618034+t*.24)%1;
+                    double phase=(i*.618034+sample.cycles(.24))%1;
                     double a=i*2.4+t+phase*5;
                     boolean wind=type==StudioEffect.Type.DUST || type==StudioEffect.Type.DEBRIS;
                     double u=wind?Math.sin(i*63.1)+.09*Math.sin(a):Math.cos(a)*(1-phase);

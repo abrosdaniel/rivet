@@ -5,6 +5,25 @@ import static org.junit.jupiter.api.Assertions.*;
 
 @Tag("postgres")
 class StudioPostgresTest {
+    @Test void activeDeletionRequiresOwnerRevisionAndActiveState()throws Exception{
+        var doc=StudioSequenceTest.sample();
+        var owner=doc.owner();var id=doc.id();
+        try(var db=new PgDatabase(TestDatabase.settings())){
+            var store=new StudioStore(db);
+            store.save(owner,doc);
+            var delete=StudioStore.Action.DELETE_ACTIVE;
+            assertThrows(ConcurrentModificationException.class,()->store.manage(UUID.randomUUID(),id,1,delete));
+            assertThrows(ConcurrentModificationException.class,()->store.manage(owner,id,2,delete));
+            store.manage(owner,id,1,StudioStore.Action.ARCHIVE);
+            assertThrows(ConcurrentModificationException.class,()->store.manage(owner,id,2,delete));
+            store.manage(owner,id,2,StudioStore.Action.RESTORE);
+            assertThrows(ConcurrentModificationException.class,()->store.manage(owner,id,1,delete));
+            store.manage(owner,id,3,delete);
+            assertTrue(store.list(owner,2).isEmpty());
+            assertTrue(store.list(owner,2,true).isEmpty());
+            assertThrows(ConcurrentModificationException.class,()->store.manage(owner,id,3,delete));
+        }
+    }
     @Test void legacyRowsCannotExhaustTheVisibleProjectList()throws Exception{
         var legacy=StudioEffectTest.project();
         var sample=StudioSequenceTest.sample();

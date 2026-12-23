@@ -33,12 +33,17 @@ def test_signal():
     def chunk(tag, data):
         return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data))
 
-    width, height = 480, 270
+    width, height = 480, 1080
     colors = ((225, 228, 223), (255, 202, 71), (56, 206, 214), (64, 158, 105),
               (200, 80, 146), (213, 70, 68), (48, 71, 135), (24, 28, 38))
     rows = bytearray()
+    import random
+    noise = random.Random(42)
     for y in range(height):
         rows.append(0)
+        if y >= 270:
+            rows.extend(noise.randbytes(width * 3))
+            continue
         for x in range(width):
             if y < 180:
                 rows.extend(colors[x // 60])
@@ -265,6 +270,10 @@ def stage(work, env, mode):
     finally:
         for client, _, _ in clients:
             stop(client)
+        # LuckPerms buffers command-tree updates on logout. Keep the server ticking
+        # while its workers can still dispatch to the main thread before shutdown.
+        if clients and server.poll() is None:
+            time.sleep(1.5)
         stop_server(server, path)
 
 

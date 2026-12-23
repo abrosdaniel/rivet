@@ -57,6 +57,7 @@ final class StudioScreen extends Screen implements RivetUiScreen {
                 case "save" -> { StudioProject.decode(draft); q.add("project",draft.deepCopy()); sent=edits; }
                 case "image" -> {
                     q.addProperty("name",fileName);
+                    q.addProperty("largeMedia",true);
                     if(reload!=null)q.addProperty("hash",reload.hash());
                 }
                 case "open" -> q.add("id",draft.get("id"));
@@ -77,7 +78,7 @@ final class StudioScreen extends Screen implements RivetUiScreen {
         } catch(RuntimeException invalid) { status="invalid"; due=Long.MAX_VALUE; return; }
         pending=UUID.randomUUID().toString();
         operation=op;
-        deadline=ClientStudio.now()+(op.equals("play")?20000:15000);
+        deadline=ClientStudio.now()+StudioTextures.timeout();
         q.addProperty("action","studio");
         q.addProperty("op",op);
         q.addProperty("request",pending);
@@ -150,6 +151,8 @@ final class StudioScreen extends Screen implements RivetUiScreen {
                 viewStart=Math.clamp(playhead-span/8,0,baseline.length()-span);
             if(playhead>=baseline.length())stopScrub();
         }
+        if(!pending.isEmpty() && (operation.equals("play") || operation.equals("image")))
+            deadline=Math.max(deadline,StudioTextures.activity+StudioTextures.timeout());
         if(!pending.isEmpty() && now>deadline) {
             pending="";
             status="error";
@@ -403,6 +406,7 @@ final class StudioScreen extends Screen implements RivetUiScreen {
     boolean previewAudio(){return desk!=null && playback>=0 && baseline!=null;}
     Scene previewScene(){return baseline;}
     int previewTime(){return playhead;}
+    boolean listing(){return !pending.isEmpty();}
     boolean mediaMissing(){return "mediaMissing".equals(status);}
     private StudioPlacement placementDrag;
     private Frame placementPreview;
@@ -565,7 +569,7 @@ final class StudioScreen extends Screen implements RivetUiScreen {
         }else{
             y=UiDialog.top(height,228)+30;
             footer=y+136;
-            effectStyles((w-8)/3,half);
+            effectStyles((w-12)/4,half);
         }
         button(x+w-2*actions-4,footer,actions,tr("cancelMix"),this::onClose);
         UiActions.style(button(x+w-actions,footer,actions,tr("applyMix"),()->{
@@ -576,10 +580,11 @@ final class StudioScreen extends Screen implements RivetUiScreen {
             }catch(RuntimeException invalid){status="invalid";}
         }),UiActions.Tone.PRIMARY,"");
     }
-    private void effectStyles(int third,int half){
+    private void effectStyles(int cell,int half){
         for(var type:StudioEffect.Type.values()){
+            if(type==StudioEffect.Type.PACKAGE)continue;
             int i=type.ordinal();
-            UiActions.quiet(button(x+(third+4)*(i%3),y+24*(i/3),third,tr("fx."+type.name()),()->{
+            UiActions.quiet(button(x+(cell+4)*(i%4),y+24*(i/4),cell,tr("fx."+type.name()),()->{
                 fxDraft.addProperty("type",type.name());rebuildWidgets();
             }),type.name().equals(fxDraft.get("type").getAsString()));
         }
@@ -810,7 +815,7 @@ final class StudioScreen extends Screen implements RivetUiScreen {
             }
             if(item.has("image") || item.has("sound")){
                 var image=Json.GSON.fromJson(item.get(item.has("sound")?"sound":"image"),StudioAsset.class);
-                String size=image.audio()?image.rate()+" Hz · "+StudioDesk.time((image.size()-44)*500/image.rate()):image.width()+" × "+image.height();
+                String size=image.audio()?image.rate()+" Hz · "+StudioDesk.time((int)((image.size()-44)*500L/image.rate())):image.width()+" × "+image.height();
                 int top=b;
                 labels.add(()->{
                     Ui.text(graphics,font,UiKit.fit(font,image.name(),n),a,top,UiKit.text(),false);

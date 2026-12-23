@@ -76,6 +76,23 @@ class StudioPackageTest {
         assertArrayEquals(data.bytes(),cache.read(data.asset()));
     }
 
+    @Test void diskQuotaAndChangedContent()throws Exception{
+        var id=UUID.randomUUID();
+        var cache=new StudioCache(root,"example.org",id,1,1);
+        byte[] first=new byte[128],second=new byte[128];second[0]=1;
+        var a=new StudioAsset("test.png",Hashes.sha256(first),128,1,1);
+        var b=new StudioAsset("test.png",Hashes.sha256(second),128,1,1);
+        cache.save(a,first);
+        assertNull(cache.read(b));
+        assertNull(new StudioCache(root,"example.org",id,0,1).read(a));
+        try(var stream=Files.list(root.resolve("rivet/cache/studio-v1"))){
+            Files.setLastModifiedTime(stream.findFirst().orElseThrow(),java.nio.file.attribute.FileTime.fromMillis(1));
+        }
+        cache.save(b,second);
+        assertNull(cache.read(a));
+        assertArrayEquals(second,new StudioCache(root,"example.org",id,1,1).read(b));
+    }
+
     @Test void colorsAreInterpolatedPerChannel(){
         var p=new StudioPackage.Parameter("ink","Ink","color",0,0,0);
         var curve=StudioMotion.Curve.of(StudioMotion.Ease.LINEAR);

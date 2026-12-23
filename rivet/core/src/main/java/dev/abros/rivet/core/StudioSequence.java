@@ -62,7 +62,7 @@ public record StudioSequence(int format,UUID id,UUID owner,long revision,String 
         public Clip { check(cue!=null && (cue.command()==null || audience==null)); }
         public Clip at(int start,int duration,boolean copy){
             return new Clip(new Cue(copy?UUID.randomUUID():cue.id(),cue.kind(),start,duration,cue.text(),cue.group(),
-                cue.locked(),cue.disabled(),cue.keys(),cue.pad(),cue.image(),cue.sound(),cue.mix(),cue.effect(),cue.command(),cue.source(),cue.motion()),audience);
+                cue.locked(),cue.disabled(),cue.keys(),cue.pad(),cue.image(),cue.sound(),cue.mix(),cue.effect(),cue.command(),cue.source(),cue.motion(),cue.styles()),audience);
         }
     }
     public record Track(String name,boolean locked,boolean muted,List<Clip> clips) {
@@ -96,7 +96,7 @@ public record StudioSequence(int format,UUID id,UUID owner,long revision,String 
             check(c.audience==null || organization!=null && organization.groups.containsKey(c.audience));
             check(ids.add(c.cue.id()) && c.cue.start()<=length-c.cue.duration());
         }
-        check(ids.size()<=48);
+        check(ids.size()<=64);
         if(camera!=null)check(camera.minimumLength()<=length);
     }
     /** Return the same document for an invalid drop. Adjacent anchors never overwrite one another. */
@@ -145,7 +145,7 @@ public record StudioSequence(int format,UUID id,UUID owner,long revision,String 
         var q=clip.cue;
         var source=new Source(Math.toIntExact(q.sourceTime(start)),q.sourceLength());
         return new Clip(new Cue(id,q.kind(),start,duration,q.text(),q.group(),q.locked(),q.disabled(),q.keys(),
-            q.pad(),q.image(),q.sound(),q.mix(),q.effect(),null,source,q.motion()),clip.audience);
+            q.pad(),q.image(),q.sound(),q.mix(),q.effect(),null,source,q.motion(),q.styles()),clip.audience);
     }
     public record Snap(int delta,int guide){}
     public Snap snap(Cue cue,StudioTimeline.Grip grip,int delta,int cursor,int tolerance){

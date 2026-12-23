@@ -48,7 +48,21 @@ public record StudioEffect(Type type,int size,StudioPoint anchor,StudioCast.Role
         if(size<5 || size>150)throw new IllegalArgumentException("Invalid effect size");
     }
 
-    public record Sample(StudioEffect effect,int elapsed,float strength,int color,StudioMotion.Pose pose) {
+    public record Sample(StudioEffect effect,int elapsed,float strength,int color,StudioMotion.Pose pose,int period) {
+        public Sample(StudioEffect effect,int elapsed,float strength,int color,StudioMotion.Pose pose){
+            this(effect,elapsed,strength,color,pose,0);
+        }
+        // Whole turns per visible clip. The phase stays in source coordinates after a cut.
+        public double cycles(double hz){
+            if(period<=0 || hz==0)return elapsed*.001*hz;
+            long turns=Math.max(1,Math.round(Math.abs(hz)*period*.001));
+            return Math.copySign((elapsed%period*turns%period)/(double)period,hz);
+        }
+        public double radians(double rate){return cycles(rate/(2*Math.PI))*2*Math.PI;}
+        public double shaderSeconds(double speed){
+            double seconds=effect.type()==Type.PULSE?2:8;
+            return cycles(speed/seconds)*seconds;
+        }
         public Sample(StudioEffect effect,int elapsed,float strength,int color){
             this(effect,elapsed,strength,color,StudioMotion.Pose.STILL);
         }

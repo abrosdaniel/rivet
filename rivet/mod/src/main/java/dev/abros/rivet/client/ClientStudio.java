@@ -51,7 +51,12 @@ final class ClientStudio {
         editor.returnTo(parent);
         Minecraft.getInstance().setScreen(editor);
     }
-    static void reset() { StudioReadiness.reset();readiness=loading="";StudioAudio.stop();StudioTextures.reset();epoch=-1; commands=stage=nextStage=outside="";action=null; director=false; audience=0; state=null; editor=null;bench=null; }
+    static StudioWorkbench visibleWorkbench(){
+        Screen screen=Minecraft.getInstance().screen;
+        for(int i=0;i<32 && screen instanceof UiParentScreen child;i++)screen=child.parentScreen();
+        return screen instanceof StudioWorkbench workbench?workbench:null;
+    }
+    static void reset() { if(bench!=null)bench.updateMonitor(false);StudioReadiness.reset();readiness=loading="";StudioAudio.stop();StudioTextures.reset();epoch=-1; commands=stage=nextStage=outside="";action=null; director=false; audience=0; state=null; editor=null;bench=null; }
     static long now() { return System.nanoTime()/1_000_000; }
     static StudioRun.Snapshot active() {
         if(state==null || now()-received>2500) return null;
@@ -109,9 +114,12 @@ final class ClientStudio {
     }
     static void install() {
         NeoForge.EVENT_BUS.addListener(StudioWorldEffects::draw);
+        NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.client.event.ClientTickEvent.Pre e)->{
+            if(bench!=null)bench.updateMonitor(visibleWorkbench()==bench);
+        });
         NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.client.event.ClientTickEvent.Post e)->{StudioTextures.tick();StudioAudio.tick();});
         NeoForge.EVENT_BUS.addListener((RenderGuiEvent.Pre event)->{
-            if(Minecraft.getInstance().screen instanceof StudioWorkbench || Minecraft.getInstance().screen instanceof StudioScreen screen && screen.editingWorld()){event.setCanceled(true);return;}
+            if(visibleWorkbench()!=null || Minecraft.getInstance().screen instanceof StudioScreen screen && screen.editingWorld()){event.setCanceled(true);return;}
             if(!imageOnScreen() && StudioCamera.current(Minecraft.getInstance().gameRenderer.getMainCamera())==null)return;
             event.setCanceled(true);
             var snapshot=active();

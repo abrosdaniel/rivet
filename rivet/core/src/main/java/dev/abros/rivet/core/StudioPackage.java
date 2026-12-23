@@ -65,7 +65,7 @@ public record StudioPackage(Definition definition,String program,StudioAsset.Dat
         var code=read(source,"effect.rfx",8192);
         var def=parse(UTF_8.newDecoder().decode(ByteBuffer.wrap(meta)).toString());
         if(!id.equals(def.id))throw new IOException("Folder and id differ");
-        byte[] png=def.texture==null?new byte[0]:PngPixels.pixelsOnly(read(source,def.texture,StudioAsset.MAX_BYTES));
+        byte[] png=def.texture==null?new byte[0]:PngPixels.pixelsOnly(read(source,def.texture,256*1024));
         var bytes=ByteBuffer.allocate(8+meta.length+code.length+png.length).putInt(meta.length).putInt(code.length)
             .put(meta).put(code).put(png).array();
         var asset=new StudioAsset(new Entry(id,def.name).file(),Hashes.sha256(bytes),bytes.length,0,0);

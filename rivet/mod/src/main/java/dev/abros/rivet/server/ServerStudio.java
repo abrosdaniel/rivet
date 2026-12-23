@@ -21,7 +21,7 @@ final class ServerStudio {
     private static long now() { return System.nanoTime()/1_000_000; }
 
     static void start() { store=new StudioStore(ServerDatabase.get()); }
-    static void stop() { StudioTerrain.clear(true);clear(); store=null; }
+    static void stop() { StudioImages.clear();StudioUploads.clear();StudioTerrain.clear(true);clear(); store=null; }
     private static void clear() { StudioTerrain.clear(false);show=null; holdUntil=0; director=null; cast=null; actions=null; preparing=liveMedia=null; cameras=images=false; epoch++; }
     static boolean can(ServerPlayer p,String right) {
         return store!=null && ServerFeatures.currentPlayer(p) && ServerIntegration.supports(p,"studio")
@@ -58,9 +58,11 @@ final class ServerStudio {
                 return 1;
             })));
     }
+    static boolean serving(StudioPreparation source){return source==preparing || source==liveMedia;}
     static void install() {
         NeoForge.EVENT_BUS.addListener((ServerTickEvent.Post e)->{
             StudioTerrain.tick(e.getServer().getTickCount());
+            StudioImages.tick(now());
             if(preparing!=null){prepareTick();return;}
             if(show==null) return;
             if(holdUntil!=0){
@@ -83,7 +85,7 @@ final class ServerStudio {
             if((!continuous || ServerFeatures.currentPlayer(director)) && (!can(director,cast.group()?"direct":"preview")
                 || cameras && !can(director,"cameras") || images && !assets(director) || !director.isAlive()
                 || actions!=null && !actions.valid(director))){reset();return;}
-            if(liveMedia!=null)liveMedia.pump(now());
+
             show.advance(now());
             if(show.waiting()!=null && e.getServer().getTickCount()%5==0 && satisfied(show.waiting()))show.release(now());
             if(actions!=null)actions.drain(show,director);
@@ -176,11 +178,12 @@ final class ServerStudio {
             for(var p:pending.participants.values())if(!pending.cast.controlsBody(p.getUUID()))
                 StudioTerrain.prepare(p,scene.camera(),scene.length(),pending.position,pending.participants.size());
         }
-        pending.pump(now());
+
         if(pending.warm){
             int ready=pending.ready.size();
             int progress=Objects.hash(ready,pending.materials());
-            if(progress!=pending.reported){
+            if(progress!=pending.reported || now()-pending.lastReport>=5000){
+                pending.lastReport=now();
                 pending.reported=progress;
                 pending.reply.addProperty("materials",pending.materials());
                 var waiting=pending.participants.entrySet().stream().filter(e->!pending.ready.contains(e.getKey()))
@@ -361,6 +364,12 @@ final class ServerStudio {
             });
             return;
         }
+        if(op.equals("uploadMedia")){
+            if(!sequence || !assets(p) || !can(p,"create") || !ServerIntegration.supports(p,"studio-upload"))
+                throw new SecurityException();
+            StudioUploads.accept(p,q,reply,()->store==runtime && assets(p) && can(p,"create") && !p.hasDisconnected());
+            return;
+        }
         if(op.equals("installMaterial")){
             if(!sequence || !assets(p) || !can(p,"create"))throw new SecurityException();
             var server=p.server;
@@ -386,7 +395,16 @@ final class ServerStudio {
                 boolean commands=false;
                 try{
                     if(op.equals("materials")){
-                        reply.add("files",Json.GSON.toJsonTree(StudioMaterial.files(root)));
+                        var files=StudioMaterial.files(root);
+                        reply.add("files",Json.GSON.toJsonTree(files));
+                        var labels=new JsonObject();
+                        for(var file:files){
+                            try{
+                                String name=Json.str(StudioMaterial.source(root.resolve("rivet/studio/materials").resolve(file)),"name");
+                                if(!name.isBlank() && name.length()<=48)labels.addProperty(file,name);
+                            }catch(Exception invalid){ /* Keep invalid files visible for diagnosis. */ }
+                        }
+                        reply.add("labels",labels);
                         reply.add("packages",Json.GSON.toJsonTree(StudioPackage.catalog(root)));
                     }
                     else{
@@ -446,6 +464,8 @@ final class ServerStudio {
             return;
         }
         boolean manage=Set.of("archive","restore","delete").contains(op);
+        boolean activeDelete=op.equals("delete") && q.has("activeProject") && q.get("activeProject").getAsBoolean();
+        if(activeDelete && !ServerIntegration.supports(p,"studio-delete"))throw new SecurityException();
         boolean archived=op.equals("list") && q.has("archived") && q.get("archived").getAsBoolean();
         if((manage || archived) && (!sequence || !ServerIntegration.supports(p,"studio-archive")))throw new SecurityException();
         var edit=sequence && op.equals("save")?StudioSequence.decode(q.getAsJsonObject("project")):null;
@@ -471,6 +491,7 @@ final class ServerStudio {
         if(draft!=null && (!StudioPreparation.supportsProject(p,draft) || draft.hasSound() && !ServerIntegration.supports(p,"studio-audio")) || needsImages && !assets(p) || !can(p,right) || needsCamera && !can(p,"cameras")) throw new SecurityException();
         var server=p.server;
         var mediaRoot=server.getServerDirectory();
+        var mediaSettings=ServerDatabase.settings();
         boolean mayShowImages=assets(p);
         long expected=epoch;
         ServerDataRuntime.workers().execute(draft==null && !manage?ServerWorkQueues.Lane.READ:ServerWorkQueues.Lane.WRITE,()->{
@@ -480,14 +501,17 @@ final class ServerStudio {
                 if(manage){
                     if(!server.submit(()->runtime==store && can(p,right)).get(2,TimeUnit.SECONDS))throw new SecurityException();
                     runtime.manage(owner,UUID.fromString(Json.str(q,"id")),q.get("revision").getAsLong(),
-                        StudioStore.Action.valueOf(op.toUpperCase(Locale.ROOT)));
+                        activeDelete?StudioStore.Action.DELETE_ACTIVE:StudioStore.Action.valueOf(op.toUpperCase(Locale.ROOT)));
                     document=null;loaded=null;
                 }else if(draft!=null) {
                     if(!server.submit(()->runtime==store && can(p,right) && (!needsCamera || can(p,"cameras")) && (!needsImages || assets(p)) && (!needsActor || can(p,"execute")) && (!needsCommands || canExecute(p))).get(2,TimeUnit.SECONDS)) throw new SecurityException();
+                    var limit=StudioImages.limit(draft,mediaSettings);
+                    if(!limit.isEmpty()){reply.addProperty("reason",limit);throw new IllegalArgumentException();}
                     document=sequence?runtime.save(owner,edit):null;
                     loaded=sequence?document.playback():runtime.save(owner,draft);
                 } else if(op.equals("list")) {
                     reply.add("list",Json.GSON.toJsonTree(runtime.list(owner,sequence?2:1,archived)));
+                    if(sequence && !archived)reply.addProperty("hasArchive",!runtime.list(owner,2,true).isEmpty());
                     document=null;loaded=null;
                 } else {
                     var id=UUID.fromString(Json.str(q,"id"));
@@ -496,6 +520,10 @@ final class ServerStudio {
                 }
                 if(loaded!=null && !starting && !op.equals("apply"))reply.add("project",sequence?document.storage():loaded.json());
                 StudioImages media;
+                if((starting || op.equals("apply")) && loaded.hasMedia()){
+                    var limit=StudioImages.limit(loaded,mediaSettings);
+                    if(!limit.isEmpty()){reply.addProperty("reason",limit);throw new IllegalArgumentException();}
+                }
                 if(starting && loaded.hasMedia()){
                     if(!mayShowImages)throw new SecurityException();
                     int index=q.get("index").getAsInt();

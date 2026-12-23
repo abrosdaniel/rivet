@@ -9,6 +9,7 @@ import net.neoforged.neoforge.common.NeoForge;
 
 public final class StudioCamera {
     private StudioCamera() {}
+    public interface View { boolean rivet$studioView(); }
     static void install() {
         dev.abros.rivet.network.StudioTerrainWire.receive=StudioTerrainClient::receive;
         NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.client.event.ClientTickEvent.Post e)->StudioTerrainClient.tick());
@@ -43,6 +44,12 @@ public final class StudioCamera {
         if(Minecraft.getInstance().screen instanceof StudioFlight flight &&
             camera==Minecraft.getInstance().gameRenderer.getMainCamera())return flight.pose();
         var state=ClientStudio.active();
+        var client=Minecraft.getInstance();
+        var bench=ClientStudio.visibleWorkbench();
+        if(bench!=null && camera==client.gameRenderer.getMainCamera() && state==null){
+            var pose=bench.monitorPose();
+            return pose!=null && StudioTerrainClient.loaded(pose.x(),pose.z())?pose:null;
+        }
         if(state==null || state.scene().camera()==null || state.phase()==StudioRun.Phase.WAITING)return null;
         var path=state.scene().camera();
         var mc=Minecraft.getInstance();

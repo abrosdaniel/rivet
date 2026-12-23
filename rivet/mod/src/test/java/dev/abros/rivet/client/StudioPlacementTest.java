@@ -28,6 +28,21 @@ class StudioPlacementTest {
         assertEquals(origin,scaled.anchor());
     }
 
+    @Test void worldDragEditsTheSelectedTimeOnly(){
+        var anchor=new StudioPoint("minecraft:overworld",10,72,-8);
+        var fx=new StudioEffect(StudioEffect.Type.RIFT,80,anchor);
+        var drag=new StudioPlacement(300,150,anchor,new StudioPlacement.Axis(1,0,0),new StudioPlacement.Axis(0,1,0),.125);
+        var moved=drag.drag(fx,316,142,StudioPlacement.Tool.MOVE,StudioPlacement.Constraint.FREE);
+        var m=dev.abros.rivet.core.StudioMotion.initial(1000,true).position(0,0,0).position(500,3,7);
+        var next=StudioPlacement.animate(m,500,fx,moved);
+        assertEquals(4,next.keys().size());
+        assertEquals(0,next.pose(0,1000).x());
+        assertEquals(5,next.pose(500,1000).x());
+        assertEquals(8,next.pose(500,1000).y());
+        assertEquals(anchor,fx.anchor());
+        assertEquals(m,StudioPlacement.animate(m,500,fx,fx));
+    }
+
     @Test void scaleBothAxesAndKeepAngles(){
         var base=new StudioEffect.Transform(12,6,40,15,175);
         var max=StudioPlacement.adjust(base,1000,false);

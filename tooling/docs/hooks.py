@@ -100,6 +100,8 @@ def on_files(files, config):
         "LICENSE": (ROOT / "LICENSE").read_bytes(),
         "openapi.json": schema, "llms.txt": public["llms.txt"], "llms-full.txt": public["llms-full.txt"],
     }
+    contents["examples/Star.json"] = (DOCS / "server/examples/Star.json").read_bytes()
+
     for name in ("StudioGate.java", "status.mjs", "check-status.mjs", "rift.rivetstudio"):
         contents["examples/" + name] = (DOCS / "agents/examples" / name).read_bytes()
     for name in ("effect.rfx", "material.json"):

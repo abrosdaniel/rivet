@@ -152,7 +152,7 @@ final class WorldMapScreen extends Screen implements RivetUiScreen {
         if(canTeleport(marker.dimension()))rows.add(new UiContextPopup.Item(Client.tr("map.teleportMarker"),()->teleport(marker),false));
         rows.add(new UiContextPopup.Item(Client.tr("map.copy"),()->minecraft.keyboardHandler.setClipboard(marker.x()+" "+marker.y()+" "+marker.z()),false));
         rows.add(new UiContextPopup.Item(Client.tr("map.delete"),()->delete(marker),true));
-        minecraft.setScreen(new UiContextPopup(this,Math.clamp(x,8,width-8),Math.clamp(y,8,height-8),rows).validWhile(()->WorldMapClient.markers().stream().anyMatch(m->m.id().equals(marker.id()))));
+        minecraft.setScreen(new UiContextPopup(this,Math.clamp(x,8,Math.max(8,width-8)),Math.clamp(y,8,Math.max(8,height-8)),rows).validWhile(()->WorldMapClient.markers().stream().anyMatch(m->m.id().equals(marker.id()))));
     }
     private void context(double x,double y){
         canvasPressed=false;dragged=false;lastClick=0;

@@ -4,7 +4,7 @@ import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.MultiLineEditBox;
 import net.minecraft.network.chat.Component;
 /** Theme-aware scroll decorations for Rivet fields only; editing and input remain vanilla. */
-final class UiMultiLineEditBox extends MultiLineEditBox {
+class UiMultiLineEditBox extends MultiLineEditBox {
  private final Font font;private final Component placeholder;private int limit=-1;private long focusAt;private boolean dragging;private double dragOffset;
  UiMultiLineEditBox(Font font,int x,int y,int w,int h,Component placeholder,Component title){super(font,x,y,Math.max(1,w-8),h,placeholder,title);setWidth(w);this.font=font;this.placeholder=placeholder;}
  // The supplied width owns both text and scrollbar; native text keeps its own inner gutter.

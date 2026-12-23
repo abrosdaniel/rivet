@@ -34,6 +34,8 @@ final class StudioBrowser {
             path=i<0?"":path.substring(0,i);
         }
     }
+    final Map<String,String> tags=new HashMap<>();
+    private boolean tagged(Item item){return matches(tags.getOrDefault(item.id,""));}
     private boolean matches(String name){return name.toLowerCase(Locale.ROOT).contains(query.strip().toLowerCase(Locale.ROOT));}
     List<Row> rows(Organization org){
         var rows=new ArrayList<Row>();
@@ -41,7 +43,7 @@ final class StudioBrowser {
             String path=entry.getKey();
             int slash=path.lastIndexOf('/');
             if(query.isBlank() && slash>=0 && !visible(path.substring(0,slash)))continue;
-            var items=entry.getValue().stream().map(byId::get).filter(Objects::nonNull).toList();
+            var items=entry.getValue().stream().map(id->byId.getOrDefault(id,new Item(id,Client.text("studio.missingRef")+" "+id,UiIcons.FOLDER,null))).toList();
             append(rows,"/"+path,path.substring(slash+1),path.split("/").length-1,items);
         }
         types.forEach((type,items)->append(rows,type,Client.text("studio."+type),0,items));
@@ -57,12 +59,20 @@ final class StudioBrowser {
         }
         return rows;
     }
+    List<Row> subset(Collection<String> ids){
+        var rows=new ArrayList<Row>();
+        for(var id:ids){
+            var item=byId.get(id);
+            if(item!=null && (matches(item.name)||matches(id)||tagged(item)))rows.add(new Row("",item.name,0,item,0,false));
+        }
+        return rows;
+    }
     private boolean visible(String path){
         int slash=path.lastIndexOf('/');
         return expanded.contains("/"+path) && (slash<0 || visible(path.substring(0,slash)));
     }
     private void append(List<Row> rows,String path,String name,int depth,List<Item> items){
-        var filtered=matches(name)?items:items.stream().filter(item->matches(item.name)||matches(item.id)).toList();
+        var filtered=matches(name)?items:items.stream().filter(item->matches(item.name)||matches(item.id)||tagged(item)).toList();
         if(filtered.isEmpty() && !matches(name))return;
         boolean open=!query.isBlank() || expanded.contains(path);
         rows.add(new Row(path,name,depth,null,filtered.size(),open));

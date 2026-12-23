@@ -14,7 +14,8 @@
   клиента, разрешения игрока и включённые серверные функции.
 - Ивент — server/studio.md, agents/studio-format.md, examples/rift.rivetstudio.
   Создай копию, проверь время, остановки, видимость и материалы. Для своего эффекта см.
-  server/studio-materials.md и examples/eclipse/. Не вставляй игровые команды без запроса.
+  server/studio-materials.md и examples/eclipse/. Рисунок examples/Star.json — серверная композиция.
+  Проверь стык LOOP на двух оборотах и положение ключей после обрезки. Не вставляй игровые команды без запроса.
   Старый ресурс REST /events не управляет показами Studio.
 - Сайт или бот — api/quickstart.md, openapi.json, api/rest-auth.md, api/rest-requests.md.
   Проверь apiVersion, capabilities и права операции. Устаревший путь в схеме не означает доступ.

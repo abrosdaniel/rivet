@@ -80,12 +80,36 @@ public record StudioMotion(Edge in,Edge out,Pause pause,List<Key> keys){
     public StudioMotion edge(boolean exit,Edge value){
         return new StudioMotion(exit?in:value,exit?value:out,pause,keys);
     }
+    /** A title position created in the monitor is one timeline handle, with two independent curves. */
+    public boolean movesWith(Key selected,Key candidate,boolean pairPosition){
+        return selected.equals(candidate) || pairPosition && candidate.ms==selected.ms
+            && (selected.channel==Channel.X || selected.channel==Channel.Y)
+            && (candidate.channel==Channel.X || candidate.channel==Channel.Y);
+    }
+    public StudioMotion move(Key selected,int destination,boolean pairPosition){
+        if(!keys.contains(selected))throw new IllegalArgumentException("Unknown key");
+        if(destination==selected.ms)return this;
+        var changed=new ArrayList<Key>();
+        for(var k:keys)changed.add(movesWith(selected,k,pairPosition)?new Key(k.channel,destination,k.value,k.curve):k);
+        changed.sort(Comparator.comparingInt(Key::ms));
+        return new StudioMotion(in,out,pause,changed);
+    }
     public StudioMotion key(Key prior,Key next){
         var changed=new ArrayList<>(keys);
         if(prior!=null)changed.remove(prior);
         if(next!=null)changed.add(next);
         changed.sort(Comparator.comparingInt(Key::ms));
         return new StudioMotion(in,out,pause,changed);
+    }
+    /** Replace the two position channels atomically at source time, keeping each easing curve. */
+    public StudioMotion position(int ms,double x,double y){
+        var result=this;
+        for(var axis:List.of(Channel.X,Channel.Y)){
+            var prior=keys.stream().filter(k->k.channel==axis && k.ms==ms).findFirst().orElse(null);
+            result=result.key(prior,new Key(axis,ms,axis==Channel.X?x:y,
+                prior==null?Curve.of(Ease.BOTH):prior.curve));
+        }
+        return result;
     }
     public double value(Channel channel,long ms){
         Key a=null,b=null;

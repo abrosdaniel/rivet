@@ -1,6 +1,8 @@
 package dev.abros.rivet.client;
 
 import dev.abros.rivet.core.StudioEffect;
+import dev.abros.rivet.core.StudioMotion;
+import dev.abros.rivet.core.StudioMotion.Channel;
 import dev.abros.rivet.core.StudioPoint;
 
 /** Temporary edits in a camera-parallel plane. The camera itself never moves. */
@@ -44,6 +46,29 @@ record StudioPlacement(double x,double y,StudioPoint origin,Axis right,Axis up,d
             t=new StudioEffect.Transform(w,h,t.yaw(),t.pitch(),t.roll());
         }else t=adjust(t,(dx+dy)/10,false);
         return new StudioEffect(fx.type(),fx.size(),point,fx.audience(),tool==Tool.MOVE?fx.transform():t,fx.shape(),fx.binding());
+    }
+
+    /** Convert a gizmo gesture into offsets relative to the unchanged world anchor. */
+    static StudioMotion animate(StudioMotion original,int ms,StudioEffect before,StudioEffect after){
+        var a=before.anchor();var b=after.anchor();
+        var t=before.placement();var u=after.placement();
+        var result=original;
+        result=adjustKey(result,Channel.X,ms,b.x()-a.x());
+        result=adjustKey(result,Channel.Y,ms,b.y()-a.y());
+        result=adjustKey(result,Channel.Z,ms,b.z()-a.z());
+        result=adjustKey(result,Channel.ANGLE,ms,Math.IEEEremainder(u.roll()-t.roll(),360));
+        result=adjustKey(result,Channel.YAW,ms,Math.IEEEremainder(u.yaw()-t.yaw(),360));
+        result=adjustKey(result,Channel.PITCH,ms,Math.IEEEremainder(u.pitch()-t.pitch(),360));
+        double w=u.width()/t.width(),h=u.height()/t.height();
+        if(Math.abs(w-h)<.00001)return adjustKey(result,Channel.SCALE,ms,(w-1)*result.value(Channel.SCALE,ms));
+        result=adjustKey(result,Channel.WIDTH,ms,(w-1)*result.value(Channel.WIDTH,ms));
+        return adjustKey(result,Channel.HEIGHT,ms,(h-1)*result.value(Channel.HEIGHT,ms));
+    }
+    private static StudioMotion adjustKey(StudioMotion m,Channel channel,int ms,double delta){
+        if(Math.abs(delta)<.000001)return m;
+        var prior=m.keys().stream().filter(k->k.channel()==channel && k.ms()==ms).findFirst().orElse(null);
+        var curve=prior==null?StudioMotion.Curve.of(StudioMotion.Ease.BOTH):prior.curve();
+        return m.key(prior,new StudioMotion.Key(channel,ms,m.value(channel,ms)+delta,curve));
     }
 
     static StudioEffect.Transform adjust(StudioEffect.Transform before,double steps,boolean rotate){

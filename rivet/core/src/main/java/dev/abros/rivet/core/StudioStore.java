@@ -53,13 +53,13 @@ public record StudioStore(PgDatabase db) {
         write(owner,next.id(),next.name(),draft.revision(),next.format(),next.storage());
         return next;
     }
-    public enum Action { ARCHIVE, RESTORE, DELETE }
+    public enum Action { ARCHIVE, RESTORE, DELETE, DELETE_ACTIVE }
 
     /** Serialize quota checks with creates. A stale confirmation cannot affect a later revision. */
     public void manage(UUID owner,UUID id,long revision,Action action)throws Exception{
         db.transaction(()->{
             db.lock("studio:"+owner);
-            boolean archived=action!=Action.ARCHIVE;
+            boolean archived=action==Action.DELETE || action==Action.RESTORE;
             String where=" WHERE owner=? AND id=? AND revision=? AND archived=? AND body::jsonb->>'format'='2'";
             StudioSequence project;
             try(var q=db.connection().prepareStatement("SELECT body FROM studio_projects"+where+" FOR UPDATE")){
@@ -69,7 +69,7 @@ public record StudioStore(PgDatabase db) {
                     project=StudioSequence.decode(Json.parse(rows.getString(1),7400));
                 }
             }
-            boolean delete=action==Action.DELETE;
+            boolean delete=action==Action.DELETE || action==Action.DELETE_ACTIVE;
             if(!delete && list(owner,2,!archived).size()>=32)throw new ProjectLimit();
             String sql=delete?"DELETE FROM studio_projects":"UPDATE studio_projects SET archived=?,revision=?,body=?";
             try(var q=db.connection().prepareStatement(sql+where)){

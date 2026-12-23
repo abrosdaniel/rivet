@@ -32,6 +32,25 @@ final class StudioFrame {
         }finally{g.disableScissor();}
     }
 
+    static net.minecraft.network.chat.Style style(dev.abros.rivet.core.StudioText.Style s){
+        var style=net.minecraft.network.chat.Style.EMPTY.withBold(s.bold()).withItalic(s.italic())
+            .withUnderlined(s.underline()).withStrikethrough(s.strike());
+        return s.color()==null?style:style.withColor(s.color());
+    }
+    static Component title(dev.abros.rivet.core.StudioText value){
+        var result=Component.empty();
+        int start=0;
+        for(var span:value.spans()){
+            if(start<span.from())result.append(Component.literal(value.text().substring(start,span.from())));
+            var s=span.style();
+            var style=style(s);
+            result.append(Component.literal(value.text().substring(span.from(),span.to())).setStyle(style));
+            start=span.to();
+        }
+        if(start<value.text().length())result.append(Component.literal(value.text().substring(start)));
+        return result;
+    }
+
     static void draw(GuiGraphics g,StudioProject.Frame frame,int x,int y,int width,int height){
         if(width<=0 || height<=0)return;
         if(frame.image()!=null)StudioTextures.draw(g,frame.image(),frame.imageOpacity(),x,y,width,height);
@@ -54,7 +73,7 @@ final class StudioFrame {
         }
         if(frame.opacity()<=.02f)return;
 
-        var title=Component.literal(frame.title());
+        var title=title(new dev.abros.rivet.core.StudioText(frame.title(),frame.styles()));
         int scale=width>=290?2:1;
         int lineHeight=font.lineHeight+3;
         var lines=font.split(title,width/scale-12);

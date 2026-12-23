@@ -6,6 +6,32 @@ import static org.junit.jupiter.api.Assertions.*;
 import static dev.abros.rivet.core.StudioProject.*;
 
 class StudioEffectTest {
+    @Test void effectOrbitsCloseAtTheCutWithoutRetimingKeys(){
+        var edge=StudioMotion.initial(9000,true).in();
+        var motion=new StudioMotion(edge,edge,StudioMotion.Pause.LOOP,List.of());
+        for(var type:List.of(StudioEffect.Type.RIFT,StudioEffect.Type.AURORA,StudioEffect.Type.PULSE)){
+            var cue=new Cue(UUID.randomUUID(),Kind.EFFECT,100,3377,"",null,null,null,null,null,null,null,null,
+                new StudioEffect(type,70,null),null,new Source(675,9000),motion);
+            var scene=new Scene(UUID.randomUUID(),"Loop",5000,false,List.of(cue));
+            var first=scene.frame(100).effect();
+            assertEquals(675,first.elapsed());
+            assertEquals(3377,first.period());
+            var last=scene.frame(500,0,0,2976).effect();
+            assertEquals(4051,last.elapsed());
+            assertEquals(first,scene.layers(500,0,0,2977).getFirst().effect());
+            var end=new StudioEffect.Sample(first.effect(),4052,1,first.color(),first.pose(),3377);
+            for(double speed:new double[]{0,.35,1,1.7,4}){
+                assertEquals(first.shaderSeconds(speed),end.shaderSeconds(speed));
+                assertEquals(first.radians(speed),end.radians(speed));
+                assertEquals(first.cycles(-speed),end.cycles(-speed));
+            }
+            assertNotEquals(first.shaderSeconds(1),scene.frame(600).effect().shaderSeconds(1));
+            assertEquals(first.shaderSeconds(1)-scene.frame(3476).effect().shaderSeconds(1),
+                scene.frame(101).effect().shaderSeconds(1)-first.shaderSeconds(1),1e-10);
+            assertNull(scene.frame(3477,0,0,100).effect());
+        }
+    }
+
     static StudioProject project(){
         var anchor=new StudioPoint("minecraft:overworld",2.5,64,5);
         var fx=new StudioEffect(StudioEffect.Type.STREAMS,80,anchor);

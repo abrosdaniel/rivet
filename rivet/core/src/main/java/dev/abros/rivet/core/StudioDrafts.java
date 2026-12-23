@@ -18,6 +18,23 @@ public record StudioDrafts(Path game,String server,UUID owner){
         }
         return root;
     }
+    /** View preferences reference server IDs only. Never copy or publish media here. */
+    public record Bookmarks(List<String> favorites,List<String> recent,Map<String,String> tags,boolean tiles){
+        public Bookmarks{
+            favorites=List.copyOf(favorites);recent=List.copyOf(recent);tags=Map.copyOf(tags);
+            if(favorites.size()>400 || recent.size()>20 || tags.size()>400 ||
+                java.util.stream.Stream.of(favorites,recent,tags.keySet(),tags.values())
+                    .flatMap(Collection::stream).anyMatch(s->s.length()>100))throw new IllegalArgumentException();
+        }
+    }
+    public Bookmarks bookmarks()throws IOException{
+        var path=folder().resolve("materials.prefs");
+        if(!Files.isRegularFile(path,NOFOLLOW_LINKS))return new Bookmarks(List.of(),List.of(),Map.of(),false);
+        try(var in=Files.newInputStream(path,NOFOLLOW_LINKS)){
+            return Json.GSON.fromJson(Json.parse(new String(in.readNBytes(524289),UTF_8),524288),Bookmarks.class);
+        }
+    }
+    public void bookmarks(Bookmarks value)throws IOException{Json.write(folder().resolve("materials.prefs"),value);}
     public void remember(UUID id,Set<UUID> members)throws IOException{
         if(members.size()>39)throw new IOException("Audience too large");
         Json.write(folder().resolve(id+".audience"),Map.of("members",members));

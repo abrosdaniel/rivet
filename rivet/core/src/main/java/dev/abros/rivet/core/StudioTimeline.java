@@ -44,7 +44,7 @@ public final class StudioTimeline {
             if(!selected.contains(cue))result.add(cue);
             else result.add(new Cue(cue.id(),cue.kind(),cue.start()+(grip==Grip.END?0:shift),
                 cue.duration()+(grip==Grip.START?-shift:grip==Grip.END?shift:0),
-                cue.text(),cue.group(),cue.locked(),cue.disabled(),cue.keys(),cue.pad(),cue.image(),cue.sound(),cue.mix(),cue.effect(),cue.command()));
+                cue.text(),cue.group(),cue.locked(),cue.disabled(),cue.keys(),cue.pad(),cue.image(),cue.sound(),cue.mix(),cue.effect(),cue.command(),cue.source(),cue.motion(),cue.styles()));
         }
         return new Scene(scene.id(),scene.name(),scene.length(),scene.manual(),result,scene.markers(),scene.camera(),scene.actorTarget(),scene.cinematic());
     }

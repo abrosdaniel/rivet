@@ -15,17 +15,18 @@ class StudioImagesTest {
         var manifest=Json.GSON.toJsonTree(transfer.manifest());
         assertTrue(manifest.isJsonArray());
         assertEquals(image,Json.GSON.fromJson(manifest.getAsJsonArray().get(0),StudioAsset.class));
-        assertTrue(transfer.blocks(Set.of()).isEmpty());
+        assertFalse(transfer.blocks(Set.of()).hasNext());
         var parts=transfer.blocks(Set.of(image.hash()));
-        assertEquals(3,parts.size());
         var out=new ByteArrayOutputStream();
         int expected=0;
-        for(var block:parts){
+        while(parts.hasNext()){
+            var block=parts.next();
             assertEquals(expected++,block.index());
             assertEquals(image.hash(),block.hash());
             assertTrue(block.data().length()<30000);
             out.writeBytes(Base64.getDecoder().decode(block.data()));
         }
+        assertEquals(3,expected);
         assertArrayEquals(data,out.toByteArray());
     }
 }

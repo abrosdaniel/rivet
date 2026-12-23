@@ -191,6 +191,7 @@ dependencies {
     testImplementation 'de.maxhenkel.voicechat:voicechat-api:2.5.0'
     // Match Minecraft's transport in isolated TLS failure tests; never package it.
     testImplementation 'io.netty:netty-handler:4.1.97.Final'
+    testRuntimeOnly 'com.electronwill.night-config:toml:3.8.3'
 }
 
 // Skia classes stay isolated in their own JVM modules; platform payloads are resources.
