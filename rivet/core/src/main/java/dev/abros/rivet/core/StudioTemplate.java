@@ -8,7 +8,7 @@ import java.util.UUID;
 
 /** Metadata-only portable project. No archive extraction, server paths or participant identities. */
 public final class StudioTemplate {
-    private static final int LIMIT=7400;
+    private static final int LIMIT=StudioSequence.DOCUMENT_BYTES;
     private StudioTemplate(){}
 
     public static Path export(Path game,StudioProject project)throws IOException{
@@ -51,7 +51,7 @@ public final class StudioTemplate {
         return Json.parse(StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString(),limit);
     }
     public static StudioSequence readSequence(Path path,UUID owner)throws IOException{
-        var data=source(path,22000);
+        var data=source(path,StudioSequence.DOCUMENT_BYTES);
         if(!java.util.Set.of("format","name","length","anchored","anchors","tracks","camera","organization")
             .containsAll(data.keySet()))throw new IOException("Invalid template fields");
         data.addProperty("owner",owner.toString());

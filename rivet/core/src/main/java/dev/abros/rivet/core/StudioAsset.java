@@ -14,7 +14,7 @@ public record StudioAsset(String name,String hash,int size,int width,int height,
     public static final String CHIME="@rivet-chime-v1.wav";
     public boolean program(){return StudioPackage.isFile(name);}
     public boolean audio(){return rate!=null;}
-    public static final int MAX_BYTES=16*1024*1024, MAX_FILES=64, TOTAL_BYTES=64*1024*1024, MAX_PIXELS=16*1024*1024;
+    public static final int MAX_BYTES=64*1024*1024, MAX_FILES=64, TOTAL_BYTES=256*1024*1024, MAX_PIXELS=16*1024*1024;
     public static final int PART=16384;
     public StudioAsset {
         Hashes.check(hash);
@@ -24,7 +24,7 @@ public record StudioAsset(String name,String hash,int size,int width,int height,
         }else if(rate!=null){
             if(!name.endsWith(".wav") || rate<8000 || rate>48000 || width!=0 || height!=0 || (size&1)!=0 || size<44+rate/5)
                 throw new IllegalArgumentException("Invalid audio");
-        }else if(!name.endsWith(".png") || width<1 || height<1 || width>2048 || height>2048 || (long)width*height>2097152)
+        }else if(!name.endsWith(".png") || width<1 || height<1 || width>8192 || height>8192 || (long)width*height>MAX_PIXELS)
             throw new IllegalArgumentException("Invalid image");
     }
     private static boolean validName(String name){
@@ -73,11 +73,15 @@ public record StudioAsset(String name,String hash,int size,int width,int height,
         install(root,name,input,kib,files,Long.MAX_VALUE);
     }
     public static synchronized void install(Path root,String name,byte[] input,int kib,int files,long libraryBytes)throws IOException{
+        install(root,name,input,kib,files,libraryBytes,MAX_PIXELS);
+    }
+    public static synchronized void install(Path root,String name,byte[] input,int kib,int files,long libraryBytes,int pixels)throws IOException{
         if(!validName(name) || input.length<33 || input.length>Math.min(kib*1024,MAX_BYTES))throw new IOException("Invalid upload");
         if(name.endsWith(".wav"))audioData(name,input);
         else{
             input=PngPixels.pixelsOnly(input);
             var b=ByteBuffer.wrap(input);
+            if(input.length<24 || (long)b.getInt(16)*b.getInt(20)>pixels)throw new IOException("Image limit");
             new StudioAsset(name,Hashes.sha256(input),input.length,b.getInt(16),b.getInt(20)).decode(input);
         }
         var dir=directory(root,true);

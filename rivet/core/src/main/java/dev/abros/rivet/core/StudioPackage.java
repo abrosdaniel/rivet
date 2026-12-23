@@ -27,7 +27,7 @@ public record StudioPackage(Definition definition,String program,StudioAsset.Dat
                              List<Parameter> parameters,String texture){
         public Definition{
             parameters=List.copyOf(parameters);
-            if(format!=1 || !validId(id) || !validLabel(name) || !validLabel(author) || duration<100 || duration>3600000
+            if(format!=1 || !validId(id) || !validLabel(name) || !validLabel(author) || duration<100 || duration>StudioSequence.MAX_TIME
                 || !(width>=.1 && width<=256 && height>=.1 && height<=256) || parameters.size()>12
                 || texture!=null && !texture.matches("textures/[a-z0-9_-]{1,32}\\.png"))
                 throw new IllegalArgumentException("Invalid material");
@@ -106,7 +106,7 @@ public record StudioPackage(Definition definition,String program,StudioAsset.Dat
         List<Entry> entries=new ArrayList<>();
         try(var stream=Files.list(StudioMaterial.directory(root))){
             for(String id:stream.filter(p->Files.isDirectory(p,NOFOLLOW_LINKS)).map(p->p.getFileName().toString())
-                .filter(StudioPackage::validId).limit(48).sorted().toList()){
+                .filter(StudioPackage::validId).sorted().toList()){
                 try{
                     var def=disk(root,new Entry(id,"").file()).definition;
                     entries.add(new Entry(id,def.name));

@@ -22,7 +22,7 @@ class StudioTextTest {
         assertTrue(styled.edited("A\nСлово",1).spans().isEmpty());
         assertThrows(IllegalArgumentException.class,()->new StudioText("ab",List.of(
             new StudioText.Span(0,2,RED),new StudioText.Span(1,2,RED))));
-        assertThrows(IllegalArgumentException.class,()->new StudioText("a".repeat(513),null));
+        assertThrows(IllegalArgumentException.class,()->new StudioText("a".repeat(StudioText.LIMIT+1),null));
     }
 
     @Test void multilineSurvivesReopenDuplicateCutAndExport(@TempDir Path temp)throws Exception{

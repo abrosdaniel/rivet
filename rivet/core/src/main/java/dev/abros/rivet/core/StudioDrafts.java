@@ -36,17 +36,17 @@ public record StudioDrafts(Path game,String server,UUID owner){
     }
     public void bookmarks(Bookmarks value)throws IOException{Json.write(folder().resolve("materials.prefs"),value);}
     public void remember(UUID id,Set<UUID> members)throws IOException{
-        if(members.size()>39)throw new IOException("Audience too large");
+        if(members.size()>20000)throw new IOException("Audience too large");
         Json.write(folder().resolve(id+".audience"),Map.of("members",members));
     }
     public Set<UUID> audience(UUID id)throws IOException{
         var path=folder().resolve(id+".audience");
         if(!Files.isRegularFile(path,NOFOLLOW_LINKS))return Set.of();
         try(var in=Files.newInputStream(path,NOFOLLOW_LINKS)){
-            var bytes=in.readNBytes(4097);
-            if(bytes.length>4096)throw new IOException("Audience too large");
-            var list=Json.parse(new String(bytes,UTF_8),4096).getAsJsonArray("members");
-            if(list==null || list.size()>39)throw new IOException("Invalid audience");
+            var bytes=in.readNBytes(StudioSequence.DOCUMENT_BYTES+1);
+            if(bytes.length>StudioSequence.DOCUMENT_BYTES)throw new IOException("Audience too large");
+            var list=Json.parse(new String(bytes,UTF_8),StudioSequence.DOCUMENT_BYTES).getAsJsonArray("members");
+            if(list==null)throw new IOException("Invalid audience");
             var result=new HashSet<UUID>();
             for(var item:list)result.add(UUID.fromString(item.getAsString()));
             return Set.copyOf(result);
@@ -67,12 +67,12 @@ public record StudioDrafts(Path game,String server,UUID owner){
             for(var path:files){
                 if(!Files.isRegularFile(path,NOFOLLOW_LINKS))continue;
                 try(var in=Files.newInputStream(path,NOFOLLOW_LINKS)){
-                    byte[] bytes=in.readNBytes(7401);
-                    if(bytes.length>7400)continue;
-                    var doc=StudioSequence.decode(Json.parse(new String(bytes,UTF_8),7400));
+                    byte[] bytes=in.readNBytes(StudioSequence.DOCUMENT_BYTES+1);
+                    if(bytes.length>StudioSequence.DOCUMENT_BYTES)continue;
+                    var doc=StudioSequence.decode(Json.parse(new String(bytes,UTF_8),StudioSequence.DOCUMENT_BYTES));
                     if(doc.owner().equals(owner) && path.getFileName().toString().equals(doc.id()+".json"))result.add(doc);
                 }catch(IOException|RuntimeException invalid){/* Preserve malformed files for manual recovery. */}
-                if(result.size()==64)break;
+
             }
         }
         return List.copyOf(result);

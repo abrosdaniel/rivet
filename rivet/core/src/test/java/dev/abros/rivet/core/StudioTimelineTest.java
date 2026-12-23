@@ -15,7 +15,7 @@ class StudioTimelineTest {
         var moved=drag(scene,1,Grip.BODY,1490,20);
         assertEquals(List.of(2000,2750,3500),moved.cues().stream().map(Cue::start).toList());
         assertEquals(1990,drag(scene,1,Grip.BODY,1490,0).cues().getFirst().start());
-        assertEquals(100,drag(scene,1,Grip.END,-1000,0).cues().get(1).duration());
+        assertEquals(1,drag(scene,1,Grip.END,-1000,0).cues().get(1).duration());
         assertEquals(0,drag(scene,2,Grip.BODY,-3000,0).cues().getFirst().start());
         cues.set(0,new Cue(UUID.randomUUID(),Kind.TITLE,500,500,"Туман",group,true,true));
         var locked=new Scene(scene.id(),"A",4000,true,cues);

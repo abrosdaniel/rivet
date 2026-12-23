@@ -11,7 +11,7 @@ import static dev.abros.rivet.core.StudioProject.*;
 public record StudioMaterial(String name,List<Cue> layers) {
     public StudioMaterial{
         layers=List.copyOf(layers);
-        if(name.isBlank() || name.length()>48 || layers.isEmpty() || layers.size()>12)throw new IllegalArgumentException();
+        if(name.isBlank() || name.length()>48 || layers.isEmpty())throw new IllegalArgumentException();
     }
     static Path directory(Path root)throws IOException{
         var dir=root.toRealPath();
@@ -26,7 +26,7 @@ public record StudioMaterial(String name,List<Cue> layers) {
     public static List<String> files(Path root)throws IOException{
         try(var stream=Files.list(directory(root))){
             return stream.filter(p->Files.isRegularFile(p,LinkOption.NOFOLLOW_LINKS))
-                .map(p->p.getFileName().toString()).filter(StudioMaterial::valid).limit(40).sorted().toList();
+                .map(p->p.getFileName().toString()).filter(StudioMaterial::valid).sorted().toList();
         }
     }
     public static StudioMaterial read(Path root,String file)throws IOException{
@@ -39,16 +39,16 @@ public record StudioMaterial(String name,List<Cue> layers) {
         if(!valid(path.getFileName().toString()) || !Files.isRegularFile(path,LinkOption.NOFOLLOW_LINKS))
             throw new IOException("Invalid material file");
         try(var input=Files.newInputStream(path,LinkOption.NOFOLLOW_LINKS)){
-            var raw=input.readNBytes(7401);
-            if(raw.length>7400)throw new IOException("Oversized material");
-            return Json.parse(StandardCharsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(raw)).toString(),7400);
+            var raw=input.readNBytes(StudioSequence.DOCUMENT_BYTES+1);
+            if(raw.length>StudioSequence.DOCUMENT_BYTES)throw new IOException("Oversized material");
+            return Json.parse(StandardCharsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(raw)).toString(),StudioSequence.DOCUMENT_BYTES);
         }
     }
     public static synchronized void install(Path root,String file,JsonObject data,boolean commands)throws IOException{
-        if(!valid(file) || data.toString().getBytes(StandardCharsets.UTF_8).length>7400)throw new IOException("Invalid material");
+        if(!valid(file) || data.toString().getBytes(StandardCharsets.UTF_8).length>StudioSequence.DOCUMENT_BYTES)throw new IOException("Invalid material");
         var material=parse(root,data);
         if(!commands && material.layers.stream().anyMatch(c->c.command()!=null))throw new SecurityException();
-        if(files(root).size()>=40)throw new IOException("Library full");
+
         Files.writeString(directory(root).resolve(file),data.toString(),StandardOpenOption.CREATE_NEW,LinkOption.NOFOLLOW_LINKS);
     }
     /** Portable layers never expose player groups, locks, ids or client file paths. */
@@ -65,29 +65,29 @@ public record StudioMaterial(String name,List<Cue> layers) {
             list.add(layer);
         }
         data.add("layers",list);
-        if(data.toString().getBytes(StandardCharsets.UTF_8).length>7000)throw new IllegalArgumentException();
+        if(data.toString().getBytes(StandardCharsets.UTF_8).length>StudioSequence.DOCUMENT_BYTES)throw new IllegalArgumentException();
         return data;
     }
     public static StudioMaterial parse(Path root,JsonObject data)throws IOException{
-        return parse(root,data,new HashSet<>(),new int[]{48});
+        return parse(root,data,new HashSet<>(),new int[]{20000});
     }
     private static StudioMaterial parse(Path root,JsonObject data,Set<String> stack,int[] budget)throws IOException{
-        if(!data.keySet().equals(Set.of("name","layers")) || data.getAsJsonArray("layers").size()>12)
+        if(!data.keySet().equals(Set.of("name","layers")))
             throw new IOException("Invalid material");
         var layers=new ArrayList<Cue>();
         for(var element:data.getAsJsonArray("layers")){
             var layer=element.getAsJsonObject().deepCopy();
-            if(--budget[0]<0 || layers.size()>=12)throw new IOException("Composition limit");
+            if(--budget[0]<0)throw new IOException("Composition limit");
             if(layer.has("material")){
                 if(!Set.of("material","start").containsAll(layer.keySet()))throw new IOException("Invalid reference");
                 var name=Json.str(layer,"material");
                 if(!valid(name) || stack.size()>=5 || !stack.add(name))throw new IOException("Recursive material");
                 int offset=layer.has("start")?layer.get("start").getAsBigDecimal().intValueExact():0;
-                if(offset<0 || offset>3600000)throw new IOException("Invalid offset");
+                if(offset<0 || offset>StudioSequence.MAX_TIME)throw new IOException("Invalid offset");
                 var child=parse(root,source(directory(root).resolve(name)),stack,budget);
                 stack.remove(name);
                 for(var cue:child.layers){
-                    if(offset+cue.start()+cue.duration()>3600000 || layers.size()>=12)throw new IOException("Composition limit");
+                    if(offset+cue.start()+cue.duration()>StudioSequence.MAX_TIME)throw new IOException("Composition limit");
                     layers.add(new StudioSequence.Clip(cue,null).at(offset+cue.start(),cue.duration(),false).cue());
                 }
                 continue;
@@ -117,11 +117,11 @@ public record StudioMaterial(String name,List<Cue> layers) {
             if(!layer.has("start"))layer.addProperty("start",0);
             layer.addProperty("id",UUID.randomUUID().toString());
             var cue=Json.GSON.fromJson(layer,Cue.class);
-            if(!Json.GSON.toJsonTree(cue).equals(layer) || cue.start()>3600000-cue.duration())throw new IOException("Invalid layer");
+            if(!Json.GSON.toJsonTree(cue).equals(layer) || cue.start()>StudioSequence.MAX_TIME-cue.duration())throw new IOException("Invalid layer");
             layers.add(cue);
         }
         var result=new StudioMaterial(Json.str(data,"name"),layers);
-        if(Json.GSON.toJsonTree(result).toString().getBytes(StandardCharsets.UTF_8).length>7000)
+        if(Json.GSON.toJsonTree(result).toString().getBytes(StandardCharsets.UTF_8).length>StudioSequence.DOCUMENT_BYTES)
             throw new IOException("Oversized material");
         return result;
     }

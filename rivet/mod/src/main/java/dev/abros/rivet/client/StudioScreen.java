@@ -979,7 +979,7 @@ final class StudioScreen extends Screen implements RivetUiScreen {
         if(cues().size()>=48)return;
         if(!current().get("length").getAsString().matches("[0-9]{1,7}")){status="invalid";return;}
         int length=current().get("length").getAsInt();
-        if(length<100 || length>3600000)return;
+        if(length<100 || length>StudioSequence.MAX_TIME)return;
         int offset=desk==null?0:Math.min(playhead,length-100);
         cues().add(Json.GSON.toJsonTree(new Cue(UUID.randomUUID(),kind,offset,length-offset,kind==Kind.TITLE?tr("title"):"")));
         cue=cues().size()-1;clipSelected=true;

@@ -16,20 +16,20 @@ public record StudioSequence(int format,UUID id,UUID owner,long revision,String 
     /** Virtual folders contain references only. No project value is ever used as a filesystem path. */
     public record Organization(Map<String,Set<UUID>> groups,Map<String,List<String>> folders){
         public Organization{
-            check(groups.size()<=16 && folders.size()<=64);
+
             var members=new TreeMap<String,Set<UUID>>();
             groups.forEach((name,ids)->{
-                check(label(name) && ids.size()<=40);
+                check(label(name));
                 members.put(name,Collections.unmodifiableSet(new TreeSet<>(ids)));
             });
             var bins=new TreeMap<String,List<String>>();
             for(var entry:folders.entrySet()){
                 String path=entry.getKey();
                 var parts=path.split("/",-1);
-                check(parts.length<=6 && Arrays.stream(parts).allMatch(StudioSequence::label));
+                check(Arrays.stream(parts).allMatch(StudioSequence::label));
                 check(parts.length==1 || folders.containsKey(path.substring(0,path.lastIndexOf('/'))));
                 var refs=entry.getValue();
-                check(refs.size()<=128 && new HashSet<>(refs).size()==refs.size() && refs.stream().allMatch(id->id.length()<=100));
+                check(new HashSet<>(refs).size()==refs.size() && refs.stream().allMatch(id->id.length()<=100));
                 bins.put(path,List.copyOf(refs));
             }
             groups=Collections.unmodifiableMap(members);
@@ -50,7 +50,7 @@ public record StudioSequence(int format,UUID id,UUID owner,long revision,String 
             check((condition==Condition.SCORE || condition==Condition.SIGNAL)==(source!=null));
             if(source!=null)check(source.matches("[a-zA-Z0-9_.-]{1,32}"));
             if(point!=null)check(value>=1 && value<=512);
-            if(condition==Condition.TIMER)check(value>=100 && value<=3600000);
+            if(condition==Condition.TIMER)check(value>=100 && value<=StudioSequence.MAX_TIME);
         }
         public Gate target(Integer next){return new Gate(condition,value,source,point,next);}
     }
@@ -75,6 +75,21 @@ public record StudioSequence(int format,UUID id,UUID owner,long revision,String 
                 edge=Math.addExact(clip.cue.start(),clip.cue.duration());
             }
         }
+        public List<Clip> visible(int start,int end){
+            int lo=0,hi=clips.size();
+            while(lo<hi){
+                int mid=(lo+hi)>>>1;
+                var cue=clips.get(mid).cue;
+                if(cue.start()+cue.duration()<start)lo=mid+1;else hi=mid;
+            }
+            int first=lo;
+            hi=clips.size();
+            while(lo<hi){
+                int mid=(lo+hi)>>>1;
+                if(clips.get(mid).cue.start()<=end)lo=mid+1;else hi=mid;
+            }
+            return clips.subList(first,lo);
+        }
         public boolean fits(int start,int end){
             return !locked && clips.stream().noneMatch(c->start<c.cue.start()+c.cue.duration() && end>c.cue.start());
         }
@@ -82,10 +97,10 @@ public record StudioSequence(int format,UUID id,UUID owner,long revision,String 
     private static boolean label(String s){return s!=null && !s.isBlank() && s.length()<=48;}
     private static void check(boolean ok){if(!ok)throw new IllegalArgumentException("Invalid Studio sequence");}
     public StudioSequence {
-        check(format==2 && owner!=null && id!=null && revision>=0 && label(name) && length>=100 && length<=3600000);
+        check(format==2 && owner!=null && id!=null && revision>=0 && label(name) && length>=1 && length<=StudioSequence.MAX_TIME);
         anchors=List.copyOf(anchors);
         tracks=List.copyOf(tracks);
-        check(anchors.size()<=64 && !tracks.isEmpty() && tracks.size()<=32);
+        check(!tracks.isEmpty());
         int last=0;
         for(var a:anchors){check(a.ms>last && a.ms<length);last=a.ms;}
         for(var a:anchors)if(a.gate!=null && a.gate.target!=null){
@@ -96,7 +111,7 @@ public record StudioSequence(int format,UUID id,UUID owner,long revision,String 
             check(c.audience==null || organization!=null && organization.groups.containsKey(c.audience));
             check(ids.add(c.cue.id()) && c.cue.start()<=length-c.cue.duration());
         }
-        check(ids.size()<=64);
+
         if(camera!=null)check(camera.minimumLength()<=length);
     }
     /** Return the same document for an invalid drop. Adjacent anchors never overwrite one another. */
@@ -110,14 +125,30 @@ public record StudioSequence(int format,UUID id,UUID owner,long revision,String 
         list.sort(Comparator.comparingInt(Anchor::ms));
         return edit(tracks,list);
     }
+    private int firstAfter(long time){
+        int lo=0,hi=anchors.size();
+        while(lo<hi){
+            int mid=(lo+hi)>>>1;
+            if(anchors.get(mid).ms<=time)lo=mid+1;else hi=mid;
+        }
+        return lo;
+    }
     public int previous(long time){
-        int result=0;
-        for(var a:anchors)if(a.ms<time)result=a.ms;
-        return result;
+        int i=time<=0?0:firstAfter(time-1);
+        return i==0?0:anchors.get(i-1).ms;
     }
     public int next(long time,boolean stopsOnly){
-        for(var a:anchors)if(a.ms>time && (!stopsOnly || a.gate!=null || a.stop==Stop.WAIT || anchored && a.stop==Stop.DEFAULT))return a.ms;
+        for(int i=firstAfter(time);i<anchors.size();i++){
+            var a=anchors.get(i);
+            if(!stopsOnly || a.gate!=null || a.stop==Stop.WAIT || anchored && a.stop==Stop.DEFAULT)return a.ms;
+        }
         return length;
+    }
+    public Map<UUID,Set<UUID>> restrictedClips(){
+        var result=new HashMap<UUID,Set<UUID>>();
+        for(var t:tracks)for(var c:t.clips)if(c.audience!=null)
+            result.put(c.cue.id(),library().groups.get(c.audience));
+        return result;
     }
     public boolean visible(UUID clip,UUID viewer){
         for(var track:tracks)for(var c:track.clips)if(c.cue.id().equals(clip))return c.audience==null || library().groups.get(c.audience).contains(viewer);
@@ -132,7 +163,7 @@ public record StudioSequence(int format,UUID id,UUID owner,long revision,String 
         var original=lane.clips.stream().filter(c->c.cue.id().equals(clip)).findFirst().orElseThrow();
         var q=original.cue;
         int left=ms-q.start(),right=q.duration()-left;
-        check(left>=100 && right>=100 && q.command()==null && !Boolean.TRUE.equals(q.locked()));
+        check(left>=1 && right>=1 && q.command()==null && !Boolean.TRUE.equals(q.locked()));
         var list=new ArrayList<>(lane.clips);
         list.remove(original);
         list.add(slice(original,q.id(),q.start(),left));
@@ -162,8 +193,8 @@ public record StudioSequence(int format,UUID id,UUID owner,long revision,String 
             for(var side:List.of(StudioTimeline.Grip.START,StudioTimeline.Grip.END)){
                 if(grip!=StudioTimeline.Grip.BODY && side!=grip)continue;
                 int shift=edge-cue.start()-(side==StudioTimeline.Grip.END?cue.duration():0);
-                if(grip==StudioTimeline.Grip.START && cue.duration()-shift<100 ||
-                   grip==StudioTimeline.Grip.END && cue.duration()+shift<100)continue;
+                if(grip==StudioTimeline.Grip.START && cue.duration()-shift<1 ||
+                   grip==StudioTimeline.Grip.END && cue.duration()+shift<1)continue;
                 int gap=Math.abs(shift-delta);
                 if(gap<distance){distance=gap;result=new Snap(shift,edge);}
             }
@@ -249,7 +280,10 @@ public record StudioSequence(int format,UUID id,UUID owner,long revision,String 
     public StudioSequence version(long value){return new StudioSequence(format,id,owner,value,name,length,anchored,anchors,tracks,camera,organization);}
     public JsonObject json(){return Json.GSON.toJsonTree(this).getAsJsonObject();}
     // Keep the format discriminator readable by StudioStore and old rows unchanged.
-    private static final int ROW_BYTES=7400, DOCUMENT_BYTES=22000;
+    // Leave headroom for additions during drag, trim and playback.
+    public static final int MAX_TIME=Integer.MAX_VALUE/4;
+    public static final int DOCUMENT_BYTES=2*1024*1024;
+    private static final int ROW_BYTES=7400;
     public JsonObject storage(){
         var data=json();
         byte[] raw=data.toString().getBytes(UTF_8);
@@ -259,19 +293,19 @@ public record StudioSequence(int format,UUID id,UUID owner,long revision,String 
         try{
             compressor.setInput(raw);
             compressor.finish();
-            byte[] buffer=new byte[ROW_BYTES];
+            byte[] buffer=new byte[raw.length];
             int count=compressor.deflate(buffer);
-            check(compressor.finished());
+            if(!compressor.finished())return data;
             var packed=new JsonObject();
             packed.addProperty("format",format);
             packed.addProperty("zlib",Base64.getEncoder().encodeToString(Arrays.copyOf(buffer,count)));
-            check(packed.toString().length()<=ROW_BYTES);
+            if(packed.toString().length()>=raw.length)return data;
             return packed;
         }finally{compressor.end();}
     }
     private static JsonObject unpack(JsonObject data){
         check(data.size()==2 && data.has("format") && "2".equals(data.get("format").toString())
-            && data.toString().getBytes(UTF_8).length<=ROW_BYTES && data.get("zlib").isJsonPrimitive());
+            && data.toString().getBytes(UTF_8).length<=DOCUMENT_BYTES && data.get("zlib").isJsonPrimitive());
         var inflater=new Inflater();
         try{
             inflater.setInput(Base64.getDecoder().decode(data.get("zlib").getAsString()));

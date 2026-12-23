@@ -3,6 +3,7 @@ package dev.abros.rivet.client;
 import com.google.gson.*;
 import dev.abros.rivet.core.*;
 import dev.abros.rivet.network.Protocol;
+import dev.abros.rivet.network.StudioPart;
 import net.minecraft.client.*;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.*;
@@ -69,7 +70,14 @@ public final class ServerMenuClient {
                 sub.addProperty("section",value.section());sub.addProperty("id",value.id());
                 return transport.enqueue(sub,owner,false,now);
             });
-            for(var packet:transport.dispatch(now,owner))PacketDistributor.sendToServer(new Protocol.FeatureRequest("studio".equals(Json.opt(packet,"action",""))?packet.toString():Json.GSON.toJson(packet)));
+            for(var packet:transport.dispatch(now,owner)){
+                boolean studio="studio".equals(Json.opt(packet,"action",""));
+                String text=studio?packet.toString():Json.GSON.toJson(packet);
+                if(text.length()<=8192)PacketDistributor.sendToServer(new Protocol.FeatureRequest(text));
+                else if(studio && mc.getConnection().hasChannel(StudioPart.TYPE))
+                    StudioPart.send(text,part->PacketDistributor.sendToServer(part));
+                else result=Client.text("studio.mediaUnsupported");
+            }
         }
         if(current!=null){lastServerSupported=available();lastServer=mc.getCurrentServer();}
         if(!available()&&(mc.screen instanceof ServerMenuScreen||mc.screen instanceof ReportScreen))mc.setScreen(null);

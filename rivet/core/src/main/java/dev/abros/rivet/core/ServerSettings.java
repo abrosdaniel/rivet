@@ -211,7 +211,7 @@ public final class ServerSettings {
     public JsonObject preview(ServerSettings next){var result=new JsonObject();var changes=new JsonArray();for(String key:new TreeSet<>(values.keySet()))if(!Objects.equals(values.get(key),next.values.get(key))){var entry=new JsonObject();entry.addProperty("key",key);boolean live=key.startsWith("menu.")||key.startsWith("community.");entry.addProperty("live",live);if(live){entry.add("before",key.equals("menu.links")?menu().get("links"):Json.GSON.toJsonTree(values.get(key)));entry.add("after",key.equals("menu.links")?next.menu().get("links"):Json.GSON.toJsonTree(next.values.get(key)));}changes.add(entry);}result.add("changes",changes);return result;}
     public ServerSettings liveFrom(ServerSettings next){var merged=new HashMap<>(values);next.values.forEach((key,value)->{if(key.startsWith("menu.")||key.startsWith("community."))merged.put(key,value);});return new ServerSettings(merged);}
     public String text(String key){return (String)values.get(key);}
-    public int studioFileKiB(){return Math.min(number("studio.maxFileMiB")*1024,values.containsKey("studio.mediaKiB")?number("studio.mediaKiB"):16384);}
+    public int studioFileKiB(){return Math.min(number("studio.maxFileMiB")*1024,values.containsKey("studio.mediaKiB")?number("studio.mediaKiB"):65536);}
     public int studioLibraryFiles(){return Math.min(number("studio.maxLibraryFiles"),values.containsKey("studio.mediaFiles")?number("studio.mediaFiles"):4096);}
     public boolean flag(String key){return (Boolean)values.get(key);}
     public java.util.List<dev.abros.rivet.core.pack.PackRoutes.Route> packRoutes(){return dev.abros.rivet.core.pack.PackRoutes.config((java.util.List<?>)values.get("pack.network.routes"));}
@@ -223,11 +223,13 @@ public final class ServerSettings {
     private void validate(){
         if(values.containsKey("studio.mediaKiB"))range("studio.mediaKiB",1,16384);
         if(values.containsKey("studio.mediaFiles"))range("studio.mediaFiles",1,4096);
-        range("studio.maxFileMiB",1,16);range("studio.maxProjectMediaMiB",1,64);
+        range("studio.storageMiB",1,32768);
+        range("studio.maxImagePixels",1,16777216);
+        range("studio.maxFileMiB",1,64);range("studio.maxProjectMediaMiB",1,256);
         range("studio.maxProjectFiles",1,64);range("studio.maxProjectPixels",1,16777216);
         range("studio.maxLibraryFiles",1,4096);range("studio.maxLibraryMiB",1,32768);
         range("studio.mediaBandwidthKiBps",64,16384);range("studio.viewerBandwidthKiBps",64,16384);
-        range("studio.maxConcurrentUploads",1,16);range("studio.uploadBufferMiB",1,64);
+        range("studio.maxConcurrentUploads",1,16);range("studio.uploadBufferMiB",1,256);
         range("studio.serverMediaCacheMiB",0,64);range("studio.serverMediaCacheFiles",1,512);
         range("studio.mediaBlocksPerTick",1,32);
         range("studio.mediaIdleSeconds",30,600);range("studio.mediaCacheMiB",0,512);range("studio.mediaCacheFiles",1,2048);

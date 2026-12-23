@@ -18,11 +18,15 @@ final class ServerStudio {
     private static StudioPreparation preparing,liveMedia;
     private static boolean cameras,images;
     private static long epoch,holdUntil;
+    // The projected scene is immutable for a given run/scene and client connection.
+    private static final Set<ServerPlayer> sent=Collections.newSetFromMap(new WeakHashMap<>());
+    private static StudioProject.Scene sentScene;
+    private static StudioRun sentRun;
     private static long now() { return System.nanoTime()/1_000_000; }
 
-    static void start() { store=new StudioStore(ServerDatabase.get()); }
+    static void start() { store=new StudioStore(ServerDatabase.get(),ServerDatabase.settings().number("studio.storageMiB")); }
     static void stop() { StudioImages.clear();StudioUploads.clear();StudioTerrain.clear(true);clear(); store=null; }
-    private static void clear() { StudioTerrain.clear(false);show=null; holdUntil=0; director=null; cast=null; actions=null; preparing=liveMedia=null; cameras=images=false; epoch++; }
+    private static void clear() { sent.clear();sentRun=null;sentScene=null;StudioTerrain.clear(false);show=null; holdUntil=0; director=null; cast=null; actions=null; preparing=liveMedia=null; cameras=images=false; epoch++; }
     static boolean can(ServerPlayer p,String right) {
         return store!=null && ServerFeatures.currentPlayer(p) && ServerIntegration.supports(p,"studio")
             && ServerCommands.allowed(p,"rivet.studio.access") && ServerCommands.allowed(p,"rivet.studio."+right);
@@ -259,7 +263,14 @@ final class ServerStudio {
         var state=show.snapshot(now());
         if(actions!=null && state.phase()!=StudioRun.Phase.RESET)actions.drain(show,director);
         var packet=ServerFeatures.message("studioFrame","");
-        packet.add("state",Json.GSON.toJsonTree(state));
+        if(sentRun!=show || sentScene!=state.scene()){
+            sent.clear();sentRun=show;sentScene=state.scene();
+        }
+        var timing=new StudioRun.Snapshot(state.run(),state.revision(),state.pass(),state.sequence(),
+            state.phase(),null,state.position(),state.pad(),state.padTime(),state.trigger(),state.paused());
+        packet.add("state",Json.GSON.toJsonTree(timing));
+        JsonObject sceneData=null;
+        Map<UUID,Set<UUID>> restricted=null;
         packet.addProperty("epoch",epoch);
         var cues=state.scene().cues();
         boolean effects=cues.stream().anyMatch(c->c.effect()!=null);
@@ -274,6 +285,11 @@ final class ServerStudio {
             .filter(p->liveMedia==null || (show.done() || holdUntil!=0 ? liveMedia.ready.contains(p.getUUID()) && liveMedia.participants.get(p.getUUID())==p : liveMedia.watching(p,state,now()))).toList();
         for(var p:connected) {
             var frame=packet.deepCopy();
+            boolean full=!sent.contains(p) || state.scene().actorTarget()!=null;
+            if(full){
+                if(sceneData==null)sceneData=Json.GSON.toJsonTree(state.scene()).getAsJsonObject();
+                frame.getAsJsonObject("state").add("scene",sceneData.deepCopy());
+            }else frame.addProperty("sameScene",true);
             frame.addProperty("director",p==director);
             if(p==director)stage(frame,state);
             if(liveMedia!=null && cameras){
@@ -309,23 +325,26 @@ final class ServerStudio {
                     });
                 }
             }
-            if(!cast.options().isEmpty() || show.timeline()!=null || effects || cues.stream().anyMatch(c->c.command()!=null)){
+            if(full && (!cast.options().isEmpty() || show.timeline()!=null || effects || cues.stream().anyMatch(c->c.command()!=null))){
                 var roles=cast.assignments().getOrDefault(p.getUUID(),Set.of(StudioCast.Role.PARTICIPANT));
+                if(restricted==null)restricted=show.timeline()==null?Map.of():show.timeline().restrictedClips();
                 var visible=frame.getAsJsonObject("state").getAsJsonObject("scene").getAsJsonArray("cues");
                 for(int i=cues.size()-1;i>=0;i--){
                     var effect=cues.get(i).effect();
+                    var group=restricted.get(cues.get(i).id());
                     if(!cast.includes(p.getUUID(),cues.get(i)) || cues.get(i).command()!=null || effect!=null && !effect.visibleTo(roles)
-                        || show.timeline()!=null && !show.timeline().visible(cues.get(i).id(),p.getUUID()))visible.remove(i);
+                        || group!=null && !group.contains(p.getUUID()))visible.remove(i);
                 }
             }
             if(cast.controlsBody(p.getUUID())){
                 frame.addProperty("controlsBody",true);
-                frame.getAsJsonObject("state").getAsJsonObject("scene").remove("camera");
+                if(full)frame.getAsJsonObject("state").getAsJsonObject("scene").remove("camera");
             }
             if(!show.done() && holdUntil==0 && !cast.controlsBody(p.getUUID()))
                 StudioTerrain.playback(p,state.scene().camera(),state.scene().length(),state.position(),
                     state.phase()==StudioRun.Phase.PLAYING);
             ServerFeatures.send(p,frame);
+            if(p.connection.hasChannel(dev.abros.rivet.network.StudioPart.TYPE))sent.add(p);
         }
         if(show.done()) clear();
     }

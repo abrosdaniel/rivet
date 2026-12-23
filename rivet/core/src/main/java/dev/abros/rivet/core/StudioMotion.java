@@ -46,7 +46,7 @@ public record StudioMotion(Edge in,Edge out,Pause pause,List<Key> keys){
     }
     public record Edge(Style style,int ms,Curve curve){
         public Edge{
-            if(style==null || curve==null || ms<0 || ms>3600000)throw new IllegalArgumentException("Invalid transition");
+            if(style==null || curve==null || ms<0 || ms>StudioSequence.MAX_TIME)throw new IllegalArgumentException("Invalid transition");
         }
         public double sample(long elapsed){
             return style==Style.NONE || ms==0?1:curve.at((double)elapsed/ms);
@@ -54,7 +54,7 @@ public record StudioMotion(Edge in,Edge out,Pause pause,List<Key> keys){
     }
     public record Key(Channel channel,int ms,double value,Curve curve){
         public Key{
-            if(channel==null || curve==null || ms<0 || ms>3600000 || !Double.isFinite(value)
+            if(channel==null || curve==null || ms<0 || ms>StudioSequence.MAX_TIME || !Double.isFinite(value)
                 || !switch(channel){
                     case SCALE,WIDTH,HEIGHT -> value>=0 && value<=1000;
                     case OPACITY -> value>=0 && value<=100;
@@ -66,7 +66,7 @@ public record StudioMotion(Edge in,Edge out,Pause pause,List<Key> keys){
     public StudioMotion{
         Objects.requireNonNull(in);Objects.requireNonNull(out);Objects.requireNonNull(pause);
         keys=List.copyOf(keys);
-        if(keys.size()>64)throw new IllegalArgumentException("Too many motion keys");
+
         var seen=new HashSet<String>();
         for(var k:keys)if(!seen.add(k.channel+":"+k.ms))throw new IllegalArgumentException("Duplicate key");
     }

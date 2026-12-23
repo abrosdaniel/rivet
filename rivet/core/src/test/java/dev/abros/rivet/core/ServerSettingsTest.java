@@ -238,7 +238,8 @@ class ServerSettingsTest {
   var old=ServerSettings.parse(template.replace("[studio]","[studio]\nmediaKiB = 256\nmediaFiles = 128"));
   assertEquals(256,old.studioFileKiB());
   assertEquals(128,old.studioLibraryFiles());
-  assertThrows(IllegalArgumentException.class,()->ServerSettings.parse(template.replace("maxFileMiB = 10","maxFileMiB = 17")));
+  assertEquals(30720,ServerSettings.parse(template.replace("maxFileMiB = 10","maxFileMiB = 30")).studioFileKiB());
+  assertThrows(IllegalArgumentException.class,()->ServerSettings.parse(template.replace("maxFileMiB = 10","maxFileMiB = 65")));
   assertThrows(IllegalArgumentException.class,()->ServerSettings.parse(template.replace("maxLibraryFiles = 1000","maxLibraryFiles = 0")));
   assertEquals(3,defaults.number("studio.cameraRadius"));
   assertEquals(8,defaults.number("studio.cameraPackets"));

@@ -120,6 +120,9 @@ final class StudioPreparation {
                 packet.add("startCamera",Json.GSON.toJsonTree(pose));
             }
         }
+        // Streaming readiness needs the dimensions and initial pose, not thousands of keys per viewer.
+        if(packet.has("stream"))paths=paths.stream().map(path->
+            new StudioPath(path.dimension(),List.of(path.shots().getFirst()),0)).toList();
         packet.add("paths",Json.GSON.toJsonTree(cast.controlsBody(p.getUUID())?List.of():paths));
         ServerFeatures.send(p,packet);
     }

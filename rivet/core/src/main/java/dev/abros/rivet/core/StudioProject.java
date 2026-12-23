@@ -25,7 +25,7 @@ public record StudioProject(UUID id, int format, long revision, UUID owner, Stri
     }
     /** Absolute position within a source clip, shared by both sides of a cut. */
     public record Source(int offset,int length){
-        public Source{check(offset>=0 && offset<length && length<=3600000);}
+        public Source{check(offset>=0 && offset<length && length<=StudioSequence.MAX_TIME);}
     }
     public record Cue(UUID id, Kind kind, int start, int duration, String text, UUID group, Boolean locked, Boolean disabled, List<Key> keys, Integer pad, StudioAsset image, StudioAsset sound, StudioMix mix,StudioEffect effect,StudioCommand command,Source source,StudioMotion motion,List<StudioText.Span> styles) {
         public Cue(UUID id, Kind kind, int start, int duration, String text, UUID group, Boolean locked, Boolean disabled, List<Key> keys, Integer pad, StudioAsset image, StudioAsset sound, StudioMix mix,StudioEffect effect,StudioCommand command,Source source,StudioMotion motion){
@@ -90,14 +90,14 @@ public record StudioProject(UUID id, int format, long revision, UUID owner, Stri
             if(source!=null)check(command==null && duration<=source.length-source.offset);
             if(keys!=null) {
                 keys=List.copyOf(keys);
-                check(!keys.isEmpty() && keys.size()<=32);
+                check(!keys.isEmpty());
                 int prior=-1;
                 for(var key:keys) {
                     check(key.ms>prior && key.ms<=(source==null?duration:source.length));
                     prior=key.ms;
                 }
             }
-            check(start >= 0 && duration >= 100 && duration <= 3600000);
+            check(start >= 0 && duration >= 1 && duration <= StudioSequence.MAX_TIME);
             check((kind==Kind.IMAGE)==(image!=null) && (image==null || !image.audio() && !image.program()));
             check((kind==Kind.COMMAND)==(command!=null));
             check(command==null || keys==null && pad==null);
@@ -109,14 +109,14 @@ public record StudioProject(UUID id, int format, long revision, UUID owner, Stri
         }
         public Key sample(int elapsed) {
             if(keys==null)return new Key(0,100,kind==Kind.TITLE?0xffffff:kind==Kind.EFFECT?(effect.type()==StudioEffect.Type.PULSE?0xffac57:0x996aff):0,Curve.LINEAR);
-            var prior=keys.getFirst();
-            if(elapsed<=prior.ms)return prior;
-            for(int i=1;i<keys.size();i++) {
-                var key=keys.get(i);
-                if(elapsed<key.ms)return prior.blend(key,elapsed);
-                prior=key;
+            if(elapsed<=keys.getFirst().ms)return keys.getFirst();
+            int lo=1,hi=keys.size();
+            while(lo<hi){
+                int mid=(lo+hi)>>>1;
+                if(keys.get(mid).ms<=elapsed)lo=mid+1;else hi=mid;
             }
-            return prior;
+            var prior=keys.get(lo-1);
+            return lo==keys.size()?prior:prior.blend(keys.get(lo),elapsed);
         }
         public float opacity(long position) {
             if(Boolean.TRUE.equals(disabled))return 0;
@@ -146,16 +146,16 @@ public record StudioProject(UUID id, int format, long revision, UUID owner, Stri
         }
         public Scene {
             Objects.requireNonNull(id);
-            check(!name.isBlank() && name.length() <= 64 && length >= 100 && length <= 3600000);
+            check(!name.isBlank() && name.length() <= 64 && length >= 1 && length <= StudioSequence.MAX_TIME);
             if(camera!=null)check(camera.minimumLength()<=length);
             if(markers!=null) {
                 markers=List.copyOf(markers);
-                check(markers.size()<=64);
+
                 int last=-1;
                 for(int time:markers) {check(time>last && time<=length);last=time;}
             }
             cues = List.copyOf(cues);
-            check(cues.size() <= 64);
+
             for (var cue : cues) check(cue.start <= length - cue.duration);
         }
         // List order breaks ties. The last active cue owns its channel.
@@ -251,12 +251,12 @@ public record StudioProject(UUID id, int format, long revision, UUID owner, Stri
     // Parsed decimals use the written value of a float, not its widened double.
     static boolean matches(JsonObject encoded,JsonObject input){
         if(encoded.equals(input))return true;
-        try{return Json.parse(encoded.toString(),22000).equals(input);}
+        try{return Json.parse(encoded.toString(),StudioSequence.DOCUMENT_BYTES).equals(input);}
         catch(java.io.IOException invalid){return false;}
     }
     public JsonObject json() { return Json.GSON.toJsonTree(this).getAsJsonObject(); }
     public static StudioProject decode(JsonObject data) {
-        check(data.toString().getBytes(UTF_8).length <= 7400);
+        check(data.toString().getBytes(UTF_8).length <= StudioSequence.DOCUMENT_BYTES);
         var project = Json.GSON.fromJson(data,StudioProject.class);
         check(matches(project.json(),data));
         return project;

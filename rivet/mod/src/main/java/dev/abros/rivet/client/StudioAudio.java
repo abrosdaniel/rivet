@@ -52,7 +52,7 @@ final class StudioAudio {
             var level=Minecraft.getInstance().level;
             if(level==null || mix.origin()!=null && !level.dimension().location().toString().equals(mix.origin().dimension()))continue;
             var samples=StudioTextures.samples(clip.sound());
-            if(samples==null || keep.size()>=4)continue;
+            if(samples==null || keep.size()>=32)continue;
             keep.add(clip.id());
             var voice=voices.get(clip.id());
             if(voice!=null && (!voice.mix.equals(mix) || clip.pad()!=null && stamp!=trigger || Math.abs(time-voice.time)>350)){

@@ -71,6 +71,11 @@ final class ClientStudio {
             case "studioFrame" -> {
                 long generation=packet.get("epoch").getAsLong();
                 var update=Json.GSON.fromJson(packet.get("state"),StudioRun.Snapshot.class);
+                if(packet.has("sameScene")){
+                    if(state==null || generation!=epoch || !state.run().equals(update.run()) || state.revision()!=update.revision())return true;
+                    update=new StudioRun.Snapshot(update.run(),update.revision(),update.pass(),update.sequence(),
+                        update.phase(),state.scene(),update.position(),update.pad(),update.padTime(),update.trigger(),update.paused());
+                }
                 if(generation>epoch || generation==epoch && state!=null && update.sequence()>state.sequence()) {
                     timeline=packet.has("timeline");
                     director=packet.has("director") && packet.get("director").getAsBoolean();

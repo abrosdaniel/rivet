@@ -17,7 +17,7 @@ public record StudioEffect(Type type,int size,StudioPoint anchor,StudioCast.Role
     public record Shape(java.util.List<Point> points,int copies,double speed,double width){
         public Shape{
             points=java.util.List.copyOf(points);
-            if(points.size()<2 || points.size()>32 || copies<1 || copies>12 ||
+            if(points.size()<2 || points.size()>4096 || copies<1 || copies>12 ||
                 !(Math.abs(speed)<=360 && width>=.001 && width<=.2))throw new IllegalArgumentException();
         }
     }

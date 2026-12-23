@@ -5,6 +5,30 @@ import static org.junit.jupiter.api.Assertions.*;
 
 @Tag("postgres")
 class StudioPostgresTest {
+    @Test void partsReopenQuotaRetryAndDelete()throws Exception{
+        var seq=StudioScaleTest.big();
+        var owner=seq.owner();
+        try(var db=new PgDatabase(TestDatabase.settings())){
+            var store=new StudioStore(db);
+            assertEquals(seq.version(1),store.save(owner,seq));
+            assertEquals(seq.version(1),store.save(owner,seq));
+        }
+        try(var db=new PgDatabase(TestDatabase.settings())){
+            var store=new StudioStore(db);
+            var first=store.openSequence(owner,seq.id());
+            assertEquals(seq.version(1),first);
+            var wide=new StudioSequence(2,first.id(),owner,1,"Wide",first.length(),false,first.anchors(),
+                first.tracks(),first.camera(),new StudioSequence.Organization(Map.of("All",java.util.stream.IntStream.range(0,15000)
+                    .mapToObj(i->UUID.randomUUID()).collect(java.util.stream.Collectors.toSet())),Map.of()));
+            assertThrows(StudioStore.ProjectLimit.class,()->new StudioStore(db,1).save(owner,wide));
+            assertEquals(first,store.openSequence(owner,seq.id()));
+            store.save(owner,first.withCamera(null));
+            assertEquals(first.withCamera(null).version(2),store.openSequence(owner,seq.id()));
+            store.manage(owner,seq.id(),2,StudioStore.Action.DELETE_ACTIVE);
+            assertThrows(NoSuchElementException.class,()->store.openSequence(owner,seq.id()));
+        }
+    }
+
     @Test void activeDeletionRequiresOwnerRevisionAndActiveState()throws Exception{
         var doc=StudioSequenceTest.sample();
         var owner=doc.owner();var id=doc.id();
@@ -41,11 +65,13 @@ class StudioPostgresTest {
             assertEquals(last.version(1),store.save(owner,last));
             assertEquals(last.version(2),store.save(owner,last.version(1)));
             var extra=new StudioSequence(2,UUID.randomUUID(),owner,0,"Overflow",5000,false,List.of(),sample.tracks(),null,sample.organization());
-            assertThrows(StudioStore.ProjectLimit.class,()->store.save(owner,extra));
+            assertEquals(extra.version(1),store.save(owner,extra));
+            assertEquals(33,store.list(owner,2).size());
             var id=last.id();
             store.manage(owner,id,2,StudioStore.Action.ARCHIVE);
             store.save(owner,extra);
-            assertThrows(StudioStore.ProjectLimit.class,()->store.manage(owner,id,3,StudioStore.Action.RESTORE));
+            store.manage(owner,id,3,StudioStore.Action.RESTORE);
+            assertEquals(33,store.list(owner,2).size());
         }
     }
 
@@ -59,7 +85,7 @@ class StudioPostgresTest {
             db.transaction(()->{
                 try(var q=db.connection().createStatement()){
                     q.execute("ALTER TABLE studio_projects DROP COLUMN archived");
-                    q.execute("DELETE FROM schema_versions WHERE version=15");
+                    q.execute("DELETE FROM schema_versions WHERE version>=15");
                 }
                 DatabaseMigrations.apply(db);
                 return null;
@@ -130,7 +156,7 @@ class StudioPostgresTest {
         try(var db=new PgDatabase(TestDatabase.settings())) {
             db.transaction(()->{
                 try(var q=db.connection().createStatement()) {
-                    q.execute("DROP TABLE studio_projects");
+                    q.execute("DROP TABLE studio_project_parts,studio_projects");
                     q.execute("DELETE FROM schema_versions WHERE version>=14");
                 }
                 DatabaseMigrations.apply(db);

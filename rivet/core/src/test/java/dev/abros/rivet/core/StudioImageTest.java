@@ -58,7 +58,7 @@ class StudioImageTest {
         var data=asset();
         for(String name:List.of("../test.png","/a.png","old\\test.png","photo.png.exe","test.gif"))
             assertThrows(IOException.class,()->StudioAsset.load(root,name));
-        assertThrows(IllegalArgumentException.class,()->new StudioAsset("x.png",data.asset().hash(),100,2048,2048));
+        assertThrows(IllegalArgumentException.class,()->new StudioAsset("x.png",data.asset().hash(),100,4096,4097));
         assertThrows(IllegalArgumentException.class,()->new StudioAsset("x.png","123",100,1,1));
         var forged=new StudioAsset("x.png",data.asset().hash(),data.bytes().length,10,9);
         assertThrows(IOException.class,()->forged.decode(data.bytes()));

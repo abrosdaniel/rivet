@@ -1155,6 +1155,14 @@ public final class StudioHarness {
                 if(!(mc.screen instanceof StudioWorkbench bench) || bench.flightKey()!=null)
                     throw new AssertionError("Camera track obscured after drag");
                 shot("camera-track");
+                // Exercise both transfer directions with a real, incompressible UUID stream.
+                var path=bench.preview().camera();
+                var keys=new java.util.ArrayList<>(path.shots());
+                for(int ms=2;ms<=4096;ms+=2)
+                    keys.add(new StudioPath.Shot(java.util.UUID.randomUUID(),ms,path.sample(ms,bench.preview().length(),body)));
+                keys.sort(java.util.Comparator.comparingInt(StudioPath.Shot::ms));
+                bench.replaceCamera(new StudioPath(path.dimension(),keys,path.returnMs(),path.clips()));
+                if(bench.preview().camera().shots().size()!=keys.size())throw new AssertionError("Lost camera keys");
                 requireClick(text("showTo"));requireClick(text("fxAll"));
                 requireClick(text("prepare"));step=43;after=System.currentTimeMillis()+600;
             }
@@ -1167,6 +1175,7 @@ public final class StudioHarness {
                 if(run==null)return;
                 long ms=ClientStudio.position(run);
                 var path=run.scene().camera();
+                if(path.shots().size()<2048)throw new AssertionError("Truncated multipart camera");
                 var second=path.clips().getLast();
                 var pose=StudioCamera.current(camera);
                 if(!StudioTerrainClient.loaded(body.x(),body.z()) || Math.abs(body.x()-392)<96)

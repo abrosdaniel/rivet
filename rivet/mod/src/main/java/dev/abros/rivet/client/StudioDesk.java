@@ -35,6 +35,10 @@ final class StudioDesk {
         scaleX=rail+6;
         scaleW=Math.max(1,width-14-scaleX);
     }
+    static String tickLabel(int ms,int step){
+        String label=time(ms);
+        return step>=1000?label.substring(0,label.indexOf('.')):step>=10?label:label+(ms%10);
+    }
     static String time(int ms) {
         return String.format(Locale.ROOT,"%02d:%02d.%02d",ms/60000,ms/1000%60,ms/10%100);
     }
@@ -78,7 +82,7 @@ final class StudioDesk {
             boolean major=t%step==0;
             UiKit.surface(g,px,lanes-(major?6:3),1,major?5:2,UiKit.border());
             if(!major)continue;
-            String mark=step>=1000?time(t).substring(0,5):step>=10?time(t):time(t)+(t%10);
+            String mark=tickLabel(t,step);
             int label=Math.clamp(px-font.width(mark)/2,scaleX,Math.max(scaleX,width-8-font.width(mark)));
             if(label<right)continue;
             Ui.text(g,font,mark,label,ruler+1,UiKit.muted(),false);

@@ -5,7 +5,7 @@ import java.util.function.UnaryOperator;
 
 /** Plain text plus optional, non-overlapping UTF-16 ranges, as used by the game editor. */
 public record StudioText(String text,List<Span> spans) {
-    public static final int LIMIT=512;
+    public static final int LIMIT=StudioSequence.DOCUMENT_BYTES;
     public record Style(Integer color,boolean bold,boolean italic,boolean underline,boolean strike){
         public static final Style DEFAULT=new Style(null,false,false,false,false);
         public Style {

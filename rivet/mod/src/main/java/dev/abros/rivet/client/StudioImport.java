@@ -12,7 +12,7 @@ import net.minecraft.client.sounds.JOrbisAudioStream;
 
 /** Convert local files on a worker. Only bounded still PNG or canonical PCM crosses the wire. */
 record StudioImport(String name,byte[] bytes,String details) {
-    private static final int LIMIT=16*1024*1024;
+    private static final int LIMIT=StudioAsset.MAX_BYTES;
     private static final List<String> formats=List.of("png","jpg","jpeg","webp","wav","ogg");
     static boolean accepts(String name){return formats.contains(extension(name));}
     private static String extension(String name){return name.substring(name.lastIndexOf('.')+1).toLowerCase(Locale.ROOT);}
@@ -25,7 +25,8 @@ record StudioImport(String name,byte[] bytes,String details) {
             return file==null?null:Path.of(file);
         }
     }
-    static StudioImport read(Path path,int kib)throws Exception{
+    static StudioImport read(Path path,int kib)throws Exception{return read(path,kib,2097152);}
+    static StudioImport read(Path path,int kib,int pixels)throws Exception{
         if(!Files.isRegularFile(path,LinkOption.NOFOLLOW_LINKS) || Files.size(path)>LIMIT)throw new IOException();
         String file=path.getFileName().toString(),ext=extension(file);
         String base=file.substring(0,file.lastIndexOf('.')).strip().replaceAll("[^\\p{L}0-9 _-]","_");
@@ -56,7 +57,7 @@ record StudioImport(String name,byte[] bytes,String details) {
                 original=reader.read(0);
             }finally{reader.dispose();}
             int w=original.getWidth(),h=original.getHeight();
-            double scale=Math.min(1,Math.min(2048d/Math.max(w,h),Math.sqrt(2097152d/w/h)));
+            double scale=Math.min(1,Math.min((pixels<=2097152?2048d:8192d)/Math.max(w,h),Math.sqrt((double)pixels/w/h)));
             for(int i=0;i<24;i++,scale*=.8){
                 int x=Math.max(1,(int)(w*scale)),y=Math.max(1,(int)(h*scale));
                 var scaled=new BufferedImage(x,y,BufferedImage.TYPE_INT_ARGB);
@@ -81,17 +82,17 @@ record StudioImport(String name,byte[] bytes,String details) {
         if(ext.equals("ogg")){
             try(var audio=new JOrbisAudioStream(new ByteArrayInputStream(raw))){
                 f=audio.getFormat();
-                ByteBuffer b=audio.read(14*1024*1024);
+                ByteBuffer b=audio.read(LIMIT+1);
                 samples=new byte[b.remaining()];b.get(samples);
             }
         }else try(var audio=AudioSystem.getAudioInputStream(new ByteArrayInputStream(raw))){
             var source=audio.getFormat();
             if(source.getChannels()<1 || source.getChannels()>2 || source.getSampleRate()>96000)throw new IOException();
             f=new AudioFormat(source.getSampleRate(),16,source.getChannels(),true,false);
-            try(var pcm=AudioSystem.getAudioInputStream(f,audio)){samples=pcm.readNBytes(14*1024*1024);}
+            try(var pcm=AudioSystem.getAudioInputStream(f,audio)){samples=pcm.readNBytes(LIMIT+1);}
         }
         int channels=f.getChannels(),rate=(int)f.getSampleRate();
-        if(channels<1 || channels>2 || rate<8000 || rate>96000 || samples.length>=14*1024*1024)throw new IOException();
+        if(channels<1 || channels>2 || rate<8000 || rate>96000 || samples.length>=LIMIT+1)throw new IOException();
         int frames=samples.length/(channels*2);
         if(frames<rate/10)throw new IOException();
         int hz=(int)Math.min(Math.min(rate,48000),(long)((max-44)/2)*rate/frames);

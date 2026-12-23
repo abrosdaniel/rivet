@@ -34,7 +34,7 @@ class StudioMotionTest {
         var bytes=new java.io.ByteArrayOutputStream();
         try(var out=new java.util.zip.DeflaterOutputStream(bytes)){
             out.write(small.json().toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
-            out.write(" ".repeat(22001).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            out.write(" ".repeat(StudioSequence.DOCUMENT_BYTES+1).getBytes(java.nio.charset.StandardCharsets.UTF_8));
         }
         packed.addProperty("zlib",Base64.getEncoder().encodeToString(bytes.toByteArray()));
         assertThrows(IllegalArgumentException.class,()->StudioSequence.decode(packed));

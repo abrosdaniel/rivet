@@ -71,7 +71,7 @@ final class StudioDrawing extends Screen implements UiParentScreen,RivetUiScreen
     @Override public boolean mouseClicked(double mx,double my,int key){
         if(mx>=x && mx<x+side && my>=y && my<y+side){
             if(key==1 && !points.isEmpty())points.removeLast();
-            if(key==0 && points.size()<32)points.add(new StudioEffect.Point(2*(mx-x)/side-1,2*(my-y)/side-1));
+            if(key==0 && points.size()<4096)points.add(new StudioEffect.Point(2*(mx-x)/side-1,2*(my-y)/side-1));
             invalid=false;return true;
         }
         return super.mouseClicked(mx,my,key);
@@ -92,7 +92,7 @@ final class StudioDrawing extends Screen implements UiParentScreen,RivetUiScreen
                 g.fill(a-1,b-1,a+2,b+2,UiKit.text());
             }
             var f=dialog.footer();
-            String hint=invalid?tr("shapeInvalid"):points.size()+"/32 · "+tr("shapeHint");
+            String hint=invalid?tr("shapeInvalid"):points.size()+ " · "+tr("shapeHint");
             g.drawString(font,UiKit.fit(font,hint,f.width()),f.x(),f.y()+4,UiKit.muted());
         });
     }

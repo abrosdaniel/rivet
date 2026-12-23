@@ -27,14 +27,14 @@ public record StudioCast(UUID director, Map<UUID,Set<Role>> assignments,Map<UUID
             exceptions=Set.copyOf(exceptions);
             if(exceptions.contains(director) || !Collections.disjoint(exceptions,assignments.keySet()))throw new IllegalArgumentException();
         }
-        if(exceptions==null && assignments.size()>40)throw new IllegalArgumentException("Too many participants");
+
         var copy=new HashMap<UUID,Set<Role>>();
         assignments.forEach((id,roles)->{
             if(roles.isEmpty())throw new IllegalArgumentException("Missing role");
             copy.put(id,Set.copyOf(roles));
         });
         copy.putIfAbsent(director,Set.of(Role.PARTICIPANT));
-        if(exceptions==null && copy.size()>40)throw new IllegalArgumentException("Too many participants");
+
         assignments=Map.copyOf(copy);
         boolean open=exceptions!=null;
         var settings=new HashMap<UUID,Set<Option>>();

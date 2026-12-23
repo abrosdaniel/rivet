@@ -102,7 +102,8 @@ class StudioSequenceTest {
         var before=source.playback().scenes().getFirst();var after=cut.playback().scenes().getFirst();
         for(int ms:new int[]{0,201,550,1509,1510,1511,2240,3249,3250,4100,4200})
             assertEquals(before.frame(ms),after.frame(ms));
-        assertThrows(IllegalArgumentException.class,()->source.split(0,cue.id(),250));
+        assertEquals(50,source.split(0,cue.id(),250).tracks().getFirst().clips().getFirst().cue().duration());
+        assertThrows(IllegalArgumentException.class,()->source.split(0,cue.id(),cue.start()));
         var command=Cue.action(0,1000,StudioCommand.parse("time set day"));
         var actions=seq.edit(List.of(new Track("Action",false,false,List.of(new Clip(command,null)))),List.of());
         assertThrows(IllegalArgumentException.class,()->actions.split(0,command.id(),500));

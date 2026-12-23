@@ -3,6 +3,7 @@ package dev.abros.rivet.server;
 import com.google.gson.JsonObject;
 import dev.abros.rivet.core.*;
 import dev.abros.rivet.network.Protocol;
+import dev.abros.rivet.network.StudioPart;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.ServerGamePacketListenerImpl;
 import net.neoforged.neoforge.network.PacketDistributor;
@@ -18,7 +19,14 @@ final class ServerClientDelivery {
     }
     static void sendLocalized(ServerPlayer player,JsonObject packet){
         if(!current(player)||!player.connection.hasChannel(Protocol.FeatureState.TYPE)||!ServerIntegration.supports(player,"menu"))return;
-        String encoded="studioFrame".equals(Json.opt(packet,"kind",""))?packet.toString():Json.GSON.toJson(packet);
+        String kind=Json.opt(packet,"kind","");
+        boolean studio=kind.equals("studioFrame") || kind.equals("studio") || kind.equals("studioProbe");
+        String encoded=studio?packet.toString():Json.GSON.toJson(packet);
+        if(studio && encoded.length()>32767 && player.connection.hasChannel(StudioPart.TYPE)
+            && encoded.getBytes(java.nio.charset.StandardCharsets.UTF_8).length<=4*1024*1024){
+            StudioPart.send(encoded,part->PacketDistributor.sendToPlayer(player,part));
+            return;
+        }
         if(encoded.length()>32767){
             var failure=new JsonObject();failure.addProperty("kind","result");failure.addProperty("text",Messages.text("rivet.core.response_is_too_large_narrow_the_e4986e4a"));
             failure.addProperty("request",Json.opt(packet,"request",""));failure.addProperty("error",true);failure.addProperty("code","UNAVAILABLE");failure.addProperty("recovery","retry");encoded=Json.GSON.toJson(failure);

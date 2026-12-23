@@ -73,6 +73,7 @@ record StudioImages(Map<StudioAsset,List<String>> chunks) {
         if(files.size()>settings.number("studio.maxProjectFiles"))return "tooManyMedia";
         long total=0,pixels=0;
         for(var f:files){
+            if((long)f.width()*f.height()>settings.number("studio.maxImagePixels"))return "largePixels";
             if(f.size()>settings.studioFileKiB()*1024)return "largeFile";
             total+=f.size();pixels+=(long)f.width()*f.height();
         }
@@ -94,7 +95,7 @@ record StudioImages(Map<StudioAsset,List<String>> chunks) {
     }
     static void policy(JsonObject packet){
         var settings=ServerDatabase.settings();
-        for(String key:List.of("maxProjectMediaMiB","maxProjectFiles","maxProjectPixels","mediaIdleSeconds","mediaCacheMiB","mediaCacheFiles"))
+        for(String key:List.of("maxImagePixels","maxProjectMediaMiB","maxProjectFiles","maxProjectPixels","mediaIdleSeconds","mediaCacheMiB","mediaCacheFiles"))
             packet.addProperty(key,settings.number("studio."+key));
     }
     static void browse(ServerPlayer p,JsonObject q,JsonObject reply,boolean select){

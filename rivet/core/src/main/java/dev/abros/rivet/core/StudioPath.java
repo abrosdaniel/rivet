@@ -37,7 +37,7 @@ public record StudioPath(String dimension,List<Shot> shots,int returnMs,List<Cli
         if(dimension.length()>128 || !dimension.matches("[a-z0-9_.-]+:[a-z0-9_./-]+") || returnMs<0 || returnMs>60000)
             throw new IllegalArgumentException("Invalid camera path");
         shots=List.copyOf(shots);
-        if(shots.isEmpty() || shots.size()>32)throw new IllegalArgumentException();
+        if(shots.isEmpty())throw new IllegalArgumentException();
         int last=-1;
         var ids=new HashSet<UUID>();
         for(var shot:shots) {
@@ -62,7 +62,14 @@ public record StudioPath(String dimension,List<Shot> shots,int returnMs,List<Cli
         return clips!=null?clips:List.of(new Clip(shots.getFirst().ms,Math.max(length,shots.getFirst().ms+1),returnMs));
     }
     public Clip at(long ms,int length){
-        for(var c:intervals(length))if(c.contains(ms))return c;
+        var ranges=intervals(length);
+        int lo=0,hi=ranges.size();
+        while(lo<hi){
+            int mid=(lo+hi)>>>1;
+            var c=ranges.get(mid);
+            if(c.contains(ms))return c;
+            if(ms<c.start)hi=mid;else lo=mid+1;
+        }
         return null;
     }
     public Clip owner(Shot key,int length){
@@ -70,7 +77,19 @@ public record StudioPath(String dimension,List<Shot> shots,int returnMs,List<Cli
         throw new IllegalArgumentException("Key outside camera clip");
     }
     public List<Shot> keys(Clip c){
-        return shots.stream().filter(k->k.ms>=c.start && k.ms<=c.end-c.back).toList();
+        return shots.subList(upper(c.start-1L),upper(c.end-c.back));
+    }
+    public List<Shot> visible(Clip c,long start,long end){
+        long left=Math.max(c.start,start),right=Math.min(c.end-c.back,end);
+        return left>right?List.of():shots.subList(upper(left-1),upper(right));
+    }
+    private int upper(long time){
+        int lo=0,hi=shots.size();
+        while(lo<hi){
+            int mid=(lo+hi)>>>1;
+            if(shots.get(mid).ms<=time)lo=mid+1;else hi=mid;
+        }
+        return lo;
     }
     public StudioPath replace(Clip old,List<Shot> keys,int back,int length){
         var next=new ArrayList<>(shots);
@@ -142,12 +161,11 @@ public record StudioPath(String dimension,List<Shot> shots,int returnMs,List<Cli
     public Pose sample(long position,int length,Pose body) {
         var c=at(position,length);
         if(c==null)return body;
-        Shot before=null;
-        for(var after:shots){
-            if(after.ms<c.start)continue;
-            if(after.ms>c.end-c.back)break;
-            if(position<after.ms)return before.pose.interpolate(after.pose,(float)(position-before.ms)/(after.ms-before.ms));
-            before=after;
+        int next=upper(position);
+        var before=shots.get(next-1);
+        if(next<shots.size() && shots.get(next).ms<=c.end-c.back){
+            var after=shots.get(next);
+            return before.pose.interpolate(after.pose,(float)(position-before.ms)/(after.ms-before.ms));
         }
         if(c.back>0 && position>=c.end-c.back)
             return before.pose.interpolate(body,(float)(position-c.end+c.back)/c.back);

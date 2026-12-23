@@ -7,7 +7,7 @@ public record StudioBinding(StudioAsset file,Map<String,Double> values,List<Key>
     public record Key(String id,int ms,double value,StudioMotion.Curve curve){
         public Key{
             check(id,value);
-            if(ms<0 || ms>3600000 || curve==null)throw new IllegalArgumentException();
+            if(ms<0 || ms>StudioSequence.MAX_TIME || curve==null)throw new IllegalArgumentException();
         }
     }
     private static void check(String id,double value){
@@ -15,7 +15,7 @@ public record StudioBinding(StudioAsset file,Map<String,Double> values,List<Key>
     }
     public StudioBinding{
         values=Map.copyOf(values);keys=List.copyOf(keys);
-        if(file!=null && !file.program() || values.size()>12 || keys.size()>48)throw new IllegalArgumentException();
+        if(file!=null && !file.program() || values.size()>12)throw new IllegalArgumentException();
         values.forEach(StudioBinding::check);
         var seen=new HashSet<String>();
         for(var k:keys)if(!seen.add(k.id+":"+k.ms))throw new IllegalArgumentException();

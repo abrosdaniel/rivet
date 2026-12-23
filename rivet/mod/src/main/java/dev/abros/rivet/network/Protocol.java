@@ -43,6 +43,9 @@ public final class Protocol {
         public Type<FeatureState> type(){return TYPE;}
     }
     public static void register(RegisterPayloadHandlersEvent event){
+        event.registrar("studio-part-1").optional()
+            .executesOn(net.neoforged.neoforge.network.registration.HandlerThread.NETWORK)
+            .playBidirectional(StudioPart.TYPE,StudioPart.CODEC,StudioPart::receive);
         event.registrar("studio-terrain-2").optional().playToClient(StudioTerrainWire.TYPE,StudioTerrainWire.CODEC,
             (packet,context)->context.enqueueWork(()->StudioTerrainWire.receive.accept(packet)));
         var handshake=event.registrar("rivet-handshake-1").optional();

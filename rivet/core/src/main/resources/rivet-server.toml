@@ -398,6 +398,10 @@ enabled = false
 cameraDistance = 4096
 # Загрузка PNG и WAV из игры для авторов с правами studio.assets и studio.create.
 mediaUpload = true
+# Объём проектов одного автора в МиБ, включая архив. Медиа учитываются отдельно.
+storageMiB = 256
+# Максимальное число пикселей одного изображения после импорта.
+maxImagePixels = 8388608
 maxFileMiB = 10
 maxProjectMediaMiB = 50
 maxProjectFiles = 64

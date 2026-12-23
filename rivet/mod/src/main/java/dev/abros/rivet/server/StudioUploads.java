@@ -51,7 +51,7 @@ final class StudioUploads {
             ServerDataRuntime.workers().execute(ServerWorkQueues.Lane.WRITE,()->{
                 try{
                     if(!server.submit(allowed::getAsBoolean).get(2,java.util.concurrent.TimeUnit.SECONDS))throw new SecurityException();
-                    StudioAsset.install(root,name,u.bytes,kib,files,settings.number("studio.maxLibraryMiB")*1048576L);
+                    StudioAsset.install(root,name,u.bytes,kib,files,settings.number("studio.maxLibraryMiB")*1048576L,settings.number("studio.maxImagePixels"));
                 }catch(Exception e){
                     reply.addProperty("error",true);
                     reply.addProperty("reason",e instanceof java.nio.file.FileAlreadyExistsException?"exists":"uploadFailed");

@@ -23,7 +23,7 @@ public final class StudioTimeline {
         int min=-scene.length(),max=scene.length();
         for(var cue:selected) {
             if(Boolean.TRUE.equals(cue.locked()))return scene;
-            int shortest=cue.keys()==null?100:Math.max(100,cue.keys().getLast().ms());
+            int shortest=cue.keys()==null?1:Math.max(1,cue.keys().getLast().ms());
             min=Math.max(min,grip==Grip.END?shortest-cue.duration():-cue.start());
             max=Math.min(max,grip==Grip.START?cue.duration()-shortest:scene.length()-cue.start()-cue.duration());
         }
