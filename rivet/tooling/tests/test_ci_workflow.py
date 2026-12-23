@@ -65,6 +65,21 @@ class Workflow(unittest.TestCase):
             self.assertLess(job.index('build_provenance.py finish'), job.index('dependency_inventory.py'))
             self.assertLess(job.index('dependency_inventory.py'), job.index('actions/upload-artifact'))
 
+    def test_explicit_release_and_independent_identity_checks(self):
+        ci = (ROOT / '.github/workflows/ci.yml').read_text()
+        release = (ROOT / '.github/workflows/release.yml').read_text()
+        self.assertIn("github.event.workflow_run.event == 'workflow_dispatch'", release)
+        self.assertNotIn("github.event.workflow_run.event == 'push'", release)
+        self.assertIn('commits/main', release)
+        self.assertIn("github.event_name == 'workflow_dispatch' && inputs.publish", ci)
+        job = ci.split('  permissions:\n', 1)[1].split('  trade:\n', 1)[0]
+        self.assertIn('suite: [identity, recovery]', job)
+        for group, scripts in [('identity', ('auth_hybrid_smoke', 'auth_mixed_smoke')),
+                               ('recovery', ('role_network', 'backup_restore_smoke', 'historical_restore_smoke'))]:
+            for script in scripts:
+                step, = [step for step in job.split('      - ') if script + '.py' in step]
+                self.assertIn(f"if: matrix.suite == '{group}'", step)
+
     def test_release_requires_exact_artifact_provenance_from_the_verified_run(self):
         text = (ROOT / '.github/workflows/release.yml').read_text()
         self.assertIn('RUN_ID: ${{ github.event.workflow_run.id }}', text)
@@ -76,7 +91,7 @@ class Workflow(unittest.TestCase):
     def test_studio_sequence_requires_two_clients_and_restart(self):
         text = (ROOT / '.github/workflows/ci.yml').read_text()
         job = text.split('  map-network:\n', 1)[1].split('  builder:\n', 1)[0]
-        self.assertIn('suite: [data, appearance, terrain, studio]', job)
+        self.assertIn('suite: ${{ fromJSON(needs.plan.outputs.suites) }}', job)
         run = next(step for step in job.split('      - ') if 'studio_network.py' in step)
         self.assertIn("if: matrix.suite == 'studio'", run)
         self.assertIn('createdb -U rivet_test rivet_studio_ci', run)

@@ -18,7 +18,7 @@ class CiPlan(unittest.TestCase):
             self.assertEqual([18], result["postgres"])
 
     def test_new_default_branch_release_requires_complete_matrix(self):
-        result = m.plan("push", "refs/heads/main", "main", False)
+        result = m.plan("workflow_dispatch", "refs/heads/main", "main", False, True)
         self.assertTrue(result["full"])
         self.assertTrue(result["publish"])
         self.assertEqual(3, len(result["platforms"]))
@@ -29,7 +29,21 @@ class CiPlan(unittest.TestCase):
         self.assertFalse(result["full"])
         self.assertFalse(result["publish"])
 
-    def test_manual_fast_check_cannot_publish(self):
+    def test_only_explicit_release_on_main_is_eligible(self):
+        studio = 'rivet/mod/src/main/java/dev/abros/rivet/server/ServerStudio.java'
+        result = m.plan('push', 'refs/heads/main', 'main', False, paths=[studio])
+        self.assertFalse(result['full'] or result['publish'])
+        self.assertEqual(['studio'], result['suites'])
+        self.assertEqual(['java', 'postgres', 'ui', 'map-network'], result['checks'])
+        for event, ref, tagged in [('push', 'main', False), ('pull_request', 'main', False),
+                                   ('workflow_dispatch', 'fix', False), ('workflow_dispatch', 'main', True)]:
+            self.assertFalse(m.plan(event, 'refs/heads/' + ref, 'main', tagged, True)['publish'])
+        all_suites = ['data', 'appearance', 'terrain', 'studio']
+        self.assertEqual(all_suites, m.plan('workflow_dispatch', 'refs/heads/main', 'main', False, paths=[studio])['suites'])
+        self.assertEqual(all_suites, m.map_suites([studio, 'unknown']))
+        self.assertEqual(all_suites, m.map_suites([studio, studio.replace('ServerStudio', 'MapTile')]))
+
+    def test_manual_verification_cannot_publish_by_default(self):
         self.assertFalse(m.plan("workflow_dispatch", "refs/heads/main", "main", False, False)["publish"])
 
     def test_manual_full_checks_work_on_branches_without_publishing(self):
@@ -70,7 +84,7 @@ class CiPlan(unittest.TestCase):
                 self.assertTrue(result['native'])
 
     def test_release_cannot_skip_checks_even_for_docs_only(self):
-        result = m.plan('push', 'refs/heads/main', 'main', False, paths=['README.md'])
+        result = m.plan('workflow_dispatch', 'refs/heads/main', 'main', False, True, paths=['README.md'])
         self.assertTrue(result['publish'])
         self.assertEqual(list(m.CHECKS), result['checks'])
 
@@ -144,6 +158,8 @@ class CiPlan(unittest.TestCase):
             return m.verified_run('a/b', sha, '2.14.0', get)
 
         self.assertEqual(19, lookup())
+        self.assertEqual(19, lookup(event='workflow_dispatch', head_branch='main'))
+        self.assertIsNone(lookup(event='push', head_branch='main'))
         for key, value in dict(head_sha='b' * 40, event='pull_request', path='other.yml',
                                head_branch='verify/rivet-2.13.0', conclusion='cancelled',
                                head_repository={'full_name': 'fork/b'}).items():

@@ -1,4 +1,4 @@
-"""Select checks and look up a verified candidate only on a release push to main."""
+"""Select checks and look up a verified candidate for explicit releases."""
 import argparse
 import json
 import re
@@ -17,9 +17,9 @@ def owner(path):
         return None
     name = match[2]
     for prefixes, checks in (
-        (("Studio", "ClientStudio"), ("map-network", "ui")),
+        (("Studio", "ClientStudio", "ServerStudio"), ("map-network", "ui")),
         (("Map", "ClientMap", "MiniMap", "map/"), ("map-network", "ui")),
-        (("Trade", "ClientTrade", "trade/"), ("trade", "ui")),
+        (("Trade", "ClientTrade", "ServerTrade", "trade/"), ("trade", "ui")),
         (("Auth", "ClientAuth", "auth/"), ("permissions", "api-proxy", "ui")),
         (("Chat", "ClientChat"), ("map-network", "adapters", "ui")),
         (("Skin", "ClientSkin", "skins/"), ("map-network", "adapters", "ui")),
@@ -57,7 +57,7 @@ def affected(paths):
             continue
         # Specific fixture rules take precedence over production families.
         if '/uiHarness/' in path or '/compatibilityTest/' in path:
-            domain = next((value for prefix, value in [('Trade', 'trade'), ('MapTerrain', 'map-network'),
+            domain = next((value for prefix, value in [('Trade', 'trade'), ('ServerTrade', 'trade'), ('MapTerrain', 'map-network'),
                 ('CombinedUpdate', 'builder'), ('ChatCompatibility', 'map-network'), ('Reports', 'map-network'),
                 ('BackupRestore', 'permissions'), ('HybridAuth', 'permissions'), ('MixedAuth', 'permissions'), ('AdapterIsolation', 'adapters')]
                 if name.startswith(prefix)), None)
@@ -76,24 +76,35 @@ def affected(paths):
     return [name for name in CHECKS if name in selected]
 
 
-def plan(event, ref, default_branch, published, full_requested=True, paths=None, macos="macos-26-intel"):
+def map_suites(paths):
+    # Narrow the matrix only if every relevant change belongs to Studio.
+    for path in paths or ():
+        if 'map-network' in affected([path]) and not (
+                owner(path) and Path(path).stem.startswith(('Studio', 'ClientStudio', 'ServerStudio'))):
+            return ['data', 'appearance', 'terrain', 'studio']
+    return ['studio'] if paths else ['data', 'appearance', 'terrain', 'studio']
+
+
+def plan(event, ref, default_branch, published, publish_requested=False, paths=None, macos="macos-26-intel"):
     default = ref == "refs/heads/" + default_branch
-    candidate = default and not published and event in ("push", "workflow_dispatch")
+    manual = event == "workflow_dispatch"
     verification = re.fullmatch(r"refs/heads/verify/rivet-\d+\.\d+\.\d+", ref)
-    full = (event == "workflow_dispatch" and full_requested) or (event == "push" and (candidate or bool(verification)))
+    full = manual or (event == "push" and bool(verification))
     checks = list(CHECKS) if full else affected(paths)
-    return dict(full=full, publish=candidate and full, checks=checks,
+    return dict(full=full, publish=manual and publish_requested and default and not published,
+                checks=checks, suites=map_suites(None if full else paths),
                 native=any(c in checks for c in ("ui", "modules", "map-network", "permissions", "trade", "trade-durability", "builder", "envelope", "adapters")),
                 platforms=["ubuntu-latest", "windows-latest", macos] if full else ["ubuntu-latest"],
                 postgres=[17, 18] if full else [18])
 
 
-def verified_run(repository, sha, version, get):
-    """Only reuse a complete same-repository push to the versioned verification branch."""
+def verified_run(repository, sha, version, get, default_branch="main"):
+    """Reuse only full checks of this exact revision, never an ordinary push."""
     branch = f"verify/rivet-{version}"
-    runs = get(f"actions/workflows/ci.yml/runs?head_sha={sha}&event=push&status=success")
+    runs = get(f"actions/workflows/ci.yml/runs?head_sha={sha}&status=success")
     for run in runs["workflow_runs"]:
-        if (run["head_sha"] != sha or run["head_branch"] != branch or run["event"] != "push"
+        if (run["head_sha"] != sha or (run["event"], run["head_branch"]) not in
+                (("push", branch), ("workflow_dispatch", default_branch))
                 or run["conclusion"] != "success" or run["head_repository"]["full_name"] != repository
                 or run["path"] != ".github/workflows/ci.yml"):
             continue
@@ -110,7 +121,7 @@ def main():
     parser.add_argument("--event", required=True)
     parser.add_argument("--ref", required=True)
     parser.add_argument("--default-branch", required=True)
-    parser.add_argument("--full", choices=("true", "false"), default="true")
+    parser.add_argument("--publish", choices=("true", "false"), default="false")
     parser.add_argument("--base", help="Diff base from the event, never shell-interpolated")
     parser.add_argument("--macos", default="")
     args = parser.parse_args()
@@ -130,12 +141,14 @@ def main():
             args.base = base.stdout.strip()
     if args.base and re.fullmatch(r"[0-9a-f]{40}", args.base) and set(args.base) != {'0'}:
         try:
-            paths = subprocess.check_output(['git', '-C', str(root), 'diff', '--name-only',
+            paths = subprocess.check_output(['git', '-C', str(root), 'diff', '--no-renames', '--name-only',
                 args.base, 'HEAD', '--'], text=True).splitlines()
         except subprocess.CalledProcessError:
             pass
-    result = plan(args.event, args.ref, args.default_branch, bool(tagged), args.full == "true", paths, macos)
-    if result["publish"] and args.event == "push" and os.environ.get("GH_TOKEN"):
+    result = plan(args.event, args.ref, args.default_branch, bool(tagged), args.publish == "true", paths, macos)
+    if args.publish == "true" and not result["publish"]:
+        parser.error("Publish requires a manual run on the default branch and an untagged version")
+    if result["publish"] and os.environ.get("GH_TOKEN"):
         repository = os.environ["GITHUB_REPOSITORY"]
         sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip()
 
@@ -143,12 +156,21 @@ def main():
             return json.loads(subprocess.check_output(["gh", "api", f"repos/{repository}/{endpoint}"],
                                                       text=True, timeout=30))
         try:
-            run = verified_run(repository, sha, match[1], get)
+            run = verified_run(repository, sha, match[1], get, args.default_branch)
         except (OSError, subprocess.SubprocessError, KeyError, TypeError, ValueError):
             print("Cannot confirm prior verification. Running full checks.", file=sys.stderr)
             run = None
         if run:
             result.update(source=run, checks=[], native=False)
+    if summary := os.environ.get("GITHUB_STEP_SUMMARY"):
+        mode = "Publish" if result["publish"] else "Full verification" if result["full"] else "Affected components"
+        with open(summary, "a", encoding="utf-8") as out:
+            print(f"## Rivet {match[1]} · {mode}", file=out)
+            if "source" in result:
+                print(f"Reusing the tested bundle from run {result['source']} for the same commit.", file=out)
+            print("Required jobs: " + ", ".join(["contracts", *result["checks"]]), file=out)
+            if "map-network" in result["checks"]:
+                print("\nNetwork suites: " + ", ".join(result["suites"]), file=out)
     for key, value in result.items():
         print(key + "=" + json.dumps(value, separators=(",", ":")))
 

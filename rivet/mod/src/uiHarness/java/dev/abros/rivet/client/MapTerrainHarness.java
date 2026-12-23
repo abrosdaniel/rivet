@@ -108,14 +108,21 @@ public final class MapTerrainHarness {
    }else if(phase==2){if(ticks%20==0)System.out.println("RIVET_TERRAIN_PROGRESS overview="+((Map<?,?>)field(MapTerrainCache.class,"overview")).size()+" textures="+((Map<?,?>)field(MapRegionTextures.class,"textures")).size()+" pending="+((Set<?>)field(MapRegionTextures.class,"pending")).size()+" queued="+((Set<?>)field(MapRegionTextures.class,"scanQueue")).size()+" prepared="+((Map<?,?>)field(MapRegionTextures.class,"prepared")).size());
     if(!settled())return;check(((Map<?,?>)field(MapTerrainCache.class,"images")).size()<=8192,"Full-resolution cache unbounded");check(((Map<?,?>)field(MapTerrainCache.class,"overview")).size()>=9216,"Overview lost evicted tiles");
     var empty=(Map<MapRegionTextures.Key,Long>)field(MapRegionTextures.class,"empty");
-    check(!empty.isEmpty()&&empty.size()<=8192,"Empty region cache absent or unbounded");
-    var emptyKey=empty.entrySet().stream().filter(e2->e2.getKey().dimension().equals(DIM)&&e2.getValue()==WorldMapClient.terrainIndexRevision()).map(Map.Entry::getKey).findFirst().orElseThrow();
+    // The nine populated pages can settle before any empty entry has the new
+    // index revision. Probe the adjacent page and use that same page for discovery.
+    var emptyKey=new MapRegionTextures.Key(DIM,2,0,3);
+    check(empty.size()<=8192,"Empty region cache unbounded");
+    if(!Objects.equals(empty.get(emptyKey),WorldMapClient.terrainIndexRevision())){
+     unsettled="waiting for empty page "+emptyKey;
+     MapRegionTextures.texture(emptyKey,emptyKey.level());
+     return;
+    }
     int scansBefore=(int)field(MapRegionTextures.class,"scans");
     for(int i=0;i<20;i++)check(MapRegionTextures.texture(emptyKey,emptyKey.level())==null,"Empty region produced a texture");
     check((int)field(MapRegionTextures.class,"scans")==scansBefore,"Empty region was rescanned without index changes");
     for(int z=-1;z<=1;z++)for(int x=-1;x<=1;x++){var key=new MapRegionTextures.Key(DIM,x,z,3);retained.put(key,MapRegionTextures.texture(key,3));}
     System.out.println("RIVET_TERRAIN_COLD_OK ms="+(System.nanoTime()-started)/1000000+" chunks=9216 exactPixels=36864");
-    discoveredRegion=empty.keySet().stream().filter(k->k.dimension().equals(DIM)).findFirst().orElseThrow();
+    discoveredRegion=emptyKey;
     var discoveredKey=new WorldMapClient.TileKey(DIM,discoveredRegion.x()*discoveredRegion.chunks(),discoveredRegion.z()*discoveredRegion.chunks());var discoveredTile=new MapTile();
     for(int z=0;z<16;z++)for(int x=0;x<16;x++)discoveredTile.set(x,z,0xffaa7755,80);
     fixture.write(DIM,discoveredKey.x(),discoveredKey.z(),discoveredTile);
@@ -148,6 +155,9 @@ public final class MapTerrainHarness {
     // Cold HUD caches and a late source invalidation must not depend on earlier fixture frames.
     for(String cache:List.of("images","overview"))for(var key:List.copyOf(((Map<WorldMapClient.TileKey,?>)field(MapTerrainCache.class,cache)).keySet()))if(!key.dimension().equals(DIM))MapTerrainCache.forget(key);
     MapTerrainCache.changed(new WorldMapClient.TileKey(DIM,31,31));
+    // Level 3 must be the rendered detail, not a fallback that loses its scan slot each frame.
+    mc.options.guiScale().set(1);mc.resizeDisplay();
+    check(MapDetail.level(MapViewport.MIN_ZOOM,mc.getWindow().getGuiScale())==3,"Terrain fixture requires level 3");
     phase=13;ticks=0;
    }else if(phase==13){
     if(ticks>100)throw new IllegalStateException("Page race sources did not settle: "+raceState());
@@ -185,7 +195,8 @@ public final class MapTerrainHarness {
      ((Map<?,?>)field(WorldMapClient.class,"tiles")).remove(new WorldMapClient.TileKey(DIM,31,31));
     }
     var reloaded=WorldMapClient.tile(MapLayer.surface(DIM),31,31);if(reloaded==null)return;check(reloaded.height(0,0)==height(496,496),"Edited sample lost after eviction");
-    if(!settled())return;check(true,"Overview update");if(!WorldMapClient.previewIo(()->previewsSaved=true))return;phase=8;}
+    if(!settled())return;
+    check(true,"Overview update");if(!WorldMapClient.previewIo(()->previewsSaved=true))return;phase=8;}
    else if(phase==8){if(!previewsSaved)return;
     if(RESTART_FILE!=null)java.nio.file.Files.writeString(java.nio.file.Path.of(RESTART_FILE),fixtureRoot+"\n"+fixtureWorld+"\n"+mc.player.getUUID()+"\n");
     if(!MapTerrainCache.work(()->{coloursHeld.countDown();try{holdColours.await();}catch(InterruptedException ex){Thread.currentThread().interrupt();}}))return;

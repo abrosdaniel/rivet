@@ -1,13 +1,14 @@
 name: Build and test
 on:
   push:
+    branches: [main, 'verify/rivet-*']
   pull_request:
   workflow_dispatch:
     inputs:
-      full:
-        description: Run the complete platform, database and Minecraft checks
+      publish:
+        description: Publish after full verification (main only)
         type: boolean
-        default: true
+        default: false
 concurrency:
   group: rivet-checks-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -19,6 +20,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       source: ${{ steps.select.outputs.source }}
+      suites: ${{ steps.select.outputs.suites }}
       full: ${{ steps.select.outputs.full }}
       publish: ${{ steps.select.outputs.publish }}
       platforms: ${{ steps.select.outputs.platforms }}
@@ -37,8 +39,8 @@ jobs:
           EVENT: ${{ github.event_name }}
           REF: ${{ github.ref }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-          FULL: ${{ github.event_name != 'workflow_dispatch' || inputs.full }}
-        run: python3 rivet/tooling/ci_plan.py --event "$EVENT" --ref "$REF" --default-branch "$DEFAULT_BRANCH" --full "$FULL" --base "$BASE" --macos "$MACOS" >> "$GITHUB_OUTPUT"
+          PUBLISH: ${{ github.event_name == 'workflow_dispatch' && inputs.publish }}
+        run: python3 rivet/tooling/ci_plan.py --event "$EVENT" --ref "$REF" --default-branch "$DEFAULT_BRANCH" --publish "$PUBLISH" --base "$BASE" --macos "$MACOS" >> "$GITHUB_OUTPUT"
   java-linux:
     needs: plan
     if: contains(fromJSON(needs.plan.outputs.checks), 'java')
@@ -430,7 +432,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [data, appearance, terrain, studio]
+        suite: ${{ fromJSON(needs.plan.outputs.suites) }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     services:
@@ -743,6 +745,10 @@ jobs:
   permissions:
     needs: [plan, java-linux]
     if: contains(fromJSON(needs.plan.outputs.checks), 'permissions')
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [identity, recovery]
     runs-on: ubuntu-latest
     timeout-minutes: 45
     services:
@@ -776,8 +782,10 @@ jobs:
           java-version: '21'
       - run: sudo apt-get update && sudo apt-get install -y xvfb libgl1-mesa-dri libglx-mesa0 libegl1 libfontconfig1 libfreetype6 libopenal1
       - name: Verify role permissions and authenticated rename
+        if: matrix.suite == 'recovery'
         run: xvfb-run -a -s '-screen 0 1280x1024x24' python3 rivet/tooling/role_network.py role-network
       - name: Verify hybrid proof failures, revocation and reconnect
+        if: matrix.suite == 'identity'
         # Each of ten isolated scenarios starts both a server and a client.
         # Allow two minutes per cold launch pair. The harness limits each process.
         timeout-minutes: 20
@@ -790,7 +798,7 @@ jobs:
             xvfb-run -a -s '-screen 0 1280x1024x24' python3 rivet/tooling/auth_hybrid_smoke.py "auth-hybrid-$scenario" --case "$scenario" --database "$database" --database-port 5432 --port 25687
           done
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        if: always()
+        if: always() && matrix.suite == 'identity'
         with:
           name: auth-hybrid-proof
           path: |
@@ -799,6 +807,7 @@ jobs:
             auth-hybrid-*/hybrid-server.log
             auth-hybrid-*/hybrid-client.log
       - name: Verify shared game and API password budget
+        if: matrix.suite == 'identity'
         timeout-minutes: 4
         env:
           DATABASE_CONTAINER: ${{ job.services.database.id }}
@@ -806,7 +815,7 @@ jobs:
           docker exec "$DATABASE_CONTAINER" psql -U rivet_test -d postgres -v ON_ERROR_STOP=1 -c 'CREATE DATABASE rivet_auth_mixed'
           xvfb-run -a -s '-screen 0 1280x1024x24' python3 rivet/tooling/auth_mixed_smoke.py auth-mixed --database rivet_auth_mixed --database-port 5432
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        if: always()
+        if: always() && matrix.suite == 'identity'
         with:
           name: auth-mixed-proof
           path: |
@@ -815,12 +824,13 @@ jobs:
             auth-mixed/mixed-server.log
             auth-mixed/mixed-client.log
       - name: Verify native backup, restore and authenticated world login
+        if: matrix.suite == 'recovery'
         timeout-minutes: 10
         env:
           DATABASE_CONTAINER: ${{ job.services.database.id }}
         run: xvfb-run -a -s '-screen 0 1280x1024x24' python3 rivet/tooling/backup_restore_smoke.py backup-restore --database-port 5432 --container "$DATABASE_CONTAINER"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        if: always()
+        if: always() && matrix.suite == 'recovery'
         with:
           name: backup-restore-rehearsal
           path: |
@@ -833,6 +843,7 @@ jobs:
             backup-restore/server-wrong-factor.log
             backup-restore/server-missing-identity.log
       - name: Verify published historical upgrade and backup rollback
+        if: matrix.suite == 'recovery'
         timeout-minutes: 8
         env:
           GH_TOKEN: ${{ github.token }}
@@ -847,7 +858,7 @@ jobs:
           test "${#bundles[@]}" -eq 1
           xvfb-run -a -s '-screen 0 1280x1024x24' python3 rivet/tooling/historical_restore_smoke.py historical-restore --runtime native-runtime --old-bundle historical-release/rivet-2.12.3-mc1.21.1-neoforge.jar --candidate-bundle "${bundles[0]}" --database-port 5432 --container "$DATABASE_CONTAINER"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        if: always()
+        if: always() && matrix.suite == 'recovery'
         with:
           name: historical-restore-rehearsal
           path: |
@@ -864,7 +875,7 @@ jobs:
             historical-restore/server-baseline-rollback.log
             historical-restore/client-baseline-rollback.log
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        if: failure()
+        if: failure() && matrix.suite == 'recovery'
         with:
           name: role-permission-regression-logs
           path: |
@@ -1048,6 +1059,7 @@ jobs:
               raise SystemExit('Required checks did not pass: ' + ', '.join(failed))
           PYVERIFY
       - name: Record release eligibility
+        if: needs.plan.outputs.full == 'true'
         env:
           SOURCE: ${{ needs.plan.outputs.source || github.run_id }}
           PUBLISH: ${{ needs.plan.outputs.publish }}
@@ -1059,6 +1071,7 @@ jobs:
           Path('release-intent.json').write_text(json.dumps({'publish': os.environ['PUBLISH'] == 'true', 'commit': os.environ['COMMIT'], 'source': int(os.environ['SOURCE'])}))
           PYINTENT
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: needs.plan.outputs.full == 'true'
         with:
           name: release-intent
           path: release-intent.json
