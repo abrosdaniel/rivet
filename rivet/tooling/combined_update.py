@@ -1,6 +1,6 @@
 """Packaged UI -> helper -> packaged reconnect. Never targets an existing game profile.
 
-Use --source-2-15-0, --source-2-14-0 or --source-2-13-0 for a pinned published client. The default fixture rewrites candidate metadata.
+Use --source-2-16-0, --source-2-15-0, --source-2-14-0 or --source-2-13-0 for a pinned published client. The default fixture rewrites candidate metadata.
 Unpublished core bytes are supplied through the verified download cache; pack bytes
 travel through the real server transport. Production URL policy stays unchanged.
 """
@@ -145,6 +145,7 @@ def main():
     parser.add_argument('--routes', nargs='+', choices=['direct', 'proxy', 'fallback'], default=['direct'])
     sources = parser.add_mutually_exclusive_group()
     published = {
+        '2.16.0': '46e7342704cbbf27693350f2ce7074ed5f33fad0691359fc5c495cd804becccd',
         '2.15.0': '527f646cde4325e5df2f769c632e526eff4d5cc6fb10d8bc05a7233ebdd4582d',
         '2.13.0': '4190eecd98f33310d12dce450faeb488e189d0c36d6c721cf84f3b1cb7851ec0',
         '2.14.0': 'dadc0b8627e3d247ea9fc0495156babf90e2e4ffb6eaa34f815a99b8fefb13d1',

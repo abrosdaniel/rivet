@@ -6,6 +6,11 @@ import java.util.*;
 public final class CompatibilityMixinPlugin implements IMixinConfigPlugin {
  public void onLoad(String p){} public String getRefMapperConfig(){return null;}
  public boolean shouldApplyMixin(String target,String mixin){
+  // Sodium replaces setupRender and centres terrain on the camera itself. Its
+  // replacement has no vanilla player coordinate stores for our grid adjustment.
+  if(mixin.equals("dev.abros.rivet.mixin.StudioViewAreaMixin"))
+   return StudioRenderer.usesVanillaGrid(getClass().getClassLoader());
+  if(!mixin.startsWith("dev.abros.rivet.mixin.compat."))return true;
   if(mixin.contains("Indexor"))return indexorSupported();
   if(mixin.contains("BrewinChat"))return brewinSupported(target);
   if(mixin.contains("Envelope"))return envelopeSupported();

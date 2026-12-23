@@ -55,6 +55,7 @@ public final class StudioTerrainClient {
         chunk.replaceWithPacketData(body.getReadBuffer(),body.getHeightmaps(),body.getBlockEntitiesTagsConsumer(pos.x,pos.z));
         extra.put(pos.toLong(),chunk);
         level.onChunkLoaded(pos);
+        StudioSodium.blocksLoaded(level,pos);
         // Keep vanilla's queued light work and mesh invalidation, without replacing body chunks.
         applying=chunk;
         try{mc.getConnection().handleLevelChunkWithLight(packet);}
