@@ -20,4 +20,52 @@ class StudioPathTest {
         assertThrows(IllegalArgumentException.class,()->new StudioPath(path.dimension(),List.of(last,first),0));
         assertThrows(IllegalArgumentException.class,()->new Pose(Double.NaN,0,0,0,0,0,80));
     }
+    @Test void separateFlightsReleaseControlAndRoundTrip(){
+        var body=new Pose(0,65,0,45,0,0,75);
+        var a=new Pose(390,120,8,90,0,0,70);
+        var b=new Pose(460,120,8,135,0,0,70);
+        var track=StudioPath.start("minecraft:overworld",1000,4000,a).insert(6000,9000,b,12000);
+        var first=track.clips().getFirst();
+        var last=track.clips().getLast();
+        assertSame(body,track.sample(999,12000,body));
+        assertEquals(a,track.sample(3999,12000,body));
+        assertNull(track.at(4000,12000));
+        assertSame(body,track.sample(5000,12000,body));
+        assertEquals(b,track.sample(6000,12000,body));
+        assertSame(body,track.sample(9000,12000,body));
+        var key=new Shot(UUID.randomUUID(),2000,b);
+        var edited=track.edit(key,key,500,12000);
+        assertEquals(4500,edited.clips().getFirst().end());
+        assertEquals(b,edited.sample(2000,12000,body));
+        assertEquals(195,edited.sample(4250,12000,body).x());
+        assertEquals(last,edited.clips().getLast());
+        var moved=edited.move(edited.clips().getFirst(),500,12000);
+        assertEquals(2500,moved.shots().get(1).ms());
+        assertEquals(9000,moved.minimumLength());
+        assertEquals(moved,Json.GSON.fromJson(Json.GSON.toJson(moved),StudioPath.class));
+        assertThrows(IllegalArgumentException.class,()->track.move(first,2500,12000));
+        assertThrows(IllegalArgumentException.class,()->track.move(last,4000,12000));
+        assertThrows(IllegalArgumentException.class,()->track.insert(2000,3000,a,12000));
+        var one=track.replace(first,List.of(),0,12000);
+        assertEquals(List.of(last),one.clips());
+        assertNull(one.replace(last,List.of(),0,12000));
+    }
+
+    @Test void oldPathHoldsLastKeyUntilSceneReturn(){
+        var a=new Pose(400,100,0,0,0,0,70);
+        var b=new Pose(0,100,0,0,0,0,70);
+        var old=new StudioPath("minecraft:overworld",List.of(new Shot(UUID.randomUUID(),3000,a)),1000);
+        var raw=Json.GSON.toJsonTree(old).getAsJsonObject();
+        raw.remove("clips");
+        var restored=Json.GSON.fromJson(raw,StudioPath.class);
+        assertEquals(a,restored.sample(8000,10000,b));
+        assertEquals(200,restored.sample(9500,10000,b).x());
+        var moved=restored.move(restored.intervals(10000).getFirst(),-1000,10000);
+        assertEquals(9000,moved.minimumLength());
+        assertEquals(200,moved.sample(8500,10000,b).x());
+        assertSame(b,moved.sample(9000,10000,b));
+        var extended=restored.insert(0,2000,b,10000);
+        assertEquals(200,extended.sample(9500,10000,b).x());
+        assertNull(extended.at(2500,10000));
+    }
 }

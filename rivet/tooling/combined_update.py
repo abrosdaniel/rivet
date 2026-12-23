@@ -1,6 +1,6 @@
 """Packaged UI -> helper -> packaged reconnect. Never targets an existing game profile.
 
-Use --source-2-13-0 for the pinned published client. The default fixture rewrites candidate metadata.
+Use --source-2-14-0 or --source-2-13-0 for a pinned published client. The default fixture rewrites candidate metadata.
 Unpublished core bytes are supplied through the verified download cache; pack bytes
 travel through the real server transport. Production URL policy stays unchanged.
 """
@@ -143,13 +143,24 @@ def main():
     parser.add_argument('--prefer-ipv6', action='store_true', help='Prefer IPv6 in client JVMs to cover localhost resolution independently of host defaults')
     parser.add_argument('--alias-reconnect', action='store_true', help='Also reconnect through the other game address without reinstalling')
     parser.add_argument('--routes', nargs='+', choices=['direct', 'proxy', 'fallback'], default=['direct'])
-    parser.add_argument('--source-2-13-0', type=Path, help='Original Rivet 2.13.0 client bundle')
+    sources = parser.add_mutually_exclusive_group()
+    published = {
+        '2.13.0': '4190eecd98f33310d12dce450faeb488e189d0c36d6c721cf84f3b1cb7851ec0',
+        '2.14.0': 'dadc0b8627e3d247ea9fc0495156babf90e2e4ffb6eaa34f815a99b8fefb13d1',
+    }
+    for version in published:
+        sources.add_argument('--source-' + version.replace('.', '-'), type=Path,
+                             help=f'Original Rivet {version} client bundle')
     args = parser.parse_args()
-    if args.source_2_13_0:
-        with args.source_2_13_0.open('rb') as stream:
-            if hashlib.file_digest(stream, 'sha256').hexdigest() != '4190eecd98f33310d12dce450faeb488e189d0c36d6c721cf84f3b1cb7851ec0':
-                parser.error('Expected unmodified 2.13.0 release bundle')
-        print('Verified published 2.13.0 client SHA-256', flush=True)
+    published_client = None
+    for version, digest in published.items():
+        path = getattr(args, 'source_' + version.replace('.', '_'))
+        if path:
+            with path.open('rb') as stream:
+                if hashlib.file_digest(stream, 'sha256').hexdigest() != digest:
+                    parser.error(f'Expected unmodified {version} release bundle')
+            print(f'Verified published {version} client SHA-256', flush=True)
+            published_client = path
     if 'fallback' in args.routes and args.routes[-1] != 'fallback':
         parser.error('fallback must be the last route (it closes the pack proxy)')
     root = Path(__file__).resolve().parents[2]
@@ -210,8 +221,8 @@ def main():
                 game = work / f'client-{route}-{profile}-{scale}'
                 (game / 'mods').mkdir(parents=True)
                 (game / 'config').mkdir()
-                if args.source_2_13_0:
-                    shutil.copyfile(args.source_2_13_0, game / 'mods/rivet-old.jar')
+                if published_client:
+                    shutil.copyfile(published_client, game / 'mods/rivet-old.jar')
                 else:
                     (game / 'mods/rivet-old.jar').write_bytes(old_fixture(bundle, args.version))
                 shutil.copy2(args.fixtures, game / 'mods')

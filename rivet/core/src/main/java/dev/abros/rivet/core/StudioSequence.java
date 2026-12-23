@@ -97,7 +97,7 @@ public record StudioSequence(int format,UUID id,UUID owner,long revision,String 
             check(ids.add(c.cue.id()) && c.cue.start()<=length-c.cue.duration());
         }
         check(ids.size()<=48);
-        if(camera!=null)check(camera.shots().getLast().ms()<=length-camera.returnMs());
+        if(camera!=null)check(camera.minimumLength()<=length);
     }
     /** Return the same document for an invalid drop. Adjacent anchors never overwrite one another. */
     public StudioSequence relocateAnchor(int index,int ms){

@@ -56,7 +56,7 @@ def stage(work, env, mode):
     clients = []
 
     def launch(role):
-        guest = role in ("guest", "spectator", "operator", "viewer", "performer", "observer", "watcher", "listener")
+        guest = role in ("flyactor", "flyviewer", "guest", "spectator", "operator", "viewer", "performer", "observer", "watcher", "listener")
         profile = work / (role if guest else "client")
         if role == "listener" and mode in ("packages", "late"):
             profile = work / (mode + "-listener")
@@ -66,7 +66,7 @@ def stage(work, env, mode):
             shutil.copy(work / "client/options.txt", profile / "options.txt")
         log = work / (role + ".log")
         args = command(work, java, "client") + [
-            "--username", "StudioGuest" if guest else "StudioAuthor", "--width", "960" if role == "palette" and env.get("RIVET_TEST_NARROW") else "1280",
+            "--username", "StudioActor" if role == "flyactor" else "StudioGuest" if guest else "StudioAuthor", "--width", "960" if role == "palette" and env.get("RIVET_TEST_NARROW") else "1280",
             "--height", "720" if role == "palette" and env.get("RIVET_TEST_NARROW") else "1024"]
         if role == "showroom":
             env["RIVET_STUDIO_PILOT"] = str(Path(__file__).resolve().parents[2] / "ai/studio/night-sky-v2.rivetstudio")
@@ -87,11 +87,25 @@ def stage(work, env, mode):
                                   stdin=subprocess.PIPE, stdout=output, stderr=subprocess.STDOUT, text=True)
     try:
         wait(server, path, "Done (")
+        if mode == "audienceLoad":
+            wait(server, path, "STUDIO_LOAD_OK")
+            for line in path.read_text(errors="replace").splitlines():
+                if "STUDIO_LOAD" in line:
+                    print(line)
+            return
         actor = uuid.UUID(bytes=hashlib.md5(b"OfflinePlayer:StudioAuthor").digest(), version=3)
         for node in ("access", "create", "edit", "preview", "direct", "cameras", "assets"):
             server.stdin.write(f"lp user {actor} permission set rivet.studio.{node} true\n")
             server.stdin.flush()
             time.sleep(.4)
+        if mode == "flyby":
+            launch("flyactor")
+            server.stdin.write("gamemode creative StudioActor\ntp StudioActor 397 120 8\n")
+            server.stdin.flush()
+            launch("flyviewer")
+            server.stdin.write("fill 394 119 6 409 119 10 stone\ntp StudioActor 397 120 8\n"
+                               "summon pig 398 120 8 {Tags:[StudioPig],NoAI:1b,PersistenceRequired:1b}\n")
+            server.stdin.flush()
         if mode == "sequence":
             env["RIVET_TEST_MONTAGE"] = "Edit-" + uuid.uuid4().hex[:8]
             directory = work / "server/rivet/studio/materials"
@@ -158,6 +172,13 @@ def stage(work, env, mode):
         templates = work / "client/rivet/studio/templates"
         previous = set(templates.glob("*.rivetstudio"))
         launch(mode)
+        if mode == "flyby":
+            for client, log, role in clients:
+                if role != "flyactor":
+                    wait(client, log, "STUDIO_ACTORS_PAIRED")
+            server.stdin.write("setblock 398 119 8 gold_block\ntp StudioActor 405 120 8 90 0\ntp @e[tag=StudioPig] 406 120 8\n"
+                               "item replace entity StudioActor weapon.mainhand with golden_axe\n")
+            server.stdin.flush()
         if mode in ("packages", "late"):
             wait(clients[-1][0], clients[-1][1], "STUDIO_SHOW")
             server.stdin.write("time set 13450\nweather clear\ngamemode creative StudioAuthor\ngamemode creative StudioGuest\nfill -4 179 -2 5 179 3 stone\ntp StudioAuthor 0.5 180 0.5 0 -16\ntp StudioGuest 2.5 180 0.5 5 -16\n")
@@ -254,6 +275,8 @@ def main():
     parser.add_argument("--database", required=True)
     parser.add_argument("--game-port", required=True, type=int)
     suites = parser.add_mutually_exclusive_group()
+    suites.add_argument("--audience-load", action="store_true", help="Server-side camera load with 100 simulated viewers")
+    suites.add_argument("--camera-only", action="store_true", help="Remote camera clips with director and viewer")
     suites.add_argument("--sequence-only", action="store_true", help="Two players, timeline actions and server restart")
     suites.add_argument("--packages-only", action="store_true", help="Run package, offline director, late join and restart scenarios")
     args = parser.parse_args()
@@ -277,6 +300,12 @@ def main():
     env["MOD_CLASSES"] = os.pathsep.join("rivet%%" + str(work / "build" / part) for part in (
         "mod/classes/java/main", "mod/resources/main", "mod/classes/java/uiHarness",
         "core/classes/java/main", "core/resources/main", "api/classes/java/main"))
+    if args.audience_load:
+        stage(work, env, "audienceLoad")
+        return
+    if args.camera_only:
+        stage(work, env, "flyby")
+        return
     if args.sequence_only:
         for mode in ("sequence", "reopen", "library"):
             stage(work, env, mode)

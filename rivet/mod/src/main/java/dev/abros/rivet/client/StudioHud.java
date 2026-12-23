@@ -146,7 +146,7 @@ final class StudioHud {
         if(active!=null){
             int seconds=(int)Math.min(active.scene().length(),ClientStudio.position(active))/1000;
             String key=RivetHud.INTERACT.isUnbound()?net.minecraft.network.chat.Component.translatable("key.rivet.hudInteract").getString():RivetHud.INTERACT.getTranslatedKeyMessage().getString();
-            status=(captured?key+" · ":"")+Client.text("studio."+active.phase().name())+"  ·  "+seconds+" / "+active.scene().length()/1000+" s  ·  "+ClientStudio.audience;
+            status=(captured?key+" · ":"")+Client.text("studio."+active.phase().name())+"  ·  "+seconds+" / "+active.scene().length()/1000+" s  ·  "+ClientStudio.audienceLabel();
         }
         int detail=Math.min(w-inset-32,font.width(status));
         Ui.text(g,font,UiKit.fit(font,name,w-inset-detail-16),x+inset,ty,UiKit.text(),false);

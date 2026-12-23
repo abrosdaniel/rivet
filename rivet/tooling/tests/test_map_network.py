@@ -58,6 +58,18 @@ class MapNetwork(unittest.TestCase):
         child.kill.assert_called_once()
         self.assertEqual([35, 5, 5], [call.kwargs['timeout'] for call in child.wait.call_args_list])
 
+    def test_shutdown_dump_is_bounded_and_preserves_timeout(self):
+        with tempfile.TemporaryDirectory() as directory:
+            child = Mock(pid=235)
+            child.poll.return_value = None
+            child.wait.side_effect = [subprocess.TimeoutExpired("java", 35), 0]
+            with patch.object(m.subprocess, "run", side_effect=subprocess.TimeoutExpired("jcmd", 3)) as run:
+                with self.assertRaisesRegex(RuntimeError, "within 35 seconds"):
+                    m.stop_server(child, Path(directory) / "server.log")
+                self.assertEqual(["235", "Thread.print"], run.call_args.args[0][1:])
+                self.assertEqual(3, run.call_args.kwargs["timeout"])
+            child.terminate.assert_called_once()
+
     def test_shutdown_failure_marker_is_not_hidden_by_client_success(self):
         with tempfile.TemporaryDirectory() as directory:
             log = Path(directory) / 'server.log'

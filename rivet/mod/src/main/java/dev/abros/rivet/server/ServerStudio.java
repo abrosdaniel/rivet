@@ -21,9 +21,9 @@ final class ServerStudio {
     private static long now() { return System.nanoTime()/1_000_000; }
 
     static void start() { store=new StudioStore(ServerDatabase.get()); }
-    static void stop() { clear(); store=null; }
-    private static void clear() { show=null; holdUntil=0; director=null; cast=null; actions=null; preparing=liveMedia=null; cameras=images=false; epoch++; }
-    private static boolean can(ServerPlayer p,String right) {
+    static void stop() { StudioTerrain.clear(true);clear(); store=null; }
+    private static void clear() { StudioTerrain.clear(false);show=null; holdUntil=0; director=null; cast=null; actions=null; preparing=liveMedia=null; cameras=images=false; epoch++; }
+    static boolean can(ServerPlayer p,String right) {
         return store!=null && ServerFeatures.currentPlayer(p) && ServerIntegration.supports(p,"studio")
             && ServerCommands.allowed(p,"rivet.studio.access") && ServerCommands.allowed(p,"rivet.studio."+right);
     }
@@ -60,6 +60,7 @@ final class ServerStudio {
     }
     static void install() {
         NeoForge.EVENT_BUS.addListener((ServerTickEvent.Post e)->{
+            StudioTerrain.tick(e.getServer().getTickCount());
             if(preparing!=null){prepareTick();return;}
             if(show==null) return;
             if(holdUntil!=0){
@@ -170,11 +171,18 @@ final class ServerStudio {
             clear();
             return;
         }
+        if(pending.project.hasCamera()){
+            var scene=pending.project.scenes().get(pending.index);
+            for(var p:pending.participants.values())if(!pending.cast.controlsBody(p.getUUID()))
+                StudioTerrain.prepare(p,scene.camera(),scene.length(),pending.position,pending.participants.size());
+        }
         pending.pump(now());
         if(pending.warm){
             int ready=pending.ready.size();
-            if(ready!=pending.reported){
-                pending.reported=ready;
+            int progress=Objects.hash(ready,pending.materials());
+            if(progress!=pending.reported){
+                pending.reported=progress;
+                pending.reply.addProperty("materials",pending.materials());
                 var waiting=pending.participants.entrySet().stream().filter(e->!pending.ready.contains(e.getKey()))
                     .map(e->e.getValue().getGameProfile().getName()).sorted().toList();
                 pending.reply.add("waiting",Json.GSON.toJsonTree(waiting));
@@ -182,12 +190,17 @@ final class ServerStudio {
                 pending.reply.addProperty("progress",!waiting.isEmpty());
                 ServerFeatures.send(pending.author,pending.reply.deepCopy());
             }
-            if(ready==pending.participants.size())preparing=null;
+            if(ready==pending.participants.size()){
+                for(var p:pending.participants.values())StudioTerrain.keepWarm(p);
+                preparing=null;
+            }
             return;
         }
         if(pending.timeline==null?pending.ready.size()!=pending.participants.size():!pending.ready.contains(pending.author.getUUID()))return;
+        // The director starts a sequence. Viewers join at the current timestamp.
+        // Legacy shows retain their original recipient barrier. Never replay actions for late arrivals.
         // The first cue can fire at time zero. Wait before arming, never replay a command.
-        if(pending.actions!=null && pending.actions.waitingForRecipients(now()))return;
+        if(pending.timeline==null && pending.actions!=null && pending.actions.waitingForRecipients(now()))return;
         show=pending.timeline==null?new StudioRun(pending.project,pending.index,pending.position,now()):
             new StudioRun(pending.timeline,pending.position,now());
         actions=pending.actions;
@@ -255,11 +268,25 @@ final class ServerStudio {
             .filter(p->p!=null && AuthServer.authenticated(p) && ServerIntegration.supports(p,"studio"))
             .filter(p->!effects || ServerIntegration.supports(p,"studio-fx"))
             .filter(p->!aurora || ServerIntegration.supports(p,"studio-sky"))
-            .filter(p->liveMedia==null || (show.done() || holdUntil!=0 ? liveMedia.ready.contains(p.getUUID()) && liveMedia.participants.get(p.getUUID())==p : liveMedia.watching(p,state.pass(),now()))).toList();
+            .filter(p->liveMedia==null || (show.done() || holdUntil!=0 ? liveMedia.ready.contains(p.getUUID()) && liveMedia.participants.get(p.getUUID())==p : liveMedia.watching(p,state,now()))).toList();
         for(var p:connected) {
             var frame=packet.deepCopy();
             frame.addProperty("director",p==director);
             if(p==director)stage(frame,state);
+            if(liveMedia!=null && cameras){
+                if(!cast.controlsBody(p.getUUID()))frame.addProperty("cameraTicket",liveMedia.ticket.toString());
+                if(p==director){
+                    long stamp=now();
+                    var visible=new HashSet<UUID>();
+                    for(var viewer:connected)if(liveMedia.rendered(viewer,stamp))visible.add(viewer.getUUID());
+                    frame.addProperty("visibleCount",visible.size());
+                    if(visible.size()<recipients.size())frame.addProperty("loading",recipients.stream()
+                        .filter(id->!visible.contains(id)).map(director.server.getPlayerList()::getPlayer)
+                        .filter(Objects::nonNull).limit(12).map(v->v.getGameProfile().getName())
+                        .collect(java.util.stream.Collectors.joining(", ")));
+                    frame.addProperty("expectedCount",recipients.size());
+                }
+            }
             if(show.timeline()!=null)frame.addProperty("transit",Math.clamp(p.connection.latency()/2,0,250));
             if(show.timeline()!=null)frame.addProperty("timeline",true);
             if(show.timeline()!=null)frame.addProperty("until",show.timeline().next(state.position(),true));
@@ -292,6 +319,9 @@ final class ServerStudio {
                 frame.addProperty("controlsBody",true);
                 frame.getAsJsonObject("state").getAsJsonObject("scene").remove("camera");
             }
+            if(!show.done() && holdUntil==0 && !cast.controlsBody(p.getUUID()))
+                StudioTerrain.playback(p,state.scene().camera(),state.scene().length(),state.position(),
+                    state.phase()==StudioRun.Phase.PLAYING);
             ServerFeatures.send(p,frame);
         }
         if(show.done()) clear();
@@ -302,6 +332,16 @@ final class ServerStudio {
         var op=Json.str(q,"op");
         var reply=ServerFeatures.message("studio","");
         reply.addProperty("request",Json.str(q,"request"));
+        if(op.equals("cancelWarm")){
+            if(preparing!=null && preparing.warm && preparing.author==p &&
+                Json.str(q,"request").equals(Json.str(preparing.reply,"request"))){
+                if(q.has("launch")){
+                    for(var viewer:preparing.participants.values())StudioTerrain.keepWarm(viewer);
+                    preparing=null;
+                }else clear();
+            }
+            return;
+        }
         boolean sequence=q.has("sequence");
         if(sequence && !ServerIntegration.supports(p,"studio-sequence"))throw new SecurityException();
         if(op.equals("roster")){
@@ -369,9 +409,17 @@ final class ServerStudio {
             StudioImages.browse(p,q,reply,op.equals("image"));
             return;
         }
+        if(op.equals("leaveFlight")){StudioTerrain.leave(p);return;}
         if(op.equals("flight")){
             if(!can(p,"cameras") || !p.isAlive())throw new CommunityFailure(CommunityFailure.Code.FORBIDDEN,Messages.text("rivet.core.insufficient_permissions_3f48d3d9"));
             reply.addProperty("kind","studioFlight");
+            reply.addProperty("distance",ServerDatabase.settings().number("studio.cameraDistance"));
+            reply.addProperty("stream",StudioTerrain.enabled(p));
+            if(q.has("pose")){
+                var pose=Json.GSON.fromJson(q.get("pose"),StudioPath.Pose.class);
+                if(StudioTerrain.allowed(p,pose))StudioTerrain.flight(p,pose);
+                else reply.addProperty("outside",true);
+            }
             ServerFeatures.send(p,reply);
             return;
         }
@@ -460,6 +508,13 @@ final class ServerStudio {
                 }else media=new StudioImages(Map.of());
                 server.execute(()->{
                     if(store!=runtime || !can(p,right)) return;
+                    if((starting || op.equals("apply")) && loaded!=null && loaded.hasCamera() &&
+                        (!can(p,"cameras") || loaded.scenes().stream().map(StudioProject.Scene::camera)
+                            .filter(Objects::nonNull).anyMatch(path->path.shots().stream().anyMatch(k->!StudioTerrain.allowed(p,k.pose()))))){
+                        reply.addProperty("error",true);
+                        reply.addProperty("reason",can(p,"cameras")?"camRange":"camDenied");
+                        ServerFeatures.send(p,reply);return;
+                    }
                     if(op.equals("apply")){
                         try{
                             if(epoch!=expected || director!=p || show==null || holdUntil!=0 || !can(p,"edit")

@@ -22,6 +22,8 @@ final class ClientStudio {
         return run.padTime()+(!timeline && run.phase()==StudioRun.Phase.PAUSED?0:elapsed());
     }
     static int audience;
+    static String readiness="",loading="";
+    static String audienceLabel(){return readiness.isEmpty()?Integer.toString(audience):readiness;}
     static String commands="",stage="",nextStage="",outside="";
     static boolean hasDraft(StudioRun.Snapshot run){return bench!=null && bench.changedSince(run);}
     record ActorAction(java.util.UUID run,int pass,java.util.UUID actor,StudioPoint target,StudioRun.MoveStatus status){}
@@ -49,7 +51,7 @@ final class ClientStudio {
         editor.returnTo(parent);
         Minecraft.getInstance().setScreen(editor);
     }
-    static void reset() { StudioAudio.stop();StudioTextures.reset();epoch=-1; commands=stage=nextStage=outside="";action=null; director=false; audience=0; state=null; editor=null;bench=null; }
+    static void reset() { StudioReadiness.reset();readiness=loading="";StudioAudio.stop();StudioTextures.reset();epoch=-1; commands=stage=nextStage=outside="";action=null; director=false; audience=0; state=null; editor=null;bench=null; }
     static long now() { return System.nanoTime()/1_000_000; }
     static StudioRun.Snapshot active() {
         if(state==null || now()-received>2500) return null;
@@ -94,7 +96,11 @@ final class ClientStudio {
                     until=packet.has("until")?packet.get("until").getAsLong():Long.MAX_VALUE;
                     epoch=generation;
                     state=update;
+                    loading=director?Json.opt(packet,"loading",""):"";
+                    readiness=director && packet.has("visibleCount")?
+                        Client.text("studio.readyCount")+" "+packet.get("visibleCount").getAsInt()+"/"+packet.get("expectedCount").getAsInt():"";
                     received=now()-(packet.has("transit")?Math.clamp(packet.get("transit").getAsInt(),0,250):0);
+                    StudioReadiness.report(Json.opt(packet,"cameraTicket",""),update);
                 }
             }
             default -> { return bench!=null && bench.receive(packet) || editor!=null && editor.receive(packet); }

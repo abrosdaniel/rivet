@@ -33,7 +33,7 @@ final class StudioFlight extends Screen implements RivetUiScreen {
         var mc=Minecraft.getInstance();
         if(owner instanceof StudioWorkbench bench && bench.flightKey()!=null){
             var key=bench.flightKey().pose();
-            if(mc.player.distanceToSqr(key.x(),key.y(),key.z())<96*96 && mc.level.hasChunkAt(BlockPos.containing(key.x(),key.y(),key.z())))pose=key;
+            pose=key;
         }
         expires=ClientStudio.now()+2400;
     }
@@ -49,16 +49,22 @@ final class StudioFlight extends Screen implements RivetUiScreen {
         return pose()!=null && owner instanceof StudioWorkbench bench?
             bench.preview().frame(bench.position(),0,0,bench.pausedTime()):null;
     }
-    private boolean authorized;
+    private boolean authorized,stream;
+    private int limit;
+    private double speed=.35;
+    private Vec3 velocity=Vec3.ZERO;
     StudioPath.Pose pose() {
         var mc=Minecraft.getInstance();
-        return authorized && ClientStudio.now()<expires && mc.level==level && mc.player==player && mc.player.isAlive()?pose:null;
+        return authorized && StudioTerrainClient.loaded(pose.x(),pose.z()) && ClientStudio.now()<expires && mc.level==level && mc.player==player && mc.player.isAlive()?pose:null;
     }
     boolean receive(JsonObject reply) {
         if(pending.isEmpty() || !pending.equals(Json.opt(reply,"request","")))return false;
         pending="";
         if(!"studioFlight".equals(Json.opt(reply,"kind",""))){if(owner instanceof StudioWorkbench bench)bench.flightError("camOther");onClose();return true;}
         authorized=true;
+        stream=reply.has("stream") && reply.get("stream").getAsBoolean();
+        limit=reply.has("distance")?reply.get("distance").getAsInt():0;
+        if(reply.has("outside")){pose=StudioCamera.body();velocity=Vec3.ZERO;message=Client.text("studio.camRange");}
         expires=ClientStudio.now()+2000;
         return true;
     }
@@ -72,18 +78,30 @@ final class StudioFlight extends Screen implements RivetUiScreen {
             var q=new JsonObject();
             pending=UUID.randomUUID().toString();
             q.addProperty("action","studio");q.addProperty("op","flight");q.addProperty("request",pending);
+            q.add("pose",Json.GSON.toJsonTree(pose));
             ServerMenuClient.request(q);
-            refresh=now+850;
+            refresh=now+(stream?300:850);
         }
         if(!authorized)return;
         var o=minecraft.options;
         var dir=Vec3.directionFromRotation(pose.pitch(),pose.yaw()).scale(axis(o.keyUp,o.keyDown))
             .add(Vec3.directionFromRotation(0,pose.yaw()+90).scale(axis(o.keyRight,o.keyLeft)))
-            .add(0,axis(o.keyJump,o.keyShift),0).normalize().scale(.35);
-        var dest=new Vec3(pose.x(),pose.y(),pose.z()).add(dir);
-        if(minecraft.player.distanceToSqr(dest)<96*96 && minecraft.level.hasChunkAt(BlockPos.containing(dest)))
-            pose=new StudioPath.Pose(dest.x,dest.y,dest.z,pose.yaw(),pose.pitch(),pose.roll(),pose.fov());
-        else if(dir.lengthSqr()>0)message=Client.text(minecraft.player.distanceToSqr(dest)>=96*96?"studio.camRange":"studio.camChunk");
+            .add(0,axis(o.keyJump,o.keyShift),0).normalize().scale(speed);
+        velocity=velocity.lerp(dir,.28);
+        if(velocity.lengthSqr()<.00001)velocity=Vec3.ZERO;
+        var dest=new Vec3(pose.x(),pose.y(),pose.z()).add(velocity);
+        if(limit>0 && minecraft.player.distanceToSqr(dest)>(double)limit*limit || !minecraft.level.getWorldBorder().isWithinBounds(BlockPos.containing(dest))){
+            velocity=Vec3.ZERO;message=Client.text("studio.camRange");return;
+        }
+        if(!StudioTerrainClient.loaded(dest.x,dest.z)){
+            message=Client.text("studio.camChunk");return;
+        }
+        if(message.equals(Client.text("studio.camChunk")) || velocity.lengthSqr()>0)message="";
+        pose=new StudioPath.Pose(dest.x,dest.y,dest.z,pose.yaw(),pose.pitch(),pose.roll(),pose.fov());
+    }
+    @Override public boolean mouseScrolled(double x,double y,double dx,double dy){
+        speed=Math.clamp(speed*Math.pow(1.25,dy),.05,1.5);
+        return true;
     }
     private int axis(KeyMapping positive,KeyMapping negative) {
         return (held.contains(positive.getKey().getValue())?1:0)-(held.contains(negative.getKey().getValue())?1:0);
@@ -102,14 +120,20 @@ final class StudioFlight extends Screen implements RivetUiScreen {
             Math.clamp(pose.pitch()+(float)dy*.4f,-90f,90f),pose.roll(),pose.fov());
         return true;
     }
-    @Override public void removed(){held.clear();authorized=false;pending="";}
+    @Override public void removed(){
+        if(authorized && stream && minecraft.level==level && ServerMenuClient.available()){
+            var q=new JsonObject();q.addProperty("action","studio");q.addProperty("op","leaveFlight");
+            q.addProperty("request",UUID.randomUUID().toString());ServerMenuClient.request(q);
+        }
+        held.clear();authorized=false;pending="";
+    }
     @Override public void onClose(){minecraft.setScreen(minecraft.level==level && minecraft.player==player?owner:null);}
     @Override public void renderBackground(GuiGraphics g,int mx,int my,float delta){}
     @Override public void render(GuiGraphics g,int mx,int my,float delta) {
         UiKit.plate(g,8,height-48,width-16,40,UiKit.surface());
         var shot=owner instanceof StudioWorkbench bench?bench.flightKey():null;
         String stats=(shot==null?"":StudioDesk.time(shot.ms())+"   ")+(int)Math.sqrt(minecraft.player.distanceToSqr(pose.x(),pose.y(),pose.z()))+
-            " / 96   ·   "+Client.text("studio.camDrag")+"   ·   Esc";
+            (limit>0?" / "+limit:"")+"   ·   "+Math.round(speed*20)+" "+Client.text("studio.camDrag")+"   ·   Esc";
         Ui.text(g,font,UiKit.fit(font,stats,width-32),16,height-42,UiKit.muted(),false);
         String hint=CAPTURE.getTranslatedKeyMessage().getString()+" · "+Client.text(shot==null?"studio.shot":"studio.camReplace")+"    "+
             PLAY.getTranslatedKeyMessage().getString()+" · "+Client.text("studio.preview")+"   "+message;

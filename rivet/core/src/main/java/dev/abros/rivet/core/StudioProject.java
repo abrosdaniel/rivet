@@ -139,7 +139,7 @@ public record StudioProject(UUID id, int format, long revision, UUID owner, Stri
         public Scene {
             Objects.requireNonNull(id);
             check(!name.isBlank() && name.length() <= 64 && length >= 100 && length <= 3600000);
-            if(camera!=null)check(camera.shots().getLast().ms()<=length-camera.returnMs());
+            if(camera!=null)check(camera.minimumLength()<=length);
             if(markers!=null) {
                 markers=List.copyOf(markers);
                 check(markers.size()<=64);

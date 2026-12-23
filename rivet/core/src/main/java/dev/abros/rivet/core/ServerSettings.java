@@ -217,6 +217,7 @@ public final class ServerSettings {
     private void range(String key,int min,int max){long n=((Number)values.get(key)).longValue();if(n<min||n>max)throw invalid(key+": допустимо "+min+"–"+max);}
     public FeatureModules modules(){return modules;}
     private void validate(){
+        range("studio.cameraDistance",0,30000000);range("studio.cameraRadius",0,5);range("studio.cameraPackets",1,32);
         range("trade.days",1,365);range("trade.maxOutgoing",1,100);range("trade.maxPositions",16,1024);range("trade.radius",0,100000);
         var terrain=dev.abros.rivet.core.api.TerrainSettings.from(this);flag("api.terrain.isometric");
         dev.abros.rivet.core.api.TerrainProfiles.masked(terrain,strings("api.terrain.publicHidden"));

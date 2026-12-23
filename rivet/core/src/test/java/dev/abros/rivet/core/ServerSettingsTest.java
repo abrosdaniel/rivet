@@ -219,4 +219,24 @@ class ServerSettingsTest {
   Files.writeString(file,Files.readString(file).replace("connectionsPerAddress = 16","connectionsPerAddress = 32"));assertEquals(32,ServerSettings.load(root).number("pack.protection.connectionsPerAddress"));
   assertThrows(IllegalArgumentException.class,()->ServerSettings.parse(t.replace("idleSeconds = 30","idleSeconds = 0")));
  }
+ @Test void upgradedStudioKeepsValuesAndBoundsTerrainLoads()throws Exception{
+  String template=fixtureTemplate();
+  var file=root.resolve("config/rivet-server.toml");
+  Files.createDirectories(file.getParent());
+  Files.writeString(file,template.replaceAll("(?m)^camera(Distance|Packets|Radius) = .*\\n",""));
+  var defaults=ServerSettings.load(root);
+  assertEquals(4096,defaults.number("studio.cameraDistance"));
+  assertEquals(3,defaults.number("studio.cameraRadius"));
+  assertEquals(8,defaults.number("studio.cameraPackets"));
+  String custom=Files.readString(file).replace("cameraDistance = 4096","cameraDistance = 0")
+      .replace("cameraRadius = 3","cameraRadius = 0").replace("cameraPackets = 8","cameraPackets = 1");
+  Files.writeString(file,custom);
+  var loaded=ServerSettings.load(root);
+  assertEquals(0,loaded.number("studio.cameraDistance"));
+  assertEquals(0,loaded.number("studio.cameraRadius"));
+  assertEquals(1,loaded.number("studio.cameraPackets"));
+  assertThrows(IllegalArgumentException.class,()->ServerSettings.parse(template.replace("cameraPackets = 8","cameraPackets = 33")));
+  assertThrows(IllegalArgumentException.class,()->ServerSettings.parse(template.replace("cameraRadius = 3","cameraRadius = 6")));
+  assertThrows(IllegalArgumentException.class,()->ServerSettings.parse(template.replace("cameraDistance = 4096","cameraDistance = -1")));
+ }
 }

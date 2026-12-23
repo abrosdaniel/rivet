@@ -24,6 +24,7 @@ final class StudioControls {
             String waiting=ClientStudio.outside;
             var pause=next.get(1);
             String hint=pause.getMessage().getString()+(waiting.isBlank()?"":" · "+Client.text("studio.absent")+" · "+waiting);
+            if(!ClientStudio.loading.isBlank())hint+="\n"+Client.text("studio.camLoading")+" "+ClientStudio.loading;
             if(!hint.equals(lastHint) || next!=attached){
                 pause.setTooltip(net.minecraft.client.gui.components.Tooltip.create(net.minecraft.network.chat.Component.literal(hint)));
                 lastHint=hint;

@@ -25,6 +25,13 @@ final class StudioPreparation {
     String problem="";
     boolean warm;
     int reported=-1;
+    private final Map<UUID,Long> rendered=new HashMap<>();
+    private final Set<UUID> mediaReady=new HashSet<>();
+    int materials(){return mediaReady.size();}
+    boolean rendered(ServerPlayer p,long now){
+        return participants.get(p.getUUID())==p && ready.contains(p.getUUID()) &&
+            (cast.controlsBody(p.getUUID()) || rendered.getOrDefault(p.getUUID(),0L)>now);
+    }
     private void fail(ServerPlayer player,String reason){
         if(timeline!=null && !warm && player!=author)return;
         if(!problem.isEmpty())return;
@@ -37,7 +44,7 @@ final class StudioPreparation {
         this.author=author;this.project=project;this.cast=cast;this.reply=reply;
         index=q.get("index").getAsInt();position=q.get("position").getAsInt();
         if(position<0 || position>=project.scenes().get(index).length())throw new IllegalArgumentException();
-        deadline=now+(media.chunks().isEmpty()?6000:16000);
+        deadline=now+(media.chunks().isEmpty() && !project.hasCamera()?6000:16000);
         for(var id:cast.assignments().keySet()) {
             var p=author.server.getPlayerList().getPlayer(id);
             if(!available(p)){
@@ -55,7 +62,9 @@ final class StudioPreparation {
         actions=q.has("live") && q.get("live").getAsBoolean()?new StudioActions(this):null;
     }
     static boolean supportsProject(ServerPlayer p,StudioProject project){
-        return (!project.hasEffects() || ServerIntegration.supports(p,"studio-fx"))
+        return (p.connection.hasChannel(dev.abros.rivet.network.StudioTerrainWire.TYPE)
+            || project.scenes().stream().noneMatch(scene->scene.camera()!=null && scene.camera().clips()!=null))
+            && (!project.hasEffects() || ServerIntegration.supports(p,"studio-fx"))
             && (ServerIntegration.supports(p,"studio-rfx") || project.scenes().stream().flatMap(scene->scene.cues().stream())
                 .noneMatch(q->q.effect()!=null && q.effect().binding()!=null))
             && (ServerIntegration.supports(p,"studio-sky") || project.scenes().stream().flatMap(scene->scene.cues().stream())
@@ -67,21 +76,37 @@ final class StudioPreparation {
             && ServerClientDelivery.views().isReady(p.getUUID(),ServerDataRuntime.sessions().current(p.getUUID()));
     }
     void request(){
-        participants.values().forEach(p->probe(p,index));
+        participants.values().forEach(p->probe(p,index,false));
     }
-    private void probe(ServerPlayer p,int from){
+    private void probe(ServerPlayer p,int from,boolean joining){
         var packet=ServerFeatures.message("studioProbe","");
         packet.addProperty("ticket",ticket.toString());
         packet.add("images",Json.GSON.toJsonTree(media.manifest()));
         var paths=project.scenes().stream().skip(from).map(StudioProject.Scene::camera).filter(Objects::nonNull).toList();
-        packet.add("paths",Json.GSON.toJsonTree(warm || cast.controlsBody(p.getUUID())?List.of():paths));
+        if(!cast.controlsBody(p.getUUID()) && StudioTerrain.enabled(p) && !paths.isEmpty()){
+            packet.addProperty("stream",true);
+            if(warm)packet.addProperty("nearby",true);
+            var scene=project.scenes().get(from);
+            int ms=from==index?position:0;
+            // Do not wait on the original shot after the show has advanced.
+            if(joining || !warm && timeline!=null && p!=author)ms=-1;
+            else if(scene.camera()!=null && scene.camera().at(ms,scene.length())==null)
+                ms=scene.camera().intervals(scene.length()).stream().mapToInt(StudioPath.Clip::start)
+                    .filter(t->t>=position).findFirst().orElse(-1);
+            if(ms>=0 && scene.camera()!=null && scene.camera().at(ms,scene.length())!=null){
+                var pose=scene.camera().sample(ms,scene.length(),new StudioPath.Pose(p.getX(),p.getEyeY(),p.getZ(),0,0,0,70));
+                packet.add("startCamera",Json.GSON.toJsonTree(pose));
+            }
+        }
+        packet.add("paths",Json.GSON.toJsonTree(cast.controlsBody(p.getUUID())?List.of():paths));
         ServerFeatures.send(p,packet);
     }
     void retain(Set<UUID> current){
+        rendered.keySet().retainAll(current);mediaReady.retainAll(current);
         participants.keySet().retainAll(current);ready.retainAll(current);
         sent.retainAll(current);transfers.keySet().retainAll(current);expires.keySet().retainAll(current);
     }
-    boolean watching(ServerPlayer p,int pass,long now){
+    boolean watching(ServerPlayer p,StudioRun.Snapshot state,long now){
         var id=p.getUUID();
         if(!cast.accepts(id) || !available(p) || !supportsProject(p,project) || !ServerIntegration.supports(p,"studio-images") || project.hasSound() && !ServerIntegration.supports(p,"studio-audio"))return false;
         if(timeline!=null && (!ServerIntegration.supports(p,"studio-sequence") || !ServerIntegration.supports(p,"studio-layers")
@@ -90,8 +115,12 @@ final class StudioPreparation {
             participants.put(id,p);
             ready.remove(id);sent.remove(id);transfers.remove(id);
             expires.put(id,now+16000);
-            probe(p,pass);
+            rendered.remove(id);mediaReady.remove(id);
+            probe(p,state.pass(),true);
         }
+        if(!ready.contains(id) && !cast.controlsBody(id))
+            StudioTerrain.playback(p,state.scene().camera(),state.scene().length(),state.position(),
+                state.phase()==StudioRun.Phase.PLAYING);
         return ready.contains(id);
     }
     void pump(long now){
@@ -110,7 +139,15 @@ final class StudioPreparation {
     }
     void acknowledge(ServerPlayer p,JsonObject packet,long now) {
         var id=p.getUUID();
-        if(now>expires.getOrDefault(id,deadline) || participants.get(id)!=p || !ticket.toString().equals(Json.opt(packet,"ticket","")) || ready.contains(id))return;
+        if(participants.get(id)!=p || !ticket.toString().equals(Json.opt(packet,"ticket","")))return;
+        if(ready.contains(id)){
+            if(packet.has("visible") && packet.get("visible").isJsonPrimitive()){
+                if(packet.get("visible").getAsBoolean())rendered.put(id,now+3000);
+                else rendered.remove(id);
+            }
+            return;
+        }
+        if(now>expires.getOrDefault(id,deadline))return;
         String reason=Json.opt(packet,"reason","");
         if(reason.equals("need")){
             if(!sent.add(id))return;
@@ -120,7 +157,7 @@ final class StudioPreparation {
             if(!blocks.isEmpty())transfers.put(id,blocks);
             return;
         }
-        if(reason.equals("ready")){
+        if(reason.equals("ready") || reason.equals("materials")){
             if(!media.chunks().isEmpty()){
                 var hashes=new HashSet<String>();
                 if(packet.has("hashes"))for(var hash:packet.getAsJsonArray("hashes"))hashes.add(hash.getAsString());
@@ -128,7 +165,10 @@ final class StudioPreparation {
                     fail(p,"mediaInvalid");return;
                 }
             }
-            if(!transfers.containsKey(id))ready.add(id);
+            if(!transfers.containsKey(id)){
+                mediaReady.add(id);
+                if(reason.equals("ready"))ready.add(id);
+            }
         }else fail(p,Set.of("dimension","chunks","dead","mediaInvalid").contains(reason)?reason:"error");
     }
     boolean valid(long now) {

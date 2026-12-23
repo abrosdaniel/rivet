@@ -68,6 +68,21 @@ def stop(process, terminate_timeout=20, kill_timeout=10):
             process.kill()
             process.wait(timeout=kill_timeout)
 
+def shutdown_dump(process, log_path):
+    """Best effort, only for the local JVM whose shutdown already failed."""
+    pid = getattr(process, "pid", None)
+    if not isinstance(pid, int) or pid <= 0 or process.poll() is not None:
+        return
+    home = os.environ.get("JAVA_HOME")
+    command = str(Path(home) / "bin" / "jcmd") if home else "jcmd"
+    try:
+        with Path(log_path).with_suffix(".threads.log").open("wb") as output:
+            subprocess.run([command, str(pid), "Thread.print"], stdout=output,
+                           stderr=subprocess.STDOUT, timeout=3, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        pass  # Preserve the original timeout and always clean up the child.
+
+
 def stop_server(process, log_path, timeout=35):
     """A killed fixture is a failed check, even after every client marker passed."""
     try:
@@ -81,11 +96,12 @@ def stop_server(process, log_path, timeout=35):
         if re.search(r"RIVET_[A-Z0-9_]*FAILED\b|Exception in thread|NoClassDefFoundError", text):
             raise RuntimeError(f"Test server failed during execution or shutdown; see {log_path}")
     except subprocess.TimeoutExpired as failure:
+        shutdown_dump(process, log_path)
         raise RuntimeError(f"Test server did not stop within {timeout} seconds; see {log_path}") from failure
     except (BrokenPipeError, OSError) as failure:
         raise RuntimeError(f"Cannot request test server shutdown; see {log_path}") from failure
     finally:
-        # The normal shutdown plus forced cleanup has a 45-second maximum wait.
+        # Cleanup waits up to 10 seconds after shutdown and optional diagnostics.
         stop(process, terminate_timeout=5, kill_timeout=5)
         if process.stdin is not None:
             process.stdin.close()

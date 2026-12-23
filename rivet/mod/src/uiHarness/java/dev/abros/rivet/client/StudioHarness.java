@@ -834,6 +834,170 @@ public final class StudioHarness {
             }
         }
     }
+    private static boolean actorsSeen;
+    private static boolean remoteActor(Minecraft mc,boolean moved){
+        var player=mc.level.players().stream().filter(p->p.getGameProfile().getName().equals("StudioActor")).findFirst();
+        if(player.isEmpty())return false;
+        for(var e:mc.level.entitiesForRendering()){
+            if(e instanceof net.minecraft.world.entity.animal.Pig pig && pig.getX()>390 &&
+               (!moved || pig.getX()>403 && player.get().getX()>403 &&
+                 player.get().getMainHandItem().is(net.minecraft.world.item.Items.GOLDEN_AXE)))return true;
+        }
+        return false;
+    }
+    private static void flyby(Minecraft mc) {
+        var camera=mc.gameRenderer.getMainCamera();
+        var cache=mc.level.getChunkSource();
+        var run=ClientStudio.active();
+        var body=StudioCamera.body();
+        switch(step){
+            case 1 -> {
+                if(mc.screen!=null || !ServerMenuClient.supports("studio-sequence"))return;
+                if(StudioTerrainClient.loaded(392,8))throw new AssertionError("Fixture already visible");
+                if(mode.equals("flyviewer")){
+                    System.out.println("STUDIO_GUEST_READY");step=6;return;
+                }
+                mc.options.guiScale().set(2);mc.resizeDisplay();
+                mc.getConnection().sendCommand("rivet studio");next(800);
+            }
+            case 2 -> {
+                if(find(text("fx.RIFT"))==null)return;
+                var initial=(StudioWorkbench)mc.screen;
+                var plus=find(text("camCreate"));
+                if(plus==null || plus.getY()!=initial.height-initial.height/3+64 || initial.preview().camera()!=null)
+                    throw new AssertionError("Missing empty camera lane");
+                shot("camera-empty");
+                requireClick(text("camCreate"));requireClick(text("camDrop"));confirm();
+                if(initial.preview().camera()!=null || find(text("camCreate"))==null)
+                    throw new AssertionError("Empty camera track removed");
+                requireClick(text("camCreate"));
+                edit(0,"392");edit(1,"120");edit(2,"8");requireClick(text("acceptEdit"));
+                var bench=(StudioWorkbench)mc.screen;
+                int y=bench.height-bench.height/3+72;
+                int x=bench.pixel(0);
+                bench.mouseClicked(x,y,0);bench.mouseReleased(x,y,0);
+                requireClick(text("flight"));next(400);
+            }
+            case 3 -> {
+                if(!(mc.screen instanceof StudioFlight flight))throw new AssertionError("Flight closed");
+                if(flight.pose()==null || StudioTerrainClient.lookup(cache,24,0)==null)return;
+                if(Math.abs(camera.getPosition().x-392)>1)return;
+                if(!remoteActor(mc,false))return;
+                shot("remote-flight");flight.onClose();requireClick(text("acceptEdit"));next(900);
+            }
+            case 4 -> {
+                if(StudioTerrainClient.lookup(cache,24,0)!=null)return;
+                var bench=(StudioWorkbench)mc.screen;
+                int y=bench.height-bench.height/3+72;
+                int x=bench.pixel(10000);
+                bench.mouseClicked(x,y,0);bench.mouseReleased(x,y,0);
+                edit(0,"408");edit(1,"120");edit(2,"8");edit(6,"5000");requireClick(text("acceptEdit"));
+                if(bench.flightKey()!=null || bench.preview().camera().clips().getFirst().end()!=5000)throw new AssertionError("Resize "+bench.preview().camera());
+                step=41;after=System.currentTimeMillis()+250;
+            }
+            case 41 -> {
+                var bench=(StudioWorkbench)mc.screen;
+                int y=bench.height-bench.height/3+72;
+                int x=bench.pixel(8000);
+                bench.mouseClicked(x,y,0);bench.mouseReleased(x,y,0);
+                if(bench.flightKey()!=null || bench.preview().camera().clips().size()!=1)
+                    throw new AssertionError("Single click created a clip");
+                bench.mouseClicked(x,y,0);bench.mouseReleased(x,y,0);
+                if(bench.flightKey()==null)throw new AssertionError("New clip "+bench.preview().camera()+" at "+x+","+y);
+                step=42;after=System.currentTimeMillis()+200;
+            }
+            case 42 -> {
+                var bench=(StudioWorkbench)mc.screen;
+                int y=bench.height-bench.height/3+72;
+                int x;
+                if(bench.flightKey()==null || find(text("acceptEdit"))==null)
+                    throw new AssertionError("Missing clip properties "+bench.flightKey()+" / "+bench.children());
+                var key=bench.flightKey();
+                bench.capture(new StudioPath.Pose(456,120,8,0,0,0,70));
+                if(bench.flightKey().pose().x()!=456 || key.ms()!=bench.flightKey().ms())throw new AssertionError("Second capture");
+                requireClick(text("acceptEdit"));
+                var track=bench.preview().camera();
+                if(track.clips().size()!=2)throw new AssertionError("Missing second clip");
+                x=bench.pixel(track.clips().getLast().end());
+                bench.mouseClicked(x,y,0);bench.mouseReleased(x,y,0);
+                edit(0,"472");edit(1,"120");edit(2,"8");edit(6,"13000");requireClick(text("acceptEdit"));
+                x=bench.pixel(10000);
+                bench.mouseClicked(x,y,0);bench.mouseDragged(x+12,y,0,12,0);bench.mouseReleased(x+12,y,0);
+                var moved=bench.preview().camera().clips().getLast();
+                if(moved.start()<=track.clips().getLast().start() || moved.end()-moved.start()!=13000-track.clips().getLast().start())
+                    throw new AssertionError("Clip drag");
+                // Let the timeline render once after closing the keyframe editor.
+                step=44;after=System.currentTimeMillis()+400;
+            }
+            case 44 -> {
+                if(!(mc.screen instanceof StudioWorkbench bench) || bench.flightKey()!=null)
+                    throw new AssertionError("Camera track obscured after drag");
+                shot("camera-track");
+                requireClick(text("showTo"));requireClick(text("fxAll"));
+                requireClick(text("prepare"));step=43;after=System.currentTimeMillis()+600;
+            }
+            case 43 -> {
+                if(StudioTerrainClient.lookup(cache,24,0)==null || find(text("stopWarm"))==null)return;
+                System.out.println("STUDIO_TERRAIN_PREPARED");step=5;after=System.currentTimeMillis()+500;
+            }
+            case 5 -> {requireClick(text("startShow"));confirm();next(150);}
+            case 6,7,8 -> {
+                if(run==null)return;
+                long ms=ClientStudio.position(run);
+                var path=run.scene().camera();
+                var second=path.clips().getLast();
+                var pose=StudioCamera.current(camera);
+                if(!StudioTerrainClient.loaded(body.x(),body.z()) || Math.abs(body.x()-392)<96)
+                    throw new AssertionError("Player cache displaced");
+                if(step==7){
+                    if(ms<5600)return;
+                    if(ms>=second.start() || pose!=null || Math.abs(camera.getPosition().x-body.x())>3)
+                        throw new AssertionError("No body control in gap "+ms);
+                    if(mode.equals("flyviewer")){
+                        mc.level.disconnect();mc.disconnect();rejoin=true;
+                        System.out.println("STUDIO_CAMERA_RECONNECT");
+                        next(1800);return;
+                    }
+                }else{
+                    int start=step==6?0:second.start();
+                    if(ms<start+800)return;
+                    if(ms>=start+4200)throw new AssertionError("Remote view missing "+ms);
+                    int cx=step==6?24:28;
+                    if(pose==null || StudioTerrainClient.lookup(cache,cx,0)==null || Math.abs(camera.getPosition().x-pose.x())>2)return;
+                    if(step==6){
+                        if(!actorsSeen){
+                            if(!remoteActor(mc,false))return;
+                            actorsSeen=true;
+                            System.out.println("STUDIO_ACTORS_PAIRED");return;
+                        }
+                        if(!remoteActor(mc,true) || !mc.level.getBlockState(new net.minecraft.core.BlockPos(398,119,8))
+                            .is(net.minecraft.world.level.block.Blocks.GOLD_BLOCK))return;
+                        if(mode.equals("flyby") && !ClientStudio.readiness.contains("3/3"))return;
+                        System.out.println("STUDIO_REMOTE_BLOCK_OK");
+                        System.out.println("STUDIO_ACTORS_MOVED");
+                    }
+                    shot("remote-"+step);
+                }
+                next(150);
+            }
+            case 9 -> {
+                if(mode.equals("flyviewer") && run==null){finish();return;}
+                if(run==null || ClientStudio.position(run)<run.scene().camera().clips().getLast().end()+1200)return;
+                if(mc.level.players().stream().anyMatch(p->p.getGameProfile().getName().equals("StudioActor")))
+                    throw new AssertionError("Actor retained after clip");
+                for(var e:mc.level.entitiesForRendering())if(e instanceof net.minecraft.world.entity.animal.Pig && e.getX()>390)
+                    throw new AssertionError("Mob retained after clip");
+                if(StudioCamera.current(camera)!=null || StudioTerrainClient.lookup(cache,28,0)!=null || StudioTerrainClient.lookup(cache,24,0)!=null)
+                    throw new AssertionError("Remote view retained");
+                if(mode.equals("flyby")){
+                    if(ClientStudio.position(run)<run.scene().camera().clips().getLast().end()+2400)return;
+                    requireClick(text("shortStop"));confirm();
+                }
+                next(300);
+            }
+            case 10 -> {if(ClientStudio.active()==null)finish();}
+        }
+    }
     private static void camera(Minecraft mc) {
         switch(step) {
             case 1 -> {if(mc.screen==null && ServerMenuClient.supports("studio")){
@@ -1030,6 +1194,27 @@ public final class StudioHarness {
             if(t>deadline)throw new AssertionError("timeout "+step+" screen="+mc.screen);
             if(rejoin){rejoin=false;connect(mc);after=t+800;return;}
             if(mc.player==null || !ServerMenuClient.available())return;
+            if(mode.equals("inspectCamera")){
+                if(step==1 && mc.screen==null && ServerMenuClient.supports("studio-sequence")){
+                    mc.options.guiScale().set(2);mc.resizeDisplay();
+                    mc.getConnection().sendCommand("rivet studio");next(800);
+                }else if(step==2 && find(text("fx.RIFT"))!=null){
+                    mc.screen.onFilesDrop(java.util.List.of(java.nio.file.Path.of(System.getenv("RIVET_STUDIO_PILOT"))));
+                    next(1400);
+                }else if(step==3 && mc.screen instanceof UiConfirmDialog){
+                    confirm();next(1500);
+                }else if(step==4 && mc.screen instanceof StudioWorkbench bench && bench.preview().camera()!=null){
+                    done=true;System.out.println("RIVET_STUDIO_MANUAL_READY");
+                }
+                return;
+            }
+            if(mode.equals("flyactor")){
+                if(step==1 && mc.screen==null){System.out.println("STUDIO_GUEST_READY");next(300);}
+                if(step==2 && ClientStudio.active()!=null)next(300);
+                if(step==3 && ClientStudio.active()==null)finish();
+                return;
+            }
+            if(mode.equals("flyby") || mode.equals("flyviewer")){flyby(mc);return;}
             if(mode.equals("showroom")){
                 switch(step){
                     case 1 -> {
@@ -1468,7 +1653,7 @@ public final class StudioHarness {
                     case 6 -> {shot("sequence-reopen");requireClick(text("library"));next(800);}
                     case 7 -> {
                         if(find(text("new"))==null)return;
-                        requireClick(text("new"));edit(0,text("camCreate"));requireClick(text("camCreate"));
+                        requireClick(text("new"));requireClick(text("camCreate"));
                         requireClick(text("flight"));next(1300);
                     }
                     case 8 -> {
@@ -1482,8 +1667,9 @@ public final class StudioHarness {
                     }
                     case 9 -> {
                         var run=ClientStudio.active();
-                        if(run==null || run.scene().camera()==null || run.scene().camera().shots().size()!=2 ||
-                            StudioCamera.current(mc.gameRenderer.getMainCamera())==null)throw new AssertionError("Server camera roundtrip failed");
+                        if(run==null)return;
+                        if(run.scene().camera()==null || run.scene().camera().shots().size()!=2 ||
+                            StudioCamera.current(mc.gameRenderer.getMainCamera())==null)throw new AssertionError("Server camera roundtrip failed "+run.phase()+" "+run.position()+" "+run.scene().camera());
                         requireClick(text("shortStop"));confirm();next(800);
                     }
                     case 10 -> {if(ClientStudio.active()==null)finish();}
@@ -1541,7 +1727,7 @@ public final class StudioHarness {
                         if(find(text("fx.RIFT"))==null)return;
                         verifyStudioMenu(mc);
                         var timeline=(StudioWorkbench)mc.screen;
-                        edit(0,text("camCreate"));requireClick(text("camCreate"));
+                        requireClick(text("camCreate"));
                         var camera=timeline.preview().camera();
                         if(camera==null || camera.shots().size()!=2 || !camera.shots().getFirst().pose().equals(StudioCamera.body())
                             || !camera.shots().getFirst().pose().equals(camera.shots().getLast().pose()))
@@ -1549,11 +1735,11 @@ public final class StudioHarness {
                         edit(3,"137.1337");requireClick(text("acceptEdit"));
                         if(timeline.preview().camera().shots().getFirst().pose().yaw()!=137.1337f)throw new AssertionError("Camera angle");
                         int cy=timeline.height-timeline.height/3+72;
-                        timeline.mouseClicked(380,cy,0);timeline.mouseReleased(380,cy,0);
+                        timeline.mouseClicked(190,cy,0);timeline.mouseReleased(190,cy,0);
                         requireClick(text("camInsert"));
                         if(timeline.preview().camera().shots().size()!=3)throw new AssertionError("Missing camera key");
                         int old=timeline.preview().camera().shots().get(1).ms();
-                        timeline.mouseClicked(380,cy,0);timeline.mouseDragged(405,cy,0,25,0);timeline.mouseReleased(405,cy,0);
+                        timeline.mouseClicked(190,cy,0);timeline.mouseDragged(215,cy,0,25,0);timeline.mouseReleased(215,cy,0);
                         if(timeline.preview().camera().shots().get(1).ms()<=old)throw new AssertionError("Camera key drag");
                         requireClick(text("undo"));requireClick(text("undo"));requireClick(text("undo"));requireClick(text("undo"));
                         if(timeline.preview().camera()!=null)throw new AssertionError("Camera undo");
@@ -1635,19 +1821,20 @@ public final class StudioHarness {
                             throw new AssertionError("Discontinuous split");
                         requireClick(text("undo"));
                         if(!bench.preview().equals(original))throw new AssertionError("Cut undo");
-                        bench.mouseClicked(181,412,0);bench.mouseDragged(274,435,0,93,23);bench.mouseReleased(274,435,0);
+                        int row=find(text("lane")+" 1").getY()+5;
+                        bench.mouseClicked(181,row+1,0);bench.mouseDragged(274,row+24,0,93,23);bench.mouseReleased(274,row+24,0);
                         if(bench.preview().cues().getFirst().start()!=original.markers().getFirst().intValue())
                             throw new AssertionError("Clip did not snap to anchor");
                         requireClick(text("undo"));
                         if(!bench.preview().equals(original))throw new AssertionError("Move undo");
-                        bench.mouseClicked(35,411,1);requireClick(text("removeLane"));confirm();
+                        bench.mouseClicked(35,row,1);requireClick(text("removeLane"));confirm();
                         if(!bench.preview().cues().isEmpty())throw new AssertionError("Delete populated track");
                         requireClick(text("undo"));
                         if(!bench.preview().equals(original))throw new AssertionError("Track deletion undo");
-                        bench.mouseClicked(10,411,0);bench.mouseDragged(10,435,0,0,24);bench.mouseReleased(10,435,0);
+                        bench.mouseClicked(10,row,0);bench.mouseDragged(10,row+24,0,0,24);bench.mouseReleased(10,row+24,0);
                         if(find(text("lane")+" 1").getY()<=find(text("lane")+" 2").getY())throw new AssertionError("Track priority");
                         requireClick(text("undo"));
-                        bench.mouseClicked(10,459,1);requireClick(text("removeLane"));
+                        bench.mouseClicked(10,row+48,1);requireClick(text("removeLane"));
                         if(find(text("lane")+" 3")!=null)throw new AssertionError("Delete track");
                         requireClick(text("undo"));
                         edit(0,"prism");next(800);
@@ -1766,8 +1953,11 @@ public final class StudioHarness {
                         shot("sequence-fade");
                         requireClick(text("fxAudience")+" · "+text("fxAll"));requireClick("Blue");
                         // Move the fourth track above both the title and the screen effect.
+                        mc.options.guiScale().set(1);mc.resizeDisplay();
                         var desk=mc.screen;
-                        desk.mouseClicked(10,483,0);desk.mouseDragged(10,411,0,0,-72);desk.mouseReleased(10,411,0);
+                        int y=find(text("lane")+" 4").getY()+5;
+                        desk.mouseClicked(10,y,0);desk.mouseDragged(10,y-72,0,0,-72);desk.mouseReleased(10,y-72,0);
+                        mc.options.guiScale().set(2);mc.resizeDisplay();
                         step=12;after=t+1600;
                     }
                     case 12 -> {shot("sequence-group");requireClick(text("publishEdit"));next(1300);}
@@ -1787,7 +1977,7 @@ public final class StudioHarness {
                     case 17 -> {shot("sequence-1");mc.options.guiScale().set(2);mc.resizeDisplay();next(600);}
                     case 18 -> {
                         shot("sequence-2");
-                        mc.screen.mouseClicked(271,460,1);
+                        mc.screen.mouseClicked(271,484,1);
                         requireClick(text("saveComposition"));edit(0,montage);
                         requireClick(text("saveComposition"));step=56;after=t+1300;
                     }
@@ -1800,7 +1990,7 @@ public final class StudioHarness {
                         if(bench.preview().cues().size()!=5)throw new AssertionError("Reinsert saved material");
                         shot("sequence-composition");requireClick(text("undo"));edit(0,"");
                         if(bench.preview().cues().size()!=4)throw new AssertionError("Undo composition");
-                        bench.mouseClicked(280,460,0);bench.mouseReleased(280,460,0);
+                        bench.mouseClicked(280,484,0);bench.mouseReleased(280,484,0);
                         if(find(text("startMode")+" · "+text("timeline"))==null)requireClick(text("playSettings"));
                         requireClick(text("startMode")+" · "+text("timeline"));
                         requireClick(text("hotAction")+" 1");
