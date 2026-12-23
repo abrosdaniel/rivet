@@ -83,6 +83,13 @@ def shutdown_dump(process, log_path):
         pass  # Preserve the original timeout and always clean up the child.
 
 
+def stop_after_logout(process, log_path):
+    """Keep the main thread ticking for LuckPerms' buffered command-tree updates."""
+    if process.poll() is None:
+        time.sleep(1.5)
+    stop_server(process, log_path)
+
+
 def stop_server(process, log_path, timeout=35):
     """A killed fixture is a failed check, even after every client marker passed."""
     try:
@@ -271,7 +278,7 @@ def main():
         finally:
             original = sys.exception()
             try:
-                stop_server(server, work / "server.log")
+                stop_after_logout(server, work / "server.log")
             except Exception as failure:
                 if original is None:
                     raise

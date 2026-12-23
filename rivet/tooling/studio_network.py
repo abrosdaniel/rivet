@@ -13,7 +13,7 @@ import math
 import wave
 
 from ci_runtime import build_or_restore
-from map_network import command, download_lp, prepare, prepare_client_window, stop, stop_server, verify
+from map_network import command, download_lp, prepare, prepare_client_window, stop, stop_after_logout, stop_server, verify
 
 
 def wait(process, log, marker):
@@ -270,11 +270,10 @@ def stage(work, env, mode):
     finally:
         for client, _, _ in clients:
             stop(client)
-        # LuckPerms buffers command-tree updates on logout. Keep the server ticking
-        # while its workers can still dispatch to the main thread before shutdown.
-        if clients and server.poll() is None:
-            time.sleep(1.5)
-        stop_server(server, path)
+        if clients:
+            stop_after_logout(server, path)
+        else:
+            stop_server(server, path)
 
 
 def main():

@@ -37,7 +37,20 @@ public final class DiagnosticsFixture {
         workers.execute(ServerWorkQueues.Lane.READ,()->{
             try {
                 if(!entered.await(5,TimeUnit.SECONDS))throw new IllegalStateException("Write workers did not enter");
-                for(int n=workers.queued(ServerWorkQueues.Lane.WRITE);n<256;n++)workers.execute(ServerWorkQueues.Lane.WRITE,()->{});
+                // Logout and join writes can claim slots while we fill the queue.
+                // All four workers are held, so a full queue must remain full.
+                var lane=ServerWorkQueues.Lane.WRITE;
+                for(int n=0;n<256 && workers.queued(lane)<256;n++){
+                    try{workers.execute(lane,()->{});}
+                    catch(RejectedExecutionException raced){
+                        var state=workers.snapshot().get(lane);
+                        if(state.stopping() || state.queued()!=256)throw raced;
+                        break;
+                    }
+                }
+                var full=workers.snapshot().get(lane);
+                if(full.stopping() || full.capacity()!=256 || full.queued()!=256 || full.active()!=4)
+                    throw new AssertionError("Expected saturated write lane: "+full);
                 try{workers.execute(ServerWorkQueues.Lane.WRITE,()->{throw new AssertionError("Rejected work ran inline");});throw new AssertionError("Full queue accepted work");}
                 catch(RejectedExecutionException expected){}
                 var field=ServerFeatures.class.getDeclaredField("failures");field.setAccessible(true);
