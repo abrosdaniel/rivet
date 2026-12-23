@@ -19,6 +19,8 @@ class AuthHybridSmokeTest(unittest.TestCase):
         self.assertEqual(set(CASES), set(loop))
         self.assertEqual(len(CASES), len(loop))
         self.assertIn('auth_hybrid_smoke.py', step)
+        minutes = int(re.search(r'timeout-minutes: (\d+)', step).group(1))
+        self.assertGreaterEqual(minutes, 2 * len(CASES), 'Budget for each server/client pair')
 
     def test_auth_section_reference_in_comment_does_not_hide_real_section(self):
         root = Path(__file__).resolve().parents[3]

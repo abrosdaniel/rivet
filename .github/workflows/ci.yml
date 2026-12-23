@@ -744,7 +744,7 @@ jobs:
     needs: [plan, java-linux]
     if: contains(fromJSON(needs.plan.outputs.checks), 'permissions')
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 45
     services:
       database:
         image: postgres:18
@@ -778,7 +778,9 @@ jobs:
       - name: Verify role permissions and authenticated rename
         run: xvfb-run -a -s '-screen 0 1280x1024x24' python3 rivet/tooling/role_network.py role-network
       - name: Verify hybrid proof failures, revocation and reconnect
-        timeout-minutes: 10
+        # Each of ten isolated scenarios starts both a server and a client.
+        # Allow two minutes per cold launch pair. The harness limits each process.
+        timeout-minutes: 20
         env:
           DATABASE_CONTAINER: ${{ job.services.database.id }}
         run: |
