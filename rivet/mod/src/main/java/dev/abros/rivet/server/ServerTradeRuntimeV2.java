@@ -237,6 +237,9 @@ final class ServerTradeRuntimeV2 implements TradeRuntime {
     private void transfer(ServerPlayer player, String id, List<ItemStack> before, List<ItemStack> after, boolean inventory,
                           ServerTradeStorage.Change change, ItemEntity drop, Runnable done) {
         if (!available()) throw new IllegalArgumentException("trade.busy");
+        if (drop != null && !TradeDropPersistence.ready(player.serverLevel(), drop.chunkPosition())) {
+            throw new IllegalArgumentException("trade.dropLoading");
+        }
         try { if (inventory) TradeNativePlayerSave.baseline(player); } catch (Exception error) { fail(error); return; }
         busy = true; var level = player == null ? null : player.serverLevel();
         TradeJournal.Drop intent = drop == null ? null : new TradeJournal.Drop(drop.getStringUUID(), level.dimension().location().toString(), drop.chunkPosition().x, drop.chunkPosition().z);
@@ -246,6 +249,12 @@ final class ServerTradeRuntimeV2 implements TradeRuntime {
             if (!usable()) return;
             if (error != null) { busy = false; release(drop); error(player, error); return; }
             if (player != null && (!player(player) || player.serverLevel() != level || !ServerTrades.same(before, ServerTrades.inventory(player)))) { abort(prepared, drop); return; }
+            // A chunk can unload while PREPARE is queued. Abort before touching either owner.
+            if (drop != null && !TradeDropPersistence.ready(level, drop.chunkPosition())) {
+                abort(prepared, drop);
+                ServerTrades.error(player, new IllegalArgumentException("trade.dropLoading"));
+                return;
+            }
             String receipt = prepared.ticket().receipt(); if (drop != null) drop.getPersistentData().putString(TradeDropPersistence.MARKER, receipt);
             boolean receiptStarted = false, committed = false; long blocked = System.nanoTime();
             try {

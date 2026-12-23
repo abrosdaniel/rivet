@@ -67,7 +67,8 @@ public final class TradeCrashFixture {
         }
         if (opening != null) {
             if (opening.containerMenu instanceof TradeMenu || event.getServer().getPlayerList().getPlayer(opening.getUUID()) != opening) opening = null;
-            else if (retryTicks-- <= 0 && ServerTrades.require(opening).available()) {
+            else if (retryTicks-- <= 0 && ServerTrades.require(opening).available()
+                    && TradeDropPersistence.ready(opening.serverLevel(), opening.chunkPosition())) {
                 // A concurrent maintenance job can reject an asynchronous view.
                 // Only repeat the read, never the seed or a transfer.
                 ServerTrades.open(opening, openingId);
@@ -181,6 +182,11 @@ public final class TradeCrashFixture {
         if (operation.equals("seed")) {
             player.getInventory().clearContent();
             if ("true".equals(System.getenv("RIVET_TRADE_CRASH_FAR"))) {
+                var distant = new net.minecraft.world.level.ChunkPos(256, 256);
+                if (TradeDropPersistence.ready(player.serverLevel(), distant)
+                        || player.serverLevel().getChunkSource().hasChunk(256, 256)) {
+                    throw new IllegalStateException("Trade readiness probe must not load a distant chunk");
+                }
                 player.serverLevel().getChunk(256, 256); player.teleportTo(4096.5, 150, 4096.5);
                 player.getAbilities().flying = true; player.onUpdateAbilities();
             }

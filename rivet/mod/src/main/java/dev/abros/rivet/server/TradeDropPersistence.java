@@ -21,6 +21,12 @@ final class TradeDropPersistence {
 
     private TradeDropPersistence() {}
 
+    // A block chunk can be visible before its entity store has finished loading.
+    // Probe only. Never load or generate terrain on behalf of a transfer.
+    static boolean ready(ServerLevel level, net.minecraft.world.level.ChunkPos position) {
+        return ((TradeEntityManagerAccessor) level).rivet$entityManager().areEntitiesLoaded(position.toLong());
+    }
+
     static void verify(ServerLevel level, ItemEntity drop, TradeJournal.Drop intent, String receipt) throws IOException {
         var position = drop.chunkPosition();
         if (drop.level() != level || !drop.getStringUUID().equals(intent.entity())

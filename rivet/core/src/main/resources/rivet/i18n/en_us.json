@@ -941,6 +941,7 @@
   "rivet.trade.gift": "Gifts do not require items in return.",
   "rivet.trade.empty": "Add items before confirming.",
   "rivet.trade.changed": "Offer changed. Review the items and confirm again.",
+  "rivet.trade.dropLoading": "This area is still loading. Try dropping the item again in a moment.",
   "rivet.trade.busy": "Previous action is being saved.",
   "rivet.trade.unavailable": "Trading is currently unavailable.",
   "rivet.trade.disabled": "New trades are disabled by the server.",
