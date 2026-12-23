@@ -1762,16 +1762,18 @@ public final class StudioHarness {
                             throw new AssertionError("Shortcut missing");
                         var shortcut=find(text("fx.RIFT"));
                         screen.mouseClicked(shortcut.getX()+6,shortcut.getY()+5,0);
-                        screen.mouseDragged(153,411,0,120,230);
-                        screen.mouseReleased(153,411,0);
+                        int row=find(text("lane")+" 1").getY()+5;
+                        screen.mouseDragged(153,row,0,120,230);
+                        screen.mouseReleased(153,row,0);
                         next(400);
                     }
                     case 4 -> {
                         var screen=mc.screen;
                         screen.mouseClicked(screen.width*.35,screen.height*.67+33,0);
                         screen.mouseReleased(screen.width*.35,screen.height*.67+33,0);
-                        screen.mouseClicked(screen.width*.28,screen.height*.67+66,0);
-                        screen.mouseReleased(screen.width*.28,screen.height*.67+66,0);
+                        int row=find(text("lane")+" 1").getY()+5;
+                        screen.mouseClicked(screen.width*.28,row,0);
+                        screen.mouseReleased(screen.width*.28,row,0);
                         var bench=(StudioWorkbench)screen;
                         var before=bench.preview().cues().getFirst().effect();
                         if(!bench.mouseClicked(305,180,0) || !bench.mouseDragged(274,155,0,-31,-25)
