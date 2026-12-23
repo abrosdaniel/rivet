@@ -2308,8 +2308,8 @@ final class StudioWorkbench extends Screen implements RivetUiScreen {
         var q=clip().cue();var m=q.animation();
         int elapsed=Math.clamp(time(x)-q.start(),0,q.duration());
         draftMs=switch(mode){
-            case 12 -> Math.min(elapsed,q.duration()-m.out().ms());
-            case 13 -> Math.min(q.duration()-elapsed,q.duration()-m.in().ms());
+            case 12 -> Math.min(q.sourceOffset()+elapsed,q.sourceLength()-m.out().ms());
+            case 13 -> Math.min(q.sourceLength()-q.sourceOffset()-elapsed,q.sourceLength()-m.in().ms());
             case 14,16 -> Math.clamp(shiftedTime(x,keyGrab,mode==14?movingKey.ms():movingParameter.ms()),
                 q.sourceOffset(),q.sourceOffset()+q.duration());
             default -> elapsed+q.sourceOffset();
@@ -2501,7 +2501,6 @@ final class StudioWorkbench extends Screen implements RivetUiScreen {
             row+=24;
         }
         primary(button(x,row,half,tr("acceptEdit"),()->{
-            var json=Json.GSON.toJsonTree(item).getAsJsonObject();
             int from,ms;
             try{from=Integer.parseInt(start.getValue());}
             catch(NumberFormatException e){setFocused(start);status="clipTime";return;}
@@ -2515,13 +2514,15 @@ final class StudioWorkbench extends Screen implements RivetUiScreen {
                     setFocused(start);status="overlap";return;
                 }
             }
-            json.addProperty("start",from);json.addProperty("duration",ms);
+            var resized=c.resize(from,ms,false).cue();
+            var json=Json.GSON.toJsonTree(resized).getAsJsonObject();
             if(fade!=null){
-                int length=Integer.parseInt(duration.getValue());
                 var transition=new StudioFade(Integer.parseInt(fields.get(0).getValue(),16),Integer.parseInt(fields.get(1).getValue()),
                     Integer.parseInt(fields.get(2).getValue()),Integer.parseInt(fields.get(3).getValue()));
-                if(!transition.equals(fade) || item.keys()!=null && length!=item.duration())
-                    json.add("keys",Json.GSON.toJsonTree(transition.keys(length)));
+                if(!transition.equals(fade)){
+                    if(resized.motion()==null)json.remove("source");
+                    json.add("keys",Json.GSON.toJsonTree(transition.keys(resized.motion()==null?ms:resized.sourceLength())));
+                }
             }
             if(item.command()!=null)json.add("command",Json.GSON.toJsonTree(StudioCommand.parse(text.getValue())));
             if(item.sound()!=null){
@@ -2827,13 +2828,13 @@ final class StudioWorkbench extends Screen implements RivetUiScreen {
                     }
                 }
                 if(active || multi.contains(q.id()))clipOutline(g,x,y,end);
-                if(active && q.command()==null && q.kind()!=Kind.FADE && q.source()==null){
+                if(active && q.command()==null && q.kind()!=Kind.FADE){
                     var m=q.animation();
                     int in=drag==12?draftMs:m.in().ms(),out=drag==13?draftMs:m.out().ms();
                     for(int side=0;side<2;side++){
                         if((side==0?in:out)==0)continue;
                         int start=pixel(q.start()+(side==0?0:q.duration()));
-                        int pos=pixel(q.start()+(side==0?in:q.duration()-out));
+                        int pos=keyPixel(q,side==0?in:q.sourceLength()-out);
                         if(pos<x || pos>end)continue;
                         UiIcons.line(g,Math.clamp(start,x,end),y+17,pos,y+2,UiTheme.mix(color,UiKit.text(),.35f));
                         UiKit.rounded(g,pos-2,y,5,4,1,UiKit.text());
@@ -3033,9 +3034,9 @@ final class StudioWorkbench extends Screen implements RivetUiScreen {
             var q=clip().cue();int dy=(int)y-lanes-(lane-first)*24;
             if(q.command()==null && q.kind()!=Kind.FADE){
                 var m=q.animation();
-                if(dy<=5 && q.source()==null){
-                    if(m.in().ms()>0 && Math.abs(x-pixel(q.start()+m.in().ms()))<5){drag=12;draftMs=m.in().ms();clock=-1;pausedAt=-1;return true;}
-                    if(m.out().ms()>0 && Math.abs(x-pixel(q.start()+q.duration()-m.out().ms()))<5){drag=13;draftMs=m.out().ms();clock=-1;pausedAt=-1;return true;}
+                if(dy<=5){
+                    if(m.in().ms()>0 && Math.abs(x-keyPixel(q,m.in().ms()))<5){drag=12;draftMs=m.in().ms();clock=-1;pausedAt=-1;return true;}
+                    if(m.out().ms()>0 && Math.abs(x-keyPixel(q,q.sourceLength()-m.out().ms()))<5){drag=13;draftMs=m.out().ms();clock=-1;pausedAt=-1;return true;}
                 }
             }
         }

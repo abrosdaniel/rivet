@@ -56,6 +56,39 @@ class StudioSequenceTest {
         assertNull(StudioFade.read(custom));
         assertThrows(IllegalArgumentException.class,()->new StudioFade(0,90,600,500).keys(1000));
     }
+    @Test void resizeTransitionOnBothSidesAndReopenOldSlices(){
+        var fade=new StudioFade(0xffcc00,80,600,300);
+        var q=new Cue(UUID.randomUUID(),Kind.FADE,500,1000,"",null,null,null,fade.keys(1000));
+        var seq=sample().edit(List.of(new Track("A",false,false,List.of(new Clip(q,"Blue")))),List.of());
+        for(int start:List.of(500,1050)){
+            var moved=StudioSequence.decode(seq.move(q.id(),0,start,450,false).json());
+            var clip=moved.tracks().getFirst().clips().getFirst();
+            assertEquals("Blue",clip.audience());
+            assertEquals(q.id(),clip.cue().id());
+            assertEquals(new StudioFade(0xffcc00,80,300,150),StudioFade.read(clip.cue()));
+            assertEquals(.8f,clip.cue().opacity(start+300));
+            assertEquals(clip,new Clip(q,"Blue").resize(start,450,false));
+            assertNotNull(StudioFade.read(clip.resize(start,1,false).cue()));
+        }
+        var cut=StudioSequence.decode(seq.split(0,q.id(),950).json());
+        for(var clip:cut.tracks().getFirst().clips()){
+            assertNotNull(StudioFade.read(clip.cue()));
+            assertEquals(q.opacity(clip.cue().start()),clip.cue().opacity(clip.cue().start()));
+        }
+        var implicit=sample().tracks().getFirst().clips().getLast();
+        assertNotNull(StudioFade.read(implicit.resize(500,100,false).cue()));
+    }
+    @Test void numericResizePreservesMotionBeyondTrimAndAllowsExtension(){
+        var q=new Cue(UUID.randomUUID(),Kind.TITLE,0,1000,"Title");
+        var motion=q.animation().position(950,1,1);
+        var clip=new Clip(q.animate(motion),null);
+        var trimmed=clip.resize(200,300,true);
+        assertEquals(200,trimmed.cue().sourceOffset());
+        var moved=trimmed.resize(0,200,false);
+        assertEquals(200,moved.cue().sourceOffset());
+        assertEquals(motion,moved.resize(0,1500,false).cue().animation());
+        assertEquals(clip,trimmed.resize(0,1000,true));
+    }
     @Test void suggestionsStayInsidePolicy(){
         assertFalse(StudioCommand.allowedPrefix("trigger "));
         assertEquals("give Alex minecraft:apple",StudioCommand.parse("/give Alex minecraft:apple").resolve("Bob"));

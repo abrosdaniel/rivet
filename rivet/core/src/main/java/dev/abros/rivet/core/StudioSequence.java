@@ -60,6 +60,22 @@ public record StudioSequence(int format,UUID id,UUID owner,long revision,String 
     }
     public record Clip(Cue cue,String audience) {
         public Clip { check(cue!=null && (cue.command()==null || audience==null)); }
+        /** A numeric start change moves the clip. Only a left grip consumes source time. */
+        public Clip resize(int start,int duration,boolean leftGrip){
+            if(duration==cue.duration() || cue.command()!=null)return at(start,duration,false);
+            var fade=StudioFade.read(cue);
+            if(fade!=null && cue.motion()==null){
+                var keys=cue.keys()==null?null:fade.fit(duration).keys(duration);
+                return new Clip(new Cue(cue.id(),cue.kind(),start,duration,cue.text(),cue.group(),cue.locked(),
+                    cue.disabled(),keys,cue.pad(),null,null,null,null),audience);
+            }
+            int offset=leftGrip?Math.max(0,cue.sourceOffset()+start-cue.start()):cue.sourceOffset();
+            int length=Math.max(cue.sourceLength(),Math.addExact(offset,duration));
+            var source=offset==0 && duration==length?null:new Source(offset,length);
+            return new Clip(new Cue(cue.id(),cue.kind(),start,duration,cue.text(),cue.group(),cue.locked(),
+                cue.disabled(),cue.keys(),cue.pad(),cue.image(),cue.sound(),cue.mix(),cue.effect(),null,source,
+                cue.motion(),cue.styles()),audience);
+        }
         public Clip at(int start,int duration,boolean copy){
             return new Clip(new Cue(copy?UUID.randomUUID():cue.id(),cue.kind(),start,duration,cue.text(),cue.group(),
                 cue.locked(),cue.disabled(),cue.keys(),cue.pad(),cue.image(),cue.sound(),cue.mix(),cue.effect(),cue.command(),cue.source(),cue.motion(),cue.styles()),audience);
@@ -211,9 +227,7 @@ public record StudioSequence(int format,UUID id,UUID owner,long revision,String 
                 var target=lanes.get(destination);
                 check(!target.locked);
                 var items=new ArrayList<>(target.clips);
-                boolean trimming=!copy && duration!=c.cue.duration() && c.cue.command()==null
-                    && (c.cue.source()!=null || start>=c.cue.start() && start+duration<=c.cue.start()+c.cue.duration());
-                items.add(trimming?slice(c,c.cue.id(),start,duration):c.at(start,duration,copy));
+                items.add(copy?c.at(start,duration,true):c.resize(start,duration,start!=c.cue.start()));
                 lanes.set(destination,new Track(target.name,false,target.muted,items));
                 return edit(lanes,anchors);
             }

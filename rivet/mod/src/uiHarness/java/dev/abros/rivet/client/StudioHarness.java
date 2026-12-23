@@ -2188,6 +2188,11 @@ public final class StudioHarness {
                             || state.scene().cues().size()!=3)throw new AssertionError("Sequence anchor");
                         if(ClientStudio.stage.isBlank())throw new AssertionError("Director stage missing");
                         shot("sequence-live");edit(0,text("fade"));requireClick(text("fade"));edit(0,"");
+                        edit(2,"500");requireClick(text("acceptEdit"));
+                        var fadeFields=mc.screen.children().stream().filter(EditBox.class::isInstance).map(EditBox.class::cast).toList();
+                        if(!fadeFields.get(2).getValue().equals("500") || !fadeFields.get(5).getValue().equals("125"))
+                            throw new AssertionError("Short fade inspector lost its timing");
+                        edit(2,"4000");edit(6,"1000");
                         edit(5,"1200");requireClick(text("acceptEdit"));step=50;after=t+400;
                     }
                     case 50 -> {

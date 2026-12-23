@@ -19,8 +19,20 @@ public record StudioFade(int color,int opacity,int inMs,int outMs) {
         return List.copyOf(result);
     }
     public static StudioFade read(Cue cue){
-        if(cue.kind()!=Kind.FADE || cue.source()!=null)return null;
-        int duration=cue.duration();
+        if(cue.kind()!=Kind.FADE)return null;
+        var original=sourceFade(cue);
+        return original==null?null:original.fit(cue.duration());
+    }
+    /** Keep the chosen edge times until they overlap, then share the available time. */
+    public StudioFade fit(int duration){
+        long sum=(long)inMs+outMs;
+        if(sum<=duration)return this;
+        int in=(int)Math.round((double)duration*inMs/sum);
+        if(duration>=2 && inMs>0 && outMs>0)in=Math.clamp(in,1,duration-1);
+        return new StudioFade(color,opacity,in,duration-in);
+    }
+    private static StudioFade sourceFade(Cue cue){
+        int duration=cue.sourceLength();
         var keys=cue.keys();
         if(keys==null)return new StudioFade(0,100,duration/4,duration/4);
         var visible=keys.stream().filter(k->k.opacity()>0).toList();
