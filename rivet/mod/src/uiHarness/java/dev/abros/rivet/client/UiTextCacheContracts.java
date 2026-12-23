@@ -4,6 +4,8 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.network.chat.*;
 import java.util.zip.CRC32;
+import com.mojang.blaze3d.systems.RenderSystem;
+import static org.lwjgl.opengl.GL33C.*;
 
 /** Pixel signature shared by before/after runs, including native glyph fallbacks. */
 final class UiTextCacheContracts {
@@ -22,7 +24,9 @@ final class UiTextCacheContracts {
                 if(UiTextMetrics.supports(points[i])!=supported[i])throw new IllegalStateException("Glyph support changed after eviction/reload");
                 for(int style=0;style<4;style++)if(Float.floatToIntBits(widths[i][style])!=Float.floatToIntBits(UiTextMetrics.advance(points[i],(style&1)!=0,(style&2)!=0)))throw new IllegalStateException("Styled advance changed after eviction/reload");
             }
-            if(!before.equals(sample(g)))throw new IllegalStateException("Glyph pixels changed after eviction/reload");
+            String after = sample(g);
+            if(!before.equals(after))throw new IllegalStateException("Glyph pixels changed after "
+                    + (pass == 0 ? "eviction" : "reload") + ": " + before + " -> " + after);
             if(pass==0){UiTextMetrics.close();sizes(true);}
         }
         System.out.println("RIVET_UI_TEXT_CACHE_OK eviction=true reload=true styledMetrics=true supplementary=true nativeFallback=true");
@@ -32,16 +36,45 @@ final class UiTextCacheContracts {
         catch(ReflectiveOperationException failure){throw new IllegalStateException(failure);}
     }
     static String sample(GuiGraphics g){
+        // Title-screen fade, previously drawn controls and native glyph depth must
+        // not become part of the before/after comparison.
+        UiCanvas.flush(g);
+        g.flush();
+        var mc = Minecraft.getInstance();
+        int scale = (int) mc.getWindow().getGuiScale();
+        float[] tint = RenderSystem.getShaderColor().clone();
+        boolean scissor = glIsEnabled(GL_SCISSOR_TEST);
+        boolean depthMask = glGetBoolean(GL_DEPTH_WRITEMASK);
+        int[] box = new int[4];
+        glGetIntegerv(GL_SCISSOR_BOX, box);
+        try {
+            glEnable(GL_SCISSOR_TEST);
+            glScissor(8*scale, mc.getMainRenderTarget().height-88*scale, 304*scale, 80*scale);
+            glDepthMask(true);
+            glClearBufferfv(GL_COLOR, 0, new float[]{0,0,0,1});
+            glClearBufferfv(GL_DEPTH, 0, new float[]{1,0,0,0});
+        } finally {
+            glDepthMask(depthMask);
+            glScissor(box[0], box[1], box[2], box[3]);
+            if (!scissor) glDisable(GL_SCISSOR_TEST);
+        }
+        try {
+            RenderSystem.setShaderColor(1,1,1,1);
+            return drawSample(g, scale);
+        } finally {
+            RenderSystem.setShaderColor(tint[0],tint[1],tint[2],tint[3]);
+        }
+    }
+    private static String drawSample(GuiGraphics g, int scale){
         String[] lines={"oreshek228_ @abrosdaniel Не в сети", "iiii WWWW 3000 — Игроки", "abc АБВ Ёё 0123456789", "Жирный курсив: AV fi x\u0301", "Outside font: \uD83D\uDE01 \uD801\uDC00", "Native uniform provider"};
         Style[] styles={Style.EMPTY,Style.EMPTY.withBold(true),Style.EMPTY.withItalic(true),Style.EMPTY.withBold(true).withItalic(true),Style.EMPTY,Style.EMPTY.withFont(net.minecraft.resources.ResourceLocation.fromNamespaceAndPath("minecraft","uniform"))};
-        g.fill(8,8,312,88,0xff000000);g.flush();
         UiCanvas.scoped(g,()->{for(int i=0;i<lines.length;i++){
             var text=Component.literal(lines[i]).withStyle(styles[i]);
             Ui.text(g,UiFont.get(),text,12,12+i*12,0xffffffff,false);
         }});g.flush();
-        int scale=(int)Minecraft.getInstance().getWindow().getGuiScale();
         var pixels=org.lwjgl.system.MemoryUtil.memAlloc(304*80*scale*scale*4);
-        try{org.lwjgl.opengl.GL33C.glReadPixels(8*scale,Minecraft.getInstance().getMainRenderTarget().height-88*scale,304*scale,80*scale,org.lwjgl.opengl.GL33C.GL_RGBA,org.lwjgl.opengl.GL33C.GL_UNSIGNED_BYTE,pixels);var crc=new CRC32();crc.update(pixels);return Long.toHexString(crc.getValue());}
+        try{org.lwjgl.opengl.GL33C.glReadPixels(8*scale,Minecraft.getInstance().getMainRenderTarget().height-88*scale,304*scale,80*scale,org.lwjgl.opengl.GL33C.GL_RGBA,org.lwjgl.opengl.GL33C.GL_UNSIGNED_BYTE,pixels);if(glGetError()!=GL_NO_ERROR)throw new IllegalStateException("Cannot capture glyph sample");
+            var crc=new CRC32();crc.update(pixels);return Long.toHexString(crc.getValue());}
         finally{org.lwjgl.system.MemoryUtil.memFree(pixels);}
     }
 }
