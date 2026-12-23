@@ -12,7 +12,7 @@ import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 @EventBusSubscriber(modid="rivet",value=Dist.CLIENT)
 public final class TradeHarness {
- private static int step=-1;private static long deadline,next,dropSyncDeadline;private static boolean done;private static String id;
+ private static int step=-1;private static long deadline,next,dropSyncDeadline,dragSyncDeadline;private static boolean done;private static String id;
  @SubscribeEvent public static void tick(net.neoforged.neoforge.client.event.ClientTickEvent.Post e){String address=System.getenv("RIVET_TRADE_ADDRESS"),scenario=System.getenv("RIVET_TRADE_SCENARIO");if(address==null||done)return;var mc=Minecraft.getInstance();long now=System.currentTimeMillis();try{
   if(step<0){if(!(mc.screen instanceof TitleScreen))return;deadline=now+(scenario.equals("latency")?300000:120000);ConnectScreen.startConnecting(mc.screen,mc,ServerAddress.parseString(address),new ServerData("Trades",address,ServerData.Type.OTHER),false,null);step=0;return;}
   if(!scenario.equals("review")&&now>deadline)throw new IllegalStateException("Timeout "+scenario+" step="+step+" screen="+(mc.screen==null?"none":mc.screen.getClass().getName()));
@@ -297,8 +297,19 @@ public final class TradeHarness {
    else if(step==1){command("rivet trade RivetTradeB");step++;}
    else if(menu!=null&&step==2){for(int i=0;i<12;i++)click(menu,TradeMenu.HOTBAR,0,ClickType.QUICK_MOVE);step++;}
    else if(menu!=null&&step==3){check(menu.getSlot(0).getItem().getCount()==64&&mc.player.getInventory().countItem(Items.DIAMOND)==192,"burst clicks transfer once");click(menu,TradeMenu.STRIDE,0,ClickType.PICKUP);click(menu,TradeMenu.PAGE,0,ClickType.PICKUP);step++;}
-   else if(menu!=null&&step==4){check(menu.getCarried().isEmpty()&&menu.getSlot(0).getItem().getCount()==64,"foreign and hidden slots reject clicks");click(menu,0,0,ClickType.PICKUP);step++;}
-   else if(menu!=null&&step==5){check(menu.getCarried().getCount()==64,"cursor for drag");click(menu,-999,0,ClickType.QUICK_CRAFT);click(menu,0,1,ClickType.QUICK_CRAFT);click(menu,1,1,ClickType.QUICK_CRAFT);click(menu,-999,2,ClickType.QUICK_CRAFT);step++;}
+   else if(menu!=null&&step==4){check(menu.getCarried().isEmpty()&&menu.getSlot(0).getItem().getCount()==64,"foreign and hidden slots reject clicks");click(menu,0,0,ClickType.PICKUP);dragSyncDeadline=now+5000;step++;}
+   else if(menu!=null&&step==5){
+    // No client prediction. Wait only while the pre-pickup snapshot is still visible.
+    var carried=menu.getCarried();
+    var offered=menu.getSlot(0).getItem();
+    if(carried.isEmpty() && offered.is(Items.DIAMOND) && offered.getCount()==64 && now<dragSyncDeadline){
+     next=now+50;
+     return;
+    }
+    check(carried.is(Items.DIAMOND) && carried.getCount()==64 && offered.isEmpty()
+        && mc.player.getInventory().countItem(Items.DIAMOND)==192,
+        "cursor for drag: cursor="+carried.getCount()+" offer="+offered.getCount()+" inventory="+mc.player.getInventory().countItem(Items.DIAMOND));
+    click(menu,-999,0,ClickType.QUICK_CRAFT);click(menu,0,1,ClickType.QUICK_CRAFT);click(menu,1,1,ClickType.QUICK_CRAFT);click(menu,-999,2,ClickType.QUICK_CRAFT);step++;}
    else if(menu!=null&&step==6){check(menu.getCarried().isEmpty()&&menu.getSlot(0).getItem().getCount()==64,"native drag merges identical items without loss");action(menu,1);step++;}
    else if(menu!=null&&step==7){action(menu,2);step++;}
    else if(menu!=null&&step==8){check(menu.ownEmpty&&mc.player.getInventory().countItem(Items.DIAMOND)==256,"burst and drag cancel returns exact inventory");finish(scenario);}
