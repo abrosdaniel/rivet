@@ -377,7 +377,7 @@ final class StudioWorkbench extends Screen implements RivetUiScreen {
         var last=audiences.get(value.id());
         if(last!=null){
             picked.addAll(last.members());picked.retainAll(online().keySet());
-            views.putAll(last.options());views.keySet().retainAll(picked);
+            views.putAll(last.options());
         }
         stopSample();filter="";browser.selected=browser.query="";browser.top=0;requested.clear();head=offset=lane=first=scroll=0;zoom=1;selected=null;mark=-1;
         tab=status="";drawer=false;clock=-1;pausedAt=-1;
@@ -1513,7 +1513,7 @@ final class StudioWorkbench extends Screen implements RivetUiScreen {
     private record Audience(Set<UUID> members,Map<UUID,Set<StudioCast.Option>> options){}
     private final Map<UUID,Audience> audiences=new HashMap<>();
     private void rememberAudience(){
-        if(doc!=null && specific)audiences.put(doc.id(),new Audience(Set.copyOf(picked),Map.copyOf(views)));
+        if(doc!=null)audiences.put(doc.id(),new Audience(Set.copyOf(picked),Map.copyOf(views)));
     }
     private String routeWarning(){
         var path=doc.camera();
@@ -1590,18 +1590,49 @@ final class StudioWorkbench extends Screen implements RivetUiScreen {
         q.addProperty("request",rosterTicket);q.addProperty("query",rosterQuery);q.addProperty("cursor",rosterCursor);
         ServerMenuClient.request(q);
     }
-    private boolean inAudience(UUID id){return specific?picked.contains(id):!excluded.contains(id);}
+    private boolean inAudience(UUID id){
+        return id.equals(minecraft.player.getUUID()) || (specific?picked.contains(id):!excluded.contains(id));
+    }
+    private String viewRole(UUID id){
+        var flags=views.getOrDefault(id,Set.of());
+        if(flags.contains(StudioCast.Option.FREE))
+            return flags.contains(StudioCast.Option.CLEAR_SCREEN)?"roleDirector":"roleActor";
+        return flags.contains(StudioCast.Option.CLEAR_SCREEN)?"customView":"roleViewer";
+    }
+    private void setView(UUID id,Set<StudioCast.Option> flags){
+        if(flags.isEmpty())views.remove(id);else views.put(id,Set.copyOf(flags));
+        rebuildWidgets();
+    }
+    private EnumSet<StudioCast.Option> viewFlags(UUID id){
+        var result=EnumSet.noneOf(StudioCast.Option.class);
+        result.addAll(views.getOrDefault(id,Set.of()));
+        return result;
+    }
     private void viewerPanel(int x,int y,int w,int bottom,String name){
         var id=editingViewer;
         label(name,x,y+5,w);
-        int row=y+24;
+        // Presets only change presentation. They never grant show controls or command rights.
+        var roles=List.of("roleViewer","roleActor","roleDirector");
+        int cell=(w-4)/3;
+        for(int i=0;i<roles.size();i++){
+            String role=roles.get(i);
+            var preset=button(x+i*(cell+2),y+22,cell,tr(role),()->{
+                var flags=viewFlags(id);
+                flags.remove(StudioCast.Option.FREE);flags.remove(StudioCast.Option.CLEAR_SCREEN);
+                if(!role.equals("roleViewer"))flags.add(StudioCast.Option.FREE);
+                if(role.equals("roleDirector"))flags.add(StudioCast.Option.CLEAR_SCREEN);
+                setView(id,flags);
+            });
+            if(role.equals(viewRole(id)))primary(preset);
+            preset.setTooltip(Tooltip.create(Client.tr("studio."+role+"Hint")));
+        }
+        int row=y+46;
         for(var flag:StudioCast.Option.values()){
             boolean on=views.getOrDefault(id,Set.of()).contains(flag);
             var choice=button(x,row,w,tr("view"+flag),()->{
-                var flags=views.computeIfAbsent(id,k->EnumSet.noneOf(StudioCast.Option.class));
+                var flags=viewFlags(id);
                 if(!flags.remove(flag))flags.add(flag);
-                if(flags.isEmpty())views.remove(id);
-                rebuildWidgets();
+                setView(id,flags);
             });
             UiActions.leading(UiActions.quiet(choice,on));
             UiActions.style(choice,UiActions.Tone.NORMAL,on?UiIcons.CHECK:UiIcons.PLUS);
@@ -1619,7 +1650,7 @@ final class StudioWorkbench extends Screen implements RivetUiScreen {
         if(tab.equals("cast"))cancelWarm(false);
         saved=null;tab="";scroll=0;rebuildWidgets();
     }
-    private Map<UUID,String> online(){
+    private LinkedHashMap<UUID,String> online(){
         var out=new LinkedHashMap<UUID,String>();
         minecraft.getConnection().getOnlinePlayers().stream()
             .sorted(Comparator.comparing(p->p.getProfile().getName(),String.CASE_INSENSITIVE_ORDER))
@@ -1718,8 +1749,9 @@ final class StudioWorkbench extends Screen implements RivetUiScreen {
             tool(x+w-46,y+22,"acceptEdit",UiIcons.CHECK,motionApply);
         }
         addParameterKey=()->apply.accept(true,curve);
-        var diamond=tool(x+w-22,y+22,key==null?"key":"removeFxKey",UiIcons.KEY,()->{
+        var diamond=tool(x+w-22,y+22,key==null?"key":"removeKeyProperty",UiIcons.KEY,()->{
             if(key==null)apply.accept(true,curve);
+            else if(hasShiftDown())changeFrame(StudioKeyframe.at(cue,ms).remove(cue));
             else{
                 var list=new ArrayList<>(binding.keys());list.remove(key);
                 updateEffect(fx.bind(new StudioBinding(binding.file(),binding.values(),list)));
@@ -1735,19 +1767,17 @@ final class StudioWorkbench extends Screen implements RivetUiScreen {
                 v->input.setValue(decimal(p.min()+v*(p.max()-p.min()))),()->guard(()->apply.accept(false,curve))));
             slider.setTooltip(Tooltip.create(limits));
         }else label(tr("keyHint"),x,y+50,w);
-        var previous=keys.stream().filter(k->k.ms()<ms && k.ms()>=cue.sourceOffset()).reduce((a,b)->b);
-        var next=keys.stream().filter(k->k.ms()>ms && k.ms()<=cue.sourceOffset()+cue.duration()).findFirst();
-        tool(x,y+66,"prevKey",UiIcons.PREV,()->seek(cue.start()+previous.orElseThrow().ms()-cue.sourceOffset())).active=previous.isPresent();
-        tool(x+w-20,y+66,"nextKey",UiIcons.NEXT,()->seek(cue.start()+next.orElseThrow().ms()-cue.sourceOffset())).active=next.isPresent();
+        tool(x,y+66,"prevKey",UiIcons.PREV,()->adjacentKey(-1)).active=neighbor(cue,-1)!=null;
+        tool(x+w-20,y+66,"nextKey",UiIcons.NEXT,()->adjacentKey(1)).active=neighbor(cue,1)!=null;
         if(!toggle && key!=null)choice(x+22,y+66,w-44,"ease",curve.ease(),ease->apply.accept(true,StudioMotion.Curve.of(ease)));
-        else label(tr("motionKeys")+" · "+keys.size(),x+24,y+72,w-48);
+        else label(tr("motionKeys")+" · "+StudioKeyframe.times(cue).size(),x+24,y+72,w-48);
     }
     private void panelHeader(int x,int y,int w,int part,String name,String icon){
         boolean active=section==part;
         String caption=tr(name);
-        if(active && part==3 && currentKey()!=null){
+        if(active && part==3 && !StudioKeyframe.at(clip().cue(),(int)editTime(clip().cue())).empty()){
             var q=clip().cue();
-            String timed=caption+" · "+StudioDesk.time(q.start()+currentKey().ms()-q.sourceOffset());
+            String timed=caption+" · "+StudioDesk.time(q.start()+(int)editTime(q)-q.sourceOffset());
             if(font.width(timed)+44<=w)caption=timed;
         }
         var header=button(x,y,w,caption,()->{section=active?0:part;graph=false;rebuildWidgets();});
@@ -1801,6 +1831,8 @@ final class StudioWorkbench extends Screen implements RivetUiScreen {
         var users=online();
         boolean show=tab.equals("cast"),groups=tab.equals("groups");
         if(show){
+            var self=minecraft.player.getUUID();
+            if(self.equals(editingViewer)){viewerPanel(x,y,w,bottom,tr("myself"));return;}
             if(editingViewer!=null && directory.containsKey(editingViewer))users.putIfAbsent(editingViewer,directory.get(editingViewer));
             if(editingViewer!=null && users.containsKey(editingViewer)){
                 viewerPanel(x,y,w,bottom,users.get(editingViewer));return;
@@ -1837,10 +1869,10 @@ final class StudioWorkbench extends Screen implements RivetUiScreen {
             if(!specific){
                 int omitted=excluded.size();
                 button(x,y+24,w,tr("exceptions")+(omitted>0?"  ·  "+omitted:""),()->{expanded=!expanded;scroll=0;if(expanded)roster(false);rebuildWidgets();});
-                if(!expanded){popupCount=0;return;}
+                if(!expanded)users.clear();
                 y+=24;
             }
-            if(hasDirectory()){
+            if((specific || expanded) && hasDirectory()){
                 addRenderableWidget(UiFields.text(font,x,y+24,w-86,20,tr("findViewer"),tr("findViewer"),32,rosterQuery,s->rosterQuery=s));
                 tool(x+w-84,y+24,"findViewer",UiIcons.SEARCH,()->roster(false));
                 button(x+w-60,y+24,60,tr("next"),()->roster(true)).active=!rosterCursor.isEmpty();
@@ -1848,6 +1880,9 @@ final class StudioWorkbench extends Screen implements RivetUiScreen {
                 directory.forEach((id,name)->users.putIfAbsent(id,name+" · "+tr("offline")));
                 y+=24;
             }
+            String author=tr("myself")+" · "+minecraft.player.getGameProfile().getName();
+            if(!expanded && !specific || author.toLowerCase(Locale.ROOT).contains(rosterQuery.toLowerCase(Locale.ROOT)))
+                users.putFirst(self,author);
         }else if(groups){
             label(tr("groupHint"),x,y+5,w);
             if(doc.library().groups().isEmpty())label(tr("noGroups"),x,y+36,w);
@@ -1876,10 +1911,18 @@ final class StudioWorkbench extends Screen implements RivetUiScreen {
             var ids=show?(specific?picked:excluded):members;
             var id=entry.getKey();boolean on=show?inAudience(id):ids.contains(id);
             if(show){
-                var options=button(x+w-100,y+26+j*23,100,tr(views.containsKey(id)?"customView":"viewOptions"),()->{
+                boolean author=id.equals(minecraft.player.getUUID());
+                String action=author?"myRole":views.containsKey(id)?viewRole(id):"viewOptions";
+                var options=button(x+w-100,y+26+j*23,100,tr(action),()->{
                     editingViewer=id;rebuildWidgets();
                 });
                 options.active=on;
+                if(author){
+                    button(x,y+26+j*23,w-104,entry.getValue()+" · "+tr(viewRole(id)),()->{
+                        editingViewer=id;rebuildWidgets();
+                    });
+                    continue;
+                }
             }
             var b=button(x,y+26+j*23,show?w-104:w,entry.getValue(),()->{
                 if(!ids.remove(id))ids.add(id);
@@ -1983,12 +2026,25 @@ final class StudioWorkbench extends Screen implements RivetUiScreen {
     private UUID inspected;
     private StudioMotion.Channel channel=StudioMotion.Channel.SCALE;
     private StudioMotion.Curve draftCurve;
-    private StudioMotion.Key movingKey;
-    private StudioBinding.Key movingParameter;
-    private String selectedParameter(Cue q){
-        if(section!=4 || q.effect()==null || q.effect().binding()==null)return "";
-        var def=StudioSkyShader.definition(q.effect());
-        return def==null || paramIndex>=def.parameters().size()?"":def.parameters().get(paramIndex).id();
+    private StudioKeyframe movingFrame;
+    private void focusFrame(Cue q,StudioKeyframe frame){
+        graph=false;
+        if(!frame.parameters().isEmpty() && (section==4 || frame.motion().isEmpty())){
+            var def=StudioSkyShader.definition(q.effect());
+            if(def!=null){
+                var params=def.parameters();
+                for(int i=0;i<params.size();i++){
+                    String id=params.get(i).id();
+                    if(frame.parameters().stream().noneMatch(k->k.id().equals(id)))continue;
+                    if(section!=4 || paramIndex>=params.size() ||
+                        frame.parameters().stream().noneMatch(k->k.id().equals(params.get(paramIndex).id())))paramIndex=i;
+                    section=4;return;
+                }
+            }
+        }
+        section=3;
+        if(!frame.motion().isEmpty() && frame.motion().stream().noneMatch(k->k.channel()==channel))
+            channel=frame.motion().getFirst().channel();
     }
     private int draftMs,graphKey;
     private double keyGrab;
@@ -2014,51 +2070,44 @@ final class StudioWorkbench extends Screen implements RivetUiScreen {
         if(track.locked())return false;
         double best=Double.POSITIVE_INFINITY;
         Cue hit=null;
-        movingParameter=null;movingKey=null;
         for(var c:track.clips()){
             var q=c.cue();
-            boolean same=q.id().equals(selected);
-            String param=same?selectedParameter(q):"";
-            if(!param.isEmpty()){
-                for(var k:q.effect().binding().keys())if(k.id().equals(param)){
-                    double distance=Math.abs(keyPixel(q,k.ms())-x);
-                    if(distance<=4 && distance<best){
-                        best=distance;hit=q;movingParameter=k;movingKey=null;
-                    }
-                }
-            }else if(q.motion()!=null)for(var k:q.motion().keys()){
-                double distance=Math.abs(keyPixel(q,k.ms())-x);
-                if(distance>4)continue;
-                double score=distance+(same?0:.1)+(k.channel()==channel?0:.01);
-                if(score<best){best=score;hit=q;movingKey=k;movingParameter=null;}
+            for(int ms:StudioKeyframe.times(q)){
+                int px=keyPixel(q,ms);
+                if(px<0 || Math.abs(px-x)>4)continue;
+                double score=Math.abs(px-x)+(q.id().equals(selected)?0:.1);
+                if(score<best){best=score;hit=q;draftMs=ms;}
             }
         }
         if(hit==null)return false;
         setFocused(null);multi.clear();mark=-1;lane=row;selected=hit.id();
         if(!selected.equals(inspected))paramIndex=0;
         inspected=selected;graph=basic=false;
-        if(movingKey!=null){channel=movingKey.channel();section=3;draftMs=movingKey.ms();}
-        else{section=4;draftMs=movingParameter.ms();}
+        movingFrame=StudioKeyframe.at(hit,draftMs);
+        focusFrame(hit,movingFrame);
         keyGrab=x;clock=-1;pausedAt=-1;head=hit.start()+draftMs-hit.sourceOffset();
-        rebuildWidgets();drag=movingKey!=null?14:16;
+        rebuildWidgets();drag=14;
         return true;
     }
-    private StudioMotion.Key copiedKey;
+    private StudioKeyframe copiedKey;
+    private Cue copiedFrom;
     private long editTime(Cue q){
         return graph && section==3?graphKey:q.sourceTime(head);
     }
+    private Integer neighbor(Cue q,int direction){
+        var times=StudioKeyframe.times(q);
+        int ms=(int)editTime(q);
+        return direction<0?times.lower(ms):times.higher(ms);
+    }
     private void adjacentKey(int direction){
         var q=clip().cue();
-        long from=editTime(q);
-        int nearest=Integer.MAX_VALUE;
-        for(var k:q.animation().keys()){
-            int delta=(int)(k.ms()-from)*direction;
-            if(k.channel()==channel && k.ms()>=q.sourceOffset() && k.ms()<=q.sourceOffset()+q.duration()
-                && delta>0 && delta<nearest)nearest=delta;
-        }
-        if(nearest==Integer.MAX_VALUE)return;
-        graphKey=(int)from+direction*nearest;
-        seek(q.start()+graphKey-q.sourceOffset());
+        var ms=neighbor(q,direction);
+        if(ms==null)return;
+        focusFrame(q,StudioKeyframe.at(q,ms));
+        seek(q.start()+ms-q.sourceOffset());
+    }
+    private void changeFrame(Cue value){
+        replace(new Clip(value,clip().audience()));
     }
     private Button tool(int x,int y,String name,String icon,Runnable run){
         var b=addRenderableWidget(UiActions.tool(Client.tr("studio."+name),icon,x,y,()->guard(run)));
@@ -2196,7 +2245,7 @@ final class StudioWorkbench extends Screen implements RivetUiScreen {
             int part=i;boolean exit=i==2,expanded=section==i;
             var e=exit?m.out():m.in();
             panelHeader(x,z,w,i,i==1?"entrance":i==2?"departure":"motionKeys",i==1?UiIcons.NEXT:i==2?UiIcons.PREV:UiIcons.KEY);
-            String summary=i==3?""+m.keys().size():seconds(e.ms());
+            String summary=i==3?""+StudioKeyframe.times(q).size():seconds(e.ms());
             if(!expanded && font.width(tr(i==1?"entrance":i==2?"departure":"motionKeys"))+font.width(summary)+52<w)
                 label(summary,x+w-20-font.width(summary),z+6,font.width(summary)+1);
             z+=22;
@@ -2221,13 +2270,13 @@ final class StudioWorkbench extends Screen implements RivetUiScreen {
                 }).active=!locked;
                 z+=22;
             }else{
-                tool(x,z,"prevKey",UiIcons.PREV,()->adjacentKey(-1)).active=!live && m.keys().stream()
-                    .anyMatch(key->key.channel()==channel && key.ms()>=q.sourceOffset() && key.ms()<editTime(q));
+                tool(x,z,"prevKey",UiIcons.PREV,()->adjacentKey(-1)).active=!live && neighbor(q,-1)!=null;
                 if(q.sound()==null){
                     var options=Arrays.stream(StudioMotion.Channel.values()).filter(v->!overlay(q) ||
                         switch(v){case Z,YAW,PITCH->m.keys().stream().anyMatch(k->k.channel()==v);default->true;}).toList();
                     if(!options.contains(channel))channel=StudioMotion.Channel.SCALE;
-                    var names=options.stream().map(v->tr("channel"+v.name())+switch(v){
+                    var frame=StudioKeyframe.at(q,(int)editTime(q));
+                    var names=options.stream().map(v->(frame.motion().stream().anyMatch(key->key.channel()==v)?"◆ ":"")+tr("channel"+v.name())+switch(v){
                         case X,Y,Z->overlay(q)?" %":" "+tr("blockUnit");default->"";}).toList();
                     int yMenu=z+21;
                     var pick=button(x+22,z,w-44,names.get(options.indexOf(channel)),()->choices(x+22,yMenu,names,
@@ -2235,8 +2284,7 @@ final class StudioWorkbench extends Screen implements RivetUiScreen {
                     UiActions.style(pick,UiActions.Tone.NORMAL,UiIcons.DOWN);
                 }
                 else label(tr("volume"),x+25,z+6,w-48);
-                tool(x+w-20,z,"nextKey",UiIcons.NEXT,()->adjacentKey(1)).active=!live && m.keys().stream()
-                    .anyMatch(key->key.channel()==channel && key.ms()<=q.sourceOffset()+q.duration() && key.ms()>editTime(q));
+                tool(x+w-20,z,"nextKey",UiIcons.NEXT,()->adjacentKey(1)).active=!live && neighbor(q,1)!=null;
                 z+=22;
                 var k=currentKey();
                 if(!inside(q)){
@@ -2252,7 +2300,10 @@ final class StudioWorkbench extends Screen implements RivetUiScreen {
                 var applyKey=tool(x+w-46,z,k==null?"setKey":"acceptEdit",k==null?UiIcons.KEY:UiIcons.CHECK,motionApply);
                 applyKey.active=!locked;
                 if(k!=null)UiActions.iconColor(applyKey,UiKit.accent());
-                tool(x+w-22,z,"delete",UiIcons.DELETE,()->animate(m.key(k,null))).active=!locked && k!=null;
+                tool(x+w-22,z,"removeKeyProperty",UiIcons.DELETE,()->{
+                    if(hasShiftDown())changeFrame(StudioKeyframe.at(q,k.ms()).remove(q));
+                    else animate(m.key(k,null));
+                }).active=!locked && k!=null;
                 z+=22;
                 if(k!=null)choice(x,z,w,"ease",k.curve().ease(),v->setCurve(StudioMotion.Curve.of(v))).active=!locked;
                 else label(tr("keyHint"),x,z+6,w);
@@ -2359,7 +2410,7 @@ final class StudioWorkbench extends Screen implements RivetUiScreen {
         draftMs=switch(mode){
             case 12 -> Math.min(q.sourceOffset()+elapsed,q.sourceLength()-m.out().ms());
             case 13 -> Math.min(q.sourceLength()-q.sourceOffset()-elapsed,q.sourceLength()-m.in().ms());
-            case 14,16 -> Math.clamp(shiftedTime(x,keyGrab,mode==14?movingKey.ms():movingParameter.ms()),
+            case 14 -> Math.clamp(shiftedTime(x,keyGrab,movingFrame.ms()),
                 q.sourceOffset(),q.sourceOffset()+q.duration());
             default -> elapsed+q.sourceOffset();
         };
@@ -2896,20 +2947,11 @@ final class StudioWorkbench extends Screen implements RivetUiScreen {
                         UiKit.rounded(g,pos-2,y,5,4,1,UiKit.text());
                     }
                 }
-                if(active && !selectedParameter(q).isEmpty()){
-                    var id=selectedParameter(q);
-                    for(var key:q.effect().binding().keys())if(key.id().equals(id)){
-                        int ms=drag==16 && key.equals(movingParameter)?draftMs:key.ms();
-                        if(ms<q.sourceOffset() || ms>q.sourceOffset()+q.duration())continue;
-                        int px=keyPixel(q,ms);
-                        if(px<0)continue;
-                        for(int d=-3;d<=3;d++)line(g,px-3+Math.abs(d),y+16+d,7-2*Math.abs(d),1,UiKit.accent());
-                    }
-                }else if(q.motion()!=null)for(var key:q.motion().keys()){
-                    int ms=active && drag==14 && q.motion().movesWith(movingKey,key,overlay(q))?draftMs:key.ms();
-                    int px=keyPixel(q,ms);
+                for(int sourceMs:StudioKeyframe.times(q)){
+                    boolean moving=active && drag==14 && sourceMs==movingFrame.ms();
+                    int px=keyPixel(q,moving?draftMs:sourceMs);
                     if(px<0)continue;
-                    boolean chosen=active && head==q.start()+key.ms()-q.sourceOffset();
+                    boolean chosen=active && head==q.start()+sourceMs-q.sourceOffset();
                     int radius=chosen?3:2;
                     for(int d=-radius;d<=radius;d++)line(g,px-radius+Math.abs(d),y+16+d,2*radius+1-2*Math.abs(d),1,
                         chosen?UiKit.accent():UiKit.text());
@@ -3279,36 +3321,18 @@ final class StudioWorkbench extends Screen implements RivetUiScreen {
         if(drag>=12){
             int mode=drag;drag=0;
             if(trackAt(x,y)!=lane || x<rail)return true;
-            if(mode==14 || mode==16){
+            if(mode==14){
                 motionDrag(x,mode);
                 if(properties==0)drawer=true;
-            }
-            if(mode==16){
-                if(draftMs==movingParameter.ms()){rebuildWidgets();return true;}
-                var q=clip().cue();var fx=q.effect();var binding=fx.binding();
-                if(binding.keys().stream().anyMatch(k->k.id().equals(movingParameter.id()) && k.ms()==draftMs)){
-                    status="keyOccupied";rebuildWidgets();return true;
+                var q=clip().cue();
+                if(draftMs!=movingFrame.ms()){
+                    if(!StudioKeyframe.at(q,draftMs).empty())status="keyOccupied";
+                    else guard(()->{
+                        var moved=movingFrame.move(q,draftMs);
+                        changeFrame(moved);
+                        if(clip().cue().equals(moved))head=q.start()+draftMs-q.sourceOffset();
+                    });
                 }
-                var keys=new ArrayList<>(binding.keys());
-                keys.remove(movingParameter);
-                keys.add(new StudioBinding.Key(movingParameter.id(),draftMs,movingParameter.value(),movingParameter.curve()));
-                guard(()->{
-                    var replacement=new StudioBinding(binding.file(),binding.values(),keys);
-                    updateEffect(fx.bind(replacement));
-                    if(replacement.equals(clip().cue().effect().binding()))head=q.start()+draftMs-q.sourceOffset();
-                    rebuildWidgets();
-                });
-            }else if(mode==14){
-                var m=clip().cue().animation();
-                var k=movingKey;
-                if(draftMs!=k.ms()){
-                    try{
-                        var moved=m.move(k,draftMs,overlay(clip().cue()));
-                        animate(moved);
-                        if(clip().cue().animation().equals(moved))head=clip().cue().start()+draftMs-clip().cue().sourceOffset();
-                    }catch(IllegalArgumentException collision){status="keyOccupied";}
-                }
-                if(properties==0)drawer=true;
                 rebuildWidgets();
             }else guard(()->timing(mode==13,draftMs));
             return true;
@@ -3451,11 +3475,17 @@ final class StudioWorkbench extends Screen implements RivetUiScreen {
                     case GLFW.GLFW_KEY_Z -> {constrain(StudioPlacement.Constraint.Z);return true;}
                 }
             }
-            if(clip()!=null && section==3 && hasControlDown() && hasShiftDown()){
-                if(key==GLFW.GLFW_KEY_C && currentKey()!=null){copiedKey=currentKey();status="keyCopied";return true;}
+            if(clip()!=null && (section==3 || section==4) && hasControlDown() && hasShiftDown()){
+                var q=clip().cue();int ms=(int)editTime(q);
+                if(key==GLFW.GLFW_KEY_C && !StudioKeyframe.at(q,ms).empty()){
+                    copiedFrom=q;copiedKey=StudioKeyframe.at(q,ms);status="keyCopied";return true;
+                }
                 if(key==GLFW.GLFW_KEY_V && copiedKey!=null){
-                    if(copiedKey.channel()==channel)guard(()->putKey(copiedKey.value(),copiedKey.curve()));
-                    else status="wrongChannel";
+                    if(!inside(q))status="insideClip";
+                    else if(doc.tracks().get(lane).locked())status="lockedTrack";
+                    else if(!StudioKeyframe.compatible(copiedFrom,q))status="wrongChannel";
+                    else if(!StudioKeyframe.at(q,ms).empty())status="keyOccupied";
+                    else guard(()->{graph=false;changeFrame(copiedKey.paste(q,ms));});
                     return true;
                 }
             }

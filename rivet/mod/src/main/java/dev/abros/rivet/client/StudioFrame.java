@@ -74,7 +74,8 @@ final class StudioFrame {
         if(frame.opacity()<=.02f)return;
 
         var layout=layout(new dev.abros.rivet.core.StudioText(frame.title(),frame.styles()),width,height);
-        int scale=layout.scale(),lineHeight=layout.lineHeight(),count=layout.count();
+        float scale=layout.scale();
+        int lineHeight=layout.lineHeight(),count=layout.lines().size();
         var lines=layout.lines();
         int ink=Math.round(frame.opacity()*255)<<24|frame.ink();
         int top=-(count*lineHeight)/2+1;
@@ -91,19 +92,26 @@ final class StudioFrame {
         }
     }
 
-    record Layout(java.util.List<net.minecraft.util.FormattedCharSequence> lines,int scale,int lineHeight,int count){}
-    private static Layout layout(dev.abros.rivet.core.StudioText value,int width,int height){
+    record Layout(java.util.List<net.minecraft.util.FormattedCharSequence> lines,float scale,int lineHeight,int widest){
+        int height(){return (int)Math.ceil(lines.size()*lineHeight*(double)scale);}
+        int width(){return (int)Math.ceil(widest*(double)scale);}
+    }
+    static Layout layout(dev.abros.rivet.core.StudioText value,int width,int height){
         var font=UiFont.get();
         var title=title(value);
         int scale=width>=290?2:1;
         int lineHeight=font.lineHeight+3;
-        var lines=font.split(title,width/scale-12);
+        var lines=font.split(title,Math.max(1,width/scale-12));
         if(scale==2 && (lines.size()>3 || lines.size()*lineHeight*scale>height-8)){
             scale=1;
-            lines=font.split(title,width-12);
+            lines=font.split(title,Math.max(1,width-12));
         }
-        int count=Math.min(lines.size(),Math.max(1,(height-4)/(lineHeight*scale)));
-        return new Layout(lines,scale,lineHeight,count);
+        // Fit all lines before applying the author's scale, rotation and position.
+        int widest=0;
+        for(var line:lines)widest=Math.max(widest,font.width(line));
+        float fit=Math.min(scale,Math.min(Math.max(1,height-Math.min(60,height/10))/(lineHeight*(float)Math.max(1,lines.size())),
+            Math.max(1,width-6)/(float)Math.max(1,widest)));
+        return new Layout(lines,fit,lineHeight,widest);
     }
 
     static StudioOverlayBox bounds(StudioProject.Cue cue,long time,StudioMonitor.Area area,int width,int height){
@@ -119,8 +127,6 @@ final class StudioFrame {
             return StudioOverlayBox.fit(area,width,height,diameter,diameter,pose);
         }
         var layout=layout(new dev.abros.rivet.core.StudioText(cue.text(),cue.styles()),width,height);
-        int widest=0;
-        for(int i=0;i<layout.count();i++)widest=Math.max(widest,UiFont.get().width(layout.lines().get(i)));
-        return StudioOverlayBox.fit(area,width,height,widest*layout.scale(),layout.count()*layout.lineHeight()*layout.scale(),pose);
+        return StudioOverlayBox.fit(area,width,height,layout.width(),layout.height(),pose);
     }
 }

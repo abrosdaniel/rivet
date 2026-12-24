@@ -31,6 +31,12 @@ class StudioOverlayBoxTest {
         assertEquals(5,StudioOverlayBox.snap(5,true));
         assertEquals(90,box.direction(240,150)-box.direction(250,120));
     }
+    @Test void rotationClearsTallCredits(){
+        var box=StudioOverlayBox.fit(new StudioMonitor.Area(0,0,320,250),640,500,240,450,StudioMotion.Pose.STILL);
+        var grip=StudioOverlayBox.Grip.ROTATE;
+        assertTrue(box.x(grip)>box.x(StudioOverlayBox.Grip.RIGHT));
+        assertEquals(grip,box.hit(box.x(grip),box.y(grip)));
+    }
     @Test void draggingPastCentreOrFarAwayStaysEditable(){
         var box=new StudioOverlayBox(10,20,10,10,1,0,new StudioMonitor.Area(0,0,60,60));
         assertEquals(1,box.resize(StudioOverlayBox.Grip.LEFT,100,0,100));

@@ -22,11 +22,20 @@ record StudioOverlayBox(double cx, double cy, double halfWidth, double halfHeigh
             Math.max(10, 3+.5*inkHeight*area.h()/height*p.scale()*p.height()),Math.cos(angle),Math.sin(angle),area);
     }
 
+    // If the top is crowded, keep rotation outside tall layers instead of covering the text.
+    private boolean fits(double x,double y){
+        return x>=area.x()+5 && x<area.x()+area.w()-5 && y>=area.y()+5 && y<area.y()+area.h()-5;
+    }
+    private boolean rotateFromRight(){
+        return !fits(cx+sin*(halfHeight+16),cy-cos*(halfHeight+16))
+            && fits(cx+cos*(halfWidth+16),cy+sin*(halfWidth+16));
+    }
     // Keep grips reachable when an image fills the monitor.
     private double rotationRadius(){
         double outer=halfHeight+16;
         double x=cx+sin*outer,y=cy-cos*outer;
-        if(x>=area.x()+5 && x<area.x()+area.w()-5 && y>=area.y()+5 && y<area.y()+area.h()-5)return outer;
+        if(fits(x,y))return outer;
+        if(rotateFromRight())return halfWidth+16;
         return Math.max(0,Math.min(halfHeight-17,Math.min(
             distance(cx,sin,area.x(),area.w()),distance(cy,-cos,area.y(),area.h()))-16));
     }
@@ -34,13 +43,14 @@ record StudioOverlayBox(double cx, double cy, double halfWidth, double halfHeigh
         if(Math.abs(direction)<1e-8)return Double.POSITIVE_INFINITY;
         return ((direction>0?origin+size:origin)-pos)/direction;
     }
-    private double ry(Grip g){return g==Grip.ROTATE?-rotationRadius():g.y*halfHeight;}
+    private double rx(Grip g){return g==Grip.ROTATE && rotateFromRight()?halfWidth+16:g.x*halfWidth;}
+    private double ry(Grip g){return g==Grip.ROTATE?(rotateFromRight()?0:-rotationRadius()):g.y*halfHeight;}
     private static int inset(double pos,int start,int length){
         int pad=Math.min(5,length/2);
         return (int)Math.round(Math.clamp(pos,start+pad,start+length-pad));
     }
-    int x(Grip g){return inset(cx+cos*g.x*halfWidth-sin*ry(g),area.x(),area.w());}
-    int y(Grip g){return inset(cy+sin*g.x*halfWidth+cos*ry(g),area.y(),area.h());}
+    int x(Grip g){return inset(cx+cos*rx(g)-sin*ry(g),area.x(),area.w());}
+    int y(Grip g){return inset(cy+sin*rx(g)+cos*ry(g),area.y(),area.h());}
 
     double direction(double x,double y){return Math.toDegrees(Math.atan2(y-cy,x-cx));}
     static double snap(double delta,boolean enabled){
@@ -80,7 +90,8 @@ record StudioOverlayBox(double cx, double cy, double halfWidth, double halfHeigh
             }
             if(rotationRadius()>=8){
                 int x=x(Grip.ROTATE),y=y(Grip.ROTATE);
-                UiIcons.line(graphics,x(Grip.TOP),y(Grip.TOP),x,y,UiKit.accent());
+                var base=rotateFromRight()?Grip.RIGHT:Grip.TOP;
+                UiIcons.line(graphics,x(base),y(base),x,y,UiKit.accent());
                 UiKit.rounded(graphics,x-5,y-5,10,10,5,UiKit.surface(UiKit.Surface.CANVAS));
                 UiKit.rounded(graphics,x-4,y-4,8,8,4,hover==Grip.ROTATE?UiKit.text():UiKit.accent());
                 UiKit.rounded(graphics,x-2,y-2,4,4,2,UiKit.surface(UiKit.Surface.CANVAS));

@@ -505,6 +505,16 @@ public final class StudioHarness {
             }
             case 83 -> {
                 step=18;
+                String credits=System.getenv().getOrDefault("RIVET_TEST_CREDITS","Начало\n\n"+"Участник\n".repeat(43)+"Финал");
+                for(int h:new int[]{240,360,540,1080}){
+                    var layout=StudioFrame.layout(new StudioText(credits,null),h*16/9,h);
+                    var shown=new StringBuilder();
+                    for(var line:layout.lines())line.accept((i,style,point)->{shown.appendCodePoint(point);return true;});
+                    if(!shown.toString().replaceAll("\\s","").equals(credits.replaceAll("\\s","")) ||
+                        layout.lines().size()<credits.lines().count() || layout.height()>h || layout.width()>h*16/9)
+                        throw new AssertionError("Truncated credits at "+h+" lines="+layout.lines().size());
+                }
+                System.out.println("RIVET_CREDITS_OK "+credits.lines().count());
                 requireClick(text("acceptEdit"));
                 var bench=(StudioWorkbench)mc.screen;
                 var q=bench.preview().cues().getFirst();
@@ -557,6 +567,17 @@ public final class StudioHarness {
                 var centered=bench.preview().cues().getFirst().animation();
                 for(var axis:java.util.List.of(StudioMotion.Channel.X,StudioMotion.Channel.Y))
                     if(Math.abs(centered.value(axis,moved.getFirst().ms()))>.0001)throw new AssertionError("Snap "+axis);
+                var keyed=bench.preview().cues().getFirst();
+                var times=StudioKeyframe.times(keyed);
+                if(times.size()!=1)throw new AssertionError("Multiple markers at one time");
+                int handle=bench.pixel(keyed.start()+times.first()-keyed.sourceOffset());
+                bench.mouseClicked(handle,ky,0);bench.mouseDragged(handle+8,ky,0,8,0);bench.mouseReleased(handle+8,ky,0);
+                var shifted=bench.preview().cues().getFirst();
+                var shiftedTimes=StudioKeyframe.times(shifted);
+                if(shiftedTimes.size()!=1 || shiftedTimes.first()<=times.first() ||
+                    StudioKeyframe.at(shifted,shiftedTimes.first()).motion().size()!=6)
+                    throw new AssertionError("Split transform keyframe");
+                System.out.println("RIVET_SINGLE_KEYFRAME_OK");
                 next(1700);
             }
             case 19 -> {shot("text-position");requireClick(text("library"));next(800);}
@@ -2208,20 +2229,26 @@ public final class StudioHarness {
                         if(find(text("startShow")).active)throw new AssertionError("Empty default audience required");
                         requireClick(text("fxAll"));
                         if(find("StudioAuthor")!=null || find("StudioGuest")!=null || !find(text("startShow")).active)throw new AssertionError("Open audience");
+                        requireClick(text("myRole"));requireClick(text("roleDirector"));
+                        requireClick(text("roleViewer"));requireClick(text("roleActor"));
+                        requireClick(text("backToCast"));
                         requireClick(text("exceptions"));
                         requireClick("StudioGuest");
                         if(find(text("viewOptions")).active || !find(text("startShow")).active)
                             throw new AssertionError("Excluded viewer must be off while late arrivals remain eligible");
                         requireClick("StudioGuest");requireClick(text("specific"));
                         if(find(text("startShow")).active)throw new AssertionError("Empty selection");
-                        requireClick("StudioGuest");requireClick(text("viewOptions"));requireClick(text("viewFREE"));
-                        requireClick(text("backToCast"));next(600);
+                        requireClick("StudioGuest");requireClick(text("viewOptions"));requireClick(text("roleActor"));
+                        requireClick(text("backToCast"));requireClick(text("fxAll"));requireClick(text("exceptions"));next(600);
                     }
                     case 10 -> {
                         if(ClientStudio.active()==null){
                             if(find(text("startShow"))!=null){shot("sequence-audience");requireClick(text("startShow"));confirm();}
                             after=t+600;return;
                         }
+                        if(!ClientStudio.controlsBody() || ClientStudio.active().scene().camera()!=null)
+                            throw new AssertionError("Author lost actor control");
+                        System.out.println("RIVET_AUTHOR_ACTOR_OK");
                         shot("sequence-hud");
                         mc.screen.onClose();step=52;after=t+400;
                     }

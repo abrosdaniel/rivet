@@ -58,6 +58,7 @@ final class ClientStudio {
     }
     static void reset() { if(bench!=null)bench.updateMonitor(false);StudioReadiness.reset();readiness=loading="";StudioAudio.stop();StudioTextures.reset();epoch=-1; commands=stage=nextStage=outside="";action=null; director=false; audience=0; state=null; editor=null;bench=null; }
     static long now() { return System.nanoTime()/1_000_000; }
+    static boolean controlsBody(){return active()!=null && controlsBody;}
     static StudioRun.Snapshot active() {
         if(state==null || now()-received>2500) return null;
         return switch(state.phase()) { case RESET,FINISHED,HOLD -> null; default -> state; };
