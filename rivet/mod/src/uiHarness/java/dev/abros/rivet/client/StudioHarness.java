@@ -367,12 +367,17 @@ public final class StudioHarness {
         if(box==null)throw new AssertionError("Missing selected layer bounds");
         var grip=StudioOverlayBox.Grip.ROTATE;
         int x=box.x(grip),y=box.y(grip);
-        double tx=box.cx()+25,ty=box.cy()-25;
+        // Tall layers can place the rotation grip on the right. Turn 45° from its actual position.
+        double target=Math.atan2(y-box.cy(),x-box.cx())+Math.PI/4;
+        double tx=box.cx()+35*Math.cos(target),ty=box.cy()+35*Math.sin(target);
         bench.mouseClicked(x,y,0);
         bench.mouseDragged(tx,ty,0,tx-x,ty-y);
         bench.mouseReleased(tx,ty,0);
-        if(bench.overlayBox()==null || Math.abs(bench.overlayBox().sin()-.707)>.04)
-            throw new AssertionError("Rotation grip did not rotate layer");
+        var rotated=bench.overlayBox();
+        if(rotated==null)throw new AssertionError("Lost layer after rotation");
+        double turn=Math.atan2(rotated.sin(),rotated.cos())-Math.atan2(box.sin(),box.cos());
+        if(Math.abs(Math.IEEEremainder(turn-Math.PI/4,2*Math.PI))>.003)
+            throw new AssertionError("Expected 45 degree rotation, got "+Math.toDegrees(turn));
     }
     private static void library(Minecraft mc){
         switch(step){
