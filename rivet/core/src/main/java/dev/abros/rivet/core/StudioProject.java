@@ -24,8 +24,13 @@ public record StudioProject(UUID id, int format, long revision, UUID owner, Stri
         }
     }
     /** Absolute position within a source clip, shared by both sides of a cut. */
-    public record Source(int offset,int length){
-        public Source{check(offset>=0 && offset<length && length<=StudioSequence.MAX_TIME);}
+    public record Source(int offset,int length,Integer envelopeStart,Integer envelopeLength){
+        public Source(int offset,int length){this(offset,length,null,null);}
+        public Source{
+            check(offset>=0 && offset<length && length<=StudioSequence.MAX_TIME);
+            check(envelopeStart==null?envelopeLength==null:envelopeLength!=null && envelopeStart>=0
+                && envelopeStart<=offset && envelopeLength>offset-envelopeStart && envelopeLength<=length-envelopeStart);
+        }
     }
     public record Cue(UUID id, Kind kind, int start, int duration, String text, UUID group, Boolean locked, Boolean disabled, List<Key> keys, Integer pad, StudioAsset image, StudioAsset sound, StudioMix mix,StudioEffect effect,StudioCommand command,Source source,StudioMotion motion,List<StudioText.Span> styles) {
         public Cue(UUID id, Kind kind, int start, int duration, String text, UUID group, Boolean locked, Boolean disabled, List<Key> keys, Integer pad, StudioAsset image, StudioAsset sound, StudioMix mix,StudioEffect effect,StudioCommand command,Source source,StudioMotion motion){
@@ -39,6 +44,35 @@ public record StudioProject(UUID id, int format, long revision, UUID owner, Stri
             this(id,kind,start,duration,text,group,locked,disabled,keys,pad,image,sound,mix,effect,command,source,null);
         }
         public StudioMotion animation(){return motion==null?StudioMotion.initial(sourceLength(),keys!=null || effect!=null):motion;}
+        // A split preserves both sides of the original envelope until an edge is edited.
+        public int edgeStart(){return source!=null && source.envelopeStart()!=null?source.envelopeStart():sourceOffset();}
+        public int edgeLength(){return source!=null && source.envelopeLength()!=null?source.envelopeLength():duration;}
+        public StudioMotion transitions(){
+            var fade=StudioFade.read(this);
+            if(fade==null || motion!=null)return animation().fit(duration);
+            var style=StudioMotion.Style.FADE;
+            var curve=StudioMotion.Curve.of(StudioMotion.Ease.BOTH);
+            return new StudioMotion(new StudioMotion.Edge(style,fade.inMs(),curve),
+                new StudioMotion.Edge(style,fade.outMs(),curve),StudioMotion.Pause.FREEZE,List.of());
+        }
+        public StudioMotion.Pose poseAt(long position){
+            long ms=sourceTime(position);
+            return animation().pose(ms,ms-edgeStart(),edgeLength());
+        }
+        public Cue withTransition(boolean exit,StudioMotion.Edge edge){
+            var value=transitions();
+            int ms=Math.clamp(edge.ms(),0,duration);
+            var other=exit?value.in():value.out();
+            if(other.ms()>duration-ms)value=value.edge(!exit,new StudioMotion.Edge(other.style(),duration-ms,other.curve()));
+            value=value.edge(exit,new StudioMotion.Edge(edge.style(),ms,edge.curve()));
+            var fade=StudioFade.read(this);
+            if(fade!=null && motion==null){
+                var edited=new StudioFade(fade.color(),fade.opacity(),value.in().ms(),value.out().ms());
+                return new Cue(id,kind,start,duration,text,group,locked,disabled,edited.keys(duration),pad,null,null,null,null);
+            }
+            return new Cue(id,kind,start,duration,text,group,locked,disabled,keys,pad,image,sound,mix,effect,command,
+                source==null?null:new Source(source.offset(),source.length()),value,styles);
+        }
         public Cue animate(StudioMotion value){
             return new Cue(id,kind,start,duration,text,group,locked,disabled,keys,pad,image,sound,mix,effect,command,source,value,styles);
         }
@@ -86,8 +120,11 @@ public record StudioProject(UUID id, int format, long revision, UUID owner, Stri
             Objects.requireNonNull(id);
             Objects.requireNonNull(kind);
             if(motion!=null){check(command==null);motion.validate(source==null?duration:source.length);}
+            if(effect!=null && effect.type().screenOnly() && effect.binding()!=null)
+                for(var k:effect.binding().keys())check(k.ms()<=(source==null?duration:source.length));
             if(pad!=null)check(pad>=1 && pad<=9);
-            if(source!=null)check(command==null && duration<=source.length-source.offset);
+            if(source!=null)check(command==null && duration<=source.length-source.offset
+                && (source.envelopeStart==null || duration<=source.envelopeLength-(source.offset-source.envelopeStart)));
             if(keys!=null) {
                 keys=List.copyOf(keys);
                 check(!keys.isEmpty());
@@ -123,9 +160,17 @@ public record StudioProject(UUID id, int format, long revision, UUID owner, Stri
             long elapsed = position - start;
             if(elapsed<0 || elapsed>=duration)return 0;
             elapsed+=sourceOffset();
-            if(motion!=null)return motion.alpha(elapsed,sourceLength())*(keys==null?1:sample((int)elapsed).opacity/100f);
+            if(motion!=null)return motion.alpha(elapsed,elapsed-edgeStart(),edgeLength())*(keys==null?1:sample((int)elapsed).opacity/100f);
             if(keys!=null)return sample((int)elapsed).opacity/100f;
             if(effect!=null)return 1;
+            if(kind==Kind.TITLE || kind==Kind.IMAGE){
+                int length=edgeLength();
+                long t=elapsed-edgeStart();
+                var edges=new StudioFade(0,100,sourceLength()/4,sourceLength()/4).fit(length);
+                float fraction=Math.min(edges.inMs()==0?1:t/(float)edges.inMs(),
+                    edges.outMs()==0?1:(length-t)/(float)edges.outMs());
+                return fraction>=1?1:fraction*fraction*(3-2*fraction);
+            }
             float t = Math.clamp(Math.min(elapsed, sourceLength() - elapsed) / (sourceLength() * .25f), 0f, 1f);
             return t*t*(3-2*t);
         }
@@ -196,10 +241,13 @@ public record StudioProject(UUID id, int format, long revision, UUID owner, Stri
                     continue;
                 }
                 int rgb=cue.sample((int)(cue.sourceTime(time))).color;
-                var pose=cue.motion==null?StudioMotion.Pose.STILL:cue.motion.pose(cue.sourceTime(time),cue.sourceLength());
+                var pose=cue.motion==null?StudioMotion.Pose.STILL:cue.poseAt(time);
                 if(cue.effect!=null){
                     int period=cue.motion!=null && cue.motion.pause()==StudioMotion.Pause.LOOP && cue.pad==null?cue.duration:0;
-                    effects.add(new StudioEffect.Sample(cue.effect,(int)cue.sourceTime(time),value,rgb,pose,period));
+                    boolean screen=cue.effect.type().screenOnly();
+                    effects.add(new StudioEffect.Sample(cue.effect,(int)cue.sourceTime(time),value,rgb,pose,period,
+                        screen?cue.edgeStart():0,screen?cue.edgeLength():period,
+                        cue.effect.type()==StudioEffect.Type.DISSOLVE?cue.id():null));
                 }
                 else if (cue.kind == Kind.FADE) {fade = value; background=rgb;}
                 else if(cue.kind==Kind.IMAGE){image=cue.image;imageOpacity=value;}

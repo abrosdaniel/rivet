@@ -8,6 +8,21 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class StudioKeyframeTest {
     private static final StudioMotion.Curve STEP=StudioMotion.Curve.of(StudioMotion.Ease.STEP);
+    @Test void moveAndCopyColorAndDensityTogether(){
+        var type=StudioEffect.Type.FOG;
+        var q=StudioStarters.cinema(type);
+        var b=new StudioBinding(null,Map.of(),List.of(
+            new StudioBinding.Key("color",200,0x184062,STEP),
+            new StudioBinding.Key("density",200,57,STEP)));
+        var keyed=new Cue(q.id(),q.kind(),q.start(),q.duration(),"",null,null,null,null,null,null,null,null,q.effect().bind(b));
+        var both=StudioKeyframe.at(keyed,200);
+        assertEquals(2,both.parameters().size());
+        var moved=both.move(keyed,600);
+        assertEquals(Set.of(600),StudioKeyframe.times(moved));
+        var copied=both.paste(q,900);
+        assertEquals(2,StudioKeyframe.at(copied,900).parameters().size());
+        assertTrue(StudioKeyframe.times(StudioKeyframe.at(moved,600).remove(moved)).isEmpty());
+    }
     private Cue effect(){
         var binding=new StudioBinding(null,Map.of("gain",2d),List.of(
             new StudioBinding.Key("speed",230,1,STEP),new StudioBinding.Key("density",230,3,STEP),

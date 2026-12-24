@@ -43,14 +43,29 @@ public final class StudioHarness {
             if(!java.util.Arrays.equals(first,end) || java.util.Arrays.equals(first,middle))
                 throw new AssertionError("Loop pixels "+type);
         }
+        var baseline=effectPixels(g,null,0);
+        for(var type:StudioEffect.Type.values())if(type.screenOnly()){
+            var pixels=effectPixels(g,type,1330);
+            if(java.util.Arrays.equals(pixels,baseline))
+                throw new AssertionError("Invisible "+type);
+            if(!java.util.Arrays.equals(pixels,effectPixels(g,type,1330+3377)))
+                throw new AssertionError("Loop pixels "+type);
+        }
         checkedLoops=true;
         System.out.println("STUDIO_EFFECT_LOOP_PIXELS_OK");
     }
     private static int[] effectPixels(net.minecraft.client.gui.GuiGraphics g,StudioEffect.Type type,int ms){
         var mc=Minecraft.getInstance();
-        g.fill(0,0,96,96,0xff000000);g.flush();
-        var sample=new StudioEffect.Sample(new StudioEffect(type,85,null),ms,1,0x996aff,StudioMotion.Pose.STILL,3377);
-        StudioEffects.draw(g,sample,0,0,96,96);g.flush();
+        g.fill(0,0,96,96,0xff808080);
+        if(type==null || type.screenOnly()){
+            for(int i=0;i<96;i+=8)g.fill(i,0,i+4,96,0xff133ca5);
+            g.fill(15,35,65,56,0xffffefb8);
+        }
+        g.flush();
+        if(type!=null){
+            var sample=new StudioEffect.Sample(new StudioEffect(type,85,null),ms,1,0x996aff,StudioMotion.Pose.STILL,3377);
+            StudioEffects.draw(g,sample,0,0,96,96);g.flush();
+        }
         int n=(int)(96*mc.getWindow().getGuiScale());
         int[] pixels=new int[n*n];
         try(var image=net.minecraft.client.Screenshot.takeScreenshot(mc.getMainRenderTarget())){
@@ -379,6 +394,11 @@ public final class StudioHarness {
         if(Math.abs(Math.IEEEremainder(turn-Math.PI/4,2*Math.PI))>.003)
             throw new AssertionError("Expected 45 degree rotation, got "+Math.toDegrees(turn));
     }
+    private static void dragAt(StudioWorkbench bench,int x,int y,int end){
+        bench.mouseClicked(x,y,0);
+        bench.mouseDragged(end,y,0,end-x,0);
+        bench.mouseReleased(end,y,0);
+    }
     private static void library(Minecraft mc){
         switch(step){
             case 1 -> {
@@ -388,6 +408,29 @@ public final class StudioHarness {
             case 2 -> {mc.getConnection().sendCommand("rivet studio");next(1200);}
             case 3 -> {
                 if(find(text("fx.RIFT"))==null)return;
+                var bench=(StudioWorkbench)mc.screen;
+                edit(0,text("fx.VIGNETTE"));requireClick(text("fx.VIGNETTE"));
+                var q=bench.preview().cues().getFirst();
+                if(q.effect().type()!=StudioEffect.Type.VIGNETTE || q.effect().anchor()!=null)
+                    throw new AssertionError("Expected screen vignette");
+                int y=bench.height-bench.height/3+88;
+                int left=bench.pixel(q.start()),right=bench.pixel(q.start()+q.duration());
+                dragAt(bench,right-2,y+10,left+(right-left)/2);
+                var trimmed=bench.preview().cues().getFirst();
+                if(trimmed.duration()>=q.duration())throw new AssertionError("Trim did not shorten clip");
+                int end=bench.pixel(trimmed.start()+trimmed.duration());
+                int out=Math.min(end-2,bench.pixel(trimmed.start()+trimmed.duration()-trimmed.transitions().out().ms()));
+                dragAt(bench,out,y+2,out-11);
+                var faded=bench.preview().cues().getFirst();
+                if(faded.transitions().out().ms()<=trimmed.transitions().out().ms())throw new AssertionError("Trimmed exit handle");
+                dragAt(bench,left+2,y+2,left+12);
+                var both=bench.preview().cues().getFirst();
+                if(both.transitions().in().ms()<=faded.transitions().in().ms() || both.duration()!=trimmed.duration())
+                    throw new AssertionError("Trimmed entrance handle");
+                for(int i=0;i<4;i++)requireClick(text("undo"));
+                if(!bench.preview().cues().isEmpty())throw new AssertionError("Trim undo");
+                System.out.println("RIVET_TRIM_HANDLES_OK");
+                edit(0,"");
                 edit(1,montage);requireClick(text("acceptEdit"));
                 var editor=mc.screen;
                 editor.onClose();

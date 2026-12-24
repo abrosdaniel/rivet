@@ -190,7 +190,7 @@ public record StudioSequence(int format,UUID id,UUID owner,long revision,String 
     }
     private static Clip slice(Clip clip,UUID id,int start,int duration){
         var q=clip.cue;
-        var source=new Source(Math.toIntExact(q.sourceTime(start)),q.sourceLength());
+        var source=new Source(Math.toIntExact(q.sourceTime(start)),q.sourceLength(),q.edgeStart(),q.edgeLength());
         return new Clip(new Cue(id,q.kind(),start,duration,q.text(),q.group(),q.locked(),q.disabled(),q.keys(),
             q.pad(),q.image(),q.sound(),q.mix(),q.effect(),null,source,q.motion(),q.styles()),clip.audience);
     }

@@ -41,10 +41,12 @@ final class StudioSkyShader {
     private static final Map<StudioEffect.Type,Loaded> defaults=new EnumMap<>(StudioEffect.Type.class);
     private static final Map<StudioAsset,Loaded> external=new LinkedHashMap<>();
     static void reset(){
+        StudioFilm.reset();
         external.values().forEach(Loaded::close);
         external.clear();shader=null;
     }
     static void register(RegisterShadersEvent event){
+        StudioFilm.register(event);
         var restore=external.values().stream().map(Loaded::pack).toList();
         reset();defaults.clear();
         for(var type:List.of(StudioEffect.Type.RIFT,StudioEffect.Type.PULSE,StudioEffect.Type.AURORA)){
@@ -115,6 +117,7 @@ final class StudioSkyShader {
         return fx.type()==StudioEffect.Type.PACKAGE?external.get(fx.binding().file()):defaults.get(fx.type());
     }
     static StudioPackage.Definition definition(StudioEffect fx){
+        if(fx!=null && fx.type().screenOnly())return StudioOptics.spec(fx.type()).definition();
         var loaded=resolve(fx);
         return loaded==null?null:loaded.pack.definition();
     }

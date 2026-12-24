@@ -37,18 +37,68 @@ public record StudioEffect(Type type,int size,StudioPoint anchor,StudioCast.Role
         return audience==null || roles.contains(audience);
     }
 
-    public enum Type { RIFT, HAZE, PULSE, LIGHTNING, CRACKS, DUST, DEBRIS, STREAMS, VORTEX, AURORA, PACKAGE }
+    public enum Type { RIFT, HAZE, PULSE, LIGHTNING, CRACKS, DUST, DEBRIS, STREAMS, VORTEX, AURORA, PACKAGE,
+        FLASH(900), TECHNOLOGICAL_GLITCH(2400), FILM_GRAIN(8000), VIGNETTE(8000), BURNING(6000),
+        ASHES(8000), MEMORY(8000), BLINK(1400), SPEED_LINES(3000), HEARTBEAT(5000),
+        LETTERBOX(8000),
+        DEFOCUS(6000),
+        LENS_FLARE(6000),
+        GRADE(8000),
+        MONOCHROME(8000),
+        OLD_FILM(8000),
+        BLOOM(6000),
+        SHAKE(2500),
+        SHOCKWAVE(1800),
+        RADIAL_BLUR(3000),
+        DISTORTION(6000),
+        CHROMATIC(5000),
+        DAZZLE(3000),
+        FOG(9000),
+        MOTES(8000),
+        SNOW(9000),
+        RAINDROPS(8000),
+        FROST(6000),
+        SPARKS(5000),
+        UNDERWATER(8000),
+        BLACKOUT(4200),
+        DIZZY(6500),
+        NOSTALGIA(8000),
+        VHS(7000),
+        HALLUCINATION(7000),
+        PORTAL(4000),
+        DISSOLVE(2200),
+        BLUR_CUT(1800),
+        IRIS(2400),
+        PARTICLE_CUT(2600),
+        BURN_CUT(2400),
+        INK(2600),
+        WIPE_X(1700),
+        WIPE_Y(1700),
+        PIXELATE(1800);
+        public final int duration;
+        Type(){this(0);}
+        Type(int ms){duration=ms;}
+        public boolean screenOnly(){return duration>0;}
+    }
     public static final StudioEffect DEFAULT=new StudioEffect(Type.RIFT,70,null);
 
     public StudioEffect {
         Objects.requireNonNull(type);
+        if(type.screenOnly() && (anchor!=null || shape!=null))throw new IllegalArgumentException("Screen effect");
         if((type==Type.PACKAGE)!=(binding!=null && binding.file()!=null) || binding!=null && (shape!=null ||
-            type!=Type.PACKAGE && type!=Type.AURORA && type!=Type.RIFT && type!=Type.PULSE))throw new IllegalArgumentException();
+            !type.screenOnly() && type!=Type.PACKAGE && type!=Type.AURORA && type!=Type.RIFT && type!=Type.PULSE))throw new IllegalArgumentException();
+        if(type.screenOnly() && binding!=null)StudioOptics.spec(type).validate(binding);
         if(anchor==null && transform!=null)throw new IllegalArgumentException("Missing world anchor");
         if(size<5 || size>150)throw new IllegalArgumentException("Invalid effect size");
     }
 
-    public record Sample(StudioEffect effect,int elapsed,float strength,int color,StudioMotion.Pose pose,int period) {
+    public record Sample(StudioEffect effect,int elapsed,float strength,int color,StudioMotion.Pose pose,int period,int origin,int length,java.util.UUID clip) {
+        public Sample(StudioEffect effect,int elapsed,float strength,int color,StudioMotion.Pose pose,int period){
+            this(effect,elapsed,strength,color,pose,period,0,period>0?period:effect.type().duration,null);
+        }
+        public float progress(){
+            return length<=0?0:Math.floorMod(elapsed-origin,length)/(float)length;
+        }
         public Sample(StudioEffect effect,int elapsed,float strength,int color,StudioMotion.Pose pose){
             this(effect,elapsed,strength,color,pose,0);
         }

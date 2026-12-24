@@ -1,4 +1,6 @@
 {
+  "rivet.permissions.studio.console": "Studio console",
+  "rivet.permissions.studio.console.description": "Run arbitrary commands as the server console",
   "rivet.permissions.studio.execute": "Studio actions",
   "rivet.permissions.studio.execute.description": "Place a scene destination and move an actor on explicit confirmation",
   "rivet.permissions.studio.assets": "Studio media",

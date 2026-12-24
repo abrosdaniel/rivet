@@ -14,18 +14,51 @@ public record StudioBinding(StudioAsset file,Map<String,Double> values,List<Key>
         if(!id.matches("[A-Za-z][A-Za-z0-9_]{0,23}") || !(Math.abs(value)<=0xffffff))throw new IllegalArgumentException();
     }
     public StudioBinding{
-        values=Map.copyOf(values);keys=List.copyOf(keys);
+        values=Map.copyOf(values);
+        // Keep equal-time properties together. Rendering and seeking need only one forward pass.
+        keys=keys.size()<2?List.copyOf(keys):keys.stream().sorted(Comparator.comparingInt(Key::ms)).toList();
         if(file!=null && !file.program() || values.size()>12)throw new IllegalArgumentException();
         values.forEach(StudioBinding::check);
         var seen=new HashSet<String>();
         for(var k:keys)if(!seen.add(k.id+":"+k.ms))throw new IllegalArgumentException();
     }
     public StudioBinding(StudioAsset file){this(file,Map.of(),List.of());}
+    /** Integral of an animated speed. Seeking and playing from the beginning give the same phase. */
+    public double traveled(StudioPackage.Parameter speed,int ms){
+        Key left=null;
+        double sum=0;
+        for(var right:keys){
+            if(!right.id.equals(speed.id()))continue;
+            if(left==null){
+                sum=Math.min(ms,right.ms)*speed.clamp(right.value);
+            }else{
+                double span=right.ms-left.ms;
+                double duration=Math.min(ms-left.ms,span);
+                double a=speed.clamp(left.value),b=speed.clamp(right.value);
+                switch(left.curve.ease()){
+                    case STEP -> sum+=duration*a;
+                    case LINEAR -> sum+=duration*(a+(b-a)*duration/(2*span));
+                    default -> {
+                        double dt=duration/16;
+                        for(int j=0;j<16;j++){
+                            double t=left.curve.at((j+.5)*dt/span);
+                            sum+=dt*speed.clamp(a+(b-a)*t);
+                        }
+                    }
+                }
+            }
+            if(ms<=right.ms)return sum;
+            left=right;
+        }
+        if(left==null)return ms*speed.clamp(values.getOrDefault(speed.id(),speed.value()));
+        return sum+(ms-left.ms)*speed.clamp(left.value);
+    }
+
     public double value(StudioPackage.Parameter p,int ms){
         Key left=null,right=null;
         for(var k:keys)if(k.id.equals(p.id())){
-            if(k.ms<=ms && (left==null || left.ms<k.ms))left=k;
-            if(k.ms>ms && (right==null || right.ms>k.ms))right=k;
+            if(k.ms>ms){right=k;break;}
+            left=k;
         }
         double base=p.clamp(values.getOrDefault(p.id(),p.value()));
         if(left==null)return right==null?base:p.clamp(right.value);

@@ -3,5 +3,5 @@ dependencies {
 }
 ext.domainFiles = 'Studio*'
 ext.domainExcludes = 'StudioStore'
-ext.gameFiles = 'client.StudioEffects client.StudioHistory client.StudioPlacement client.StudioSkyShader'
+ext.gameFiles = 'client.StudioEffects client.StudioCinema client.StudioFilm client.StudioHistory client.StudioPlacement client.StudioSkyShader'
 ext.domainTests = 'StudioMotionTest StudioSequenceTest'

@@ -143,7 +143,13 @@ public final class ServerMenuClient {
         UiNavigation.clear();
     }
     static boolean module(String id){return !dev.abros.rivet.core.RetiredFeatures.contains(id)&&(!state.has("modules")||!state.getAsJsonObject("modules").has(id)||state.getAsJsonObject("modules").get(id).getAsBoolean());}
-    static boolean may(String right){if(!dev.abros.rivet.core.MenuAccess.enabled(right,ServerMenuClient::module))return false;return admin()||state.has("capabilities")&&state.getAsJsonObject("capabilities").has(right)&&state.getAsJsonObject("capabilities").get(right).getAsBoolean();}
+    static boolean may(String right){
+        if(!dev.abros.rivet.core.MenuAccess.enabled(right,ServerMenuClient::module))return false;
+        // Only the server can grant console execution, even for menu administrators.
+        if(admin() && !right.equals("rivet.studio.console"))return true;
+        var caps=state.getAsJsonObject("capabilities");
+        return caps!=null && caps.has(right) && caps.get(right).getAsBoolean();
+    }
     static boolean admin(){return state.has("admin")&&state.get("admin").getAsBoolean();}
     private static void saveSettings(){try{Json.write(Minecraft.getInstance().gameDirectory.toPath().resolve("rivet/menu-settings.json"),java.util.Map.of("notices",notices,"sound",sound,"restartNotices",restartNotices));}catch(Exception e){result=Errors.message(e);}}
     static String toggle(int setting){if(setting==1)sound=!sound;else if(setting==2)restartNotices=!restartNotices;else{notices=!notices;if(!notices)RivetHud.QUEUE.clear();}saveSettings();return Client.tr(enabled(setting)?"server.on":"server.off").getString();}

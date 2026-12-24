@@ -1,4 +1,6 @@
 {
+  "rivet.permissions.studio.console": "Консоль Studio",
+  "rivet.permissions.studio.console.description": "Запускать любые команды от имени серверной консоли",
   "rivet.permissions.studio.execute": "Действия студии",
   "rivet.permissions.studio.execute.description": "Устанавливать точку сцены и перемещать исполнителя по явной команде",
   "rivet.permissions.studio.assets": "Медиа студии",

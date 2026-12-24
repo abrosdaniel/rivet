@@ -6,6 +6,7 @@ public final class PermissionCatalog {
  public static final List<Entry> ENTRIES=List.of(
   new Entry("rivet.admin","administration",false),new Entry("rivet.permissions.manage","administration",false),
   new Entry("rivet.studio.execute","server",false),
+  new Entry("rivet.studio.console","server",false),
   new Entry("rivet.studio.assets","server",false),
   new Entry("rivet.studio.cameras","server",false),
   new Entry("rivet.studio.access","server",false),

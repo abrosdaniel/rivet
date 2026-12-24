@@ -44,6 +44,72 @@ class StudioSequenceTest {
         assertFalse(cast.assignments().get(member).contains(StudioCast.Role.OPERATOR));
         assertThrows(IllegalArgumentException.class,()->new StudioCast(author,Map.of(),cast.options()));
     }
+    @Test void cinemaMaterialsAndTrimmedHandlesSurviveReload(){
+        int count=0;
+        for(var type:StudioEffect.Type.values())if(type.screenOnly()){
+            count++;
+            var original=StudioStarters.cinema(type);
+            assertEquals(100,original.effect().size());
+            assertThrows(IllegalArgumentException.class,()->new StudioEffect(type,100,new StudioPoint("minecraft:overworld",0,70,0)));
+            var left=new Clip(original,null).resize(300,original.duration()-300,true);
+            var shortCue=left.resize(300,100,false).cue();
+            assertEquals(300,shortCue.sourceOffset());
+            assertEquals(100,shortCue.transitions().in().ms()+shortCue.transitions().out().ms());
+            var edge=new StudioMotion.Edge(StudioMotion.Style.GROW,60,StudioMotion.Curve.of(StudioMotion.Ease.LINEAR));
+            var changed=shortCue.withTransition(true,edge).withTransition(false,edge);
+            var data=sample().edit(List.of(new Track("A",false,false,List.of(new Clip(changed,null)))),List.of());
+            var saved=StudioSequence.decode(data.json()).tracks().getFirst().clips().getFirst().cue();
+            assertEquals(60,saved.transitions().in().ms());
+            assertEquals(40,saved.transitions().out().ms());
+            assertEquals(0,saved.opacity(300));
+            assertEquals(1,saved.opacity(360));
+            assertEquals(.5,saved.poseAt(380).scale(),1e-5);
+            assertEquals(380,saved.sourceTime(380));
+            var frame=new Scene(UUID.randomUUID(),"Preview",1000,false,List.of(saved)).frame(350);
+            assertEquals(.5f,frame.effect().progress());
+            assertEquals(350,frame.effect().elapsed());
+        }
+        assertEquals(45,count);
+    }
+    @Test void animatedSpeedDoesNotRestartAtTheZeroKey(){
+        var speed=StudioOptics.spec(StudioEffect.Type.SNOW).definition().parameters().stream()
+            .filter(p->p.id().equals("speed")).findFirst().orElseThrow();
+        var linear=StudioMotion.Curve.of(StudioMotion.Ease.LINEAR);
+        var binding=new StudioBinding(null,Map.of(),List.of(
+            new StudioBinding.Key("speed",1000,0,linear),new StudioBinding.Key("speed",0,2,linear)));
+        var stepped=new StudioBinding(null,Map.of(),List.of(
+            new StudioBinding.Key("speed",1000,1,linear),
+            new StudioBinding.Key("intensity",500,75,linear),
+            new StudioBinding.Key("speed",200,2,StudioMotion.Curve.of(StudioMotion.Ease.STEP))));
+        assertEquals(2000,stepped.traveled(speed,1000),1e-6);
+        assertEquals(2100,stepped.traveled(speed,1100),1e-6);
+        assertEquals(750,binding.traveled(speed,500),1e-6);
+        assertEquals(1000,binding.traveled(speed,2000),1e-6);
+    }
+    @Test void presetLayersAndAllScreenControlsRoundTrip(){
+        var ids=new HashSet<Integer>();
+        for(var type:StudioEffect.Type.values())if(type.screenOnly()){
+            var spec=StudioOptics.spec(type);
+            assertTrue(ids.add(spec.code()));
+            var keys=new ArrayList<StudioBinding.Key>();
+            for(var p:spec.definition().parameters()){
+                keys.add(new StudioBinding.Key(p.id(),0,p.min(),StudioMotion.Curve.of(StudioMotion.Ease.LINEAR)));
+                keys.add(new StudioBinding.Key(p.id(),500,p.max(),StudioMotion.Curve.of(StudioMotion.Ease.BOTH)));
+            }
+            var fx=new StudioEffect(type,100,null).bind(new StudioBinding(null,Map.of(),keys));
+            assertEquals(fx,Json.GSON.fromJson(Json.GSON.toJsonTree(fx),StudioEffect.class));
+            assertThrows(IllegalArgumentException.class,()->fx.bind(new StudioBinding(null,Map.of("unknown",1d),List.of())));
+            assertThrows(IllegalArgumentException.class,()->fx.bind(new StudioBinding(null,Map.of("intensity",101d),List.of())));
+        }
+        for(var name:StudioStarters.PRESETS){
+            var layers=StudioStarters.preset(name);
+            var project=new StudioSequence(2,UUID.randomUUID(),member,0,"Demo",10000,false,List.of(),
+                layers.stream().map(q->new Track("Layer",false,false,List.of(new Clip(q,null)))).toList(),null,null);
+            assertEquals(project,StudioSequence.decode(project.json()));
+            assertFalse(project.playback().hasCommands());
+            assertNotEquals(layers.getFirst().id(),StudioStarters.preset(name).getFirst().id());
+        }
+    }
     @Test void fadeControlsAndCustomCurves(){
         for(int in:List.of(0,200,500))for(int out:List.of(0,200,500)){
             var fade=new StudioFade(0x123456,80,in,out);
@@ -89,17 +155,13 @@ class StudioSequenceTest {
         assertEquals(motion,moved.resize(0,1500,false).cue().animation());
         assertEquals(clip,trimmed.resize(0,1000,true));
     }
-    @Test void suggestionsStayInsidePolicy(){
-        assertFalse(StudioCommand.allowedPrefix("trigger "));
-        assertEquals("give Alex minecraft:apple",StudioCommand.parse("/give Alex minecraft:apple").resolve("Bob"));
-        assertEquals("give Bob minecraft:apple",StudioCommand.parse("/give @a minecraft:apple").resolve("Bob"));
-        assertEquals("scoreboard players add Alex alex 1",StudioCommand.parse("scoreboard players add alex alex 1").resolve("Alex"));
-        assertEquals("tag Tag add tag",StudioCommand.parse("tag tag add tag").resolve("Tag"));
-        assertFalse(StudioCommand.parse("give Alex minecraft:apple").matches("Bob"));
-        assertTrue(StudioCommand.parse("scoreboard players add Alex points 1").matches("Alex"));
-        assertFalse(StudioCommand.allowedPrefix("give @participants "));
-        assertFalse(StudioCommand.allowedPrefix("op "));
-        assertFalse(StudioCommand.allowedPrefix("execute run "));
+    @Test void suggestionsAcceptServerCommands(){
+        assertTrue(StudioCommand.allowedPrefix("trigger "));
+        assertEquals("give @a minecraft:apple",StudioCommand.parse("/give @a minecraft:apple").line());
+        assertFalse(StudioCommand.allowedPrefix("say hello\nstop"));
+        assertTrue(StudioCommand.allowedPrefix("give @participants "));
+        assertTrue(StudioCommand.allowedPrefix("op "));
+        assertTrue(StudioCommand.allowedPrefix("execute run "));
         assertTrue(StudioCommand.allowedPrefix("give @a "));
     }
     @Test void projectFoldersAndGroupsSurviveEdits(){
@@ -200,7 +262,12 @@ class StudioSequenceTest {
         run.control(first.run(),0,"resume",1900);
         run.advance(3000);
         assertNull(run.pollAction());
-        for(String invalid:List.of("op @s","time set night\nstop","give @s minecraft:stone","give @a[tag=x] minecraft:stone","trigger test","/execute as @a run say hi"))
+        for(String raw:List.of("mymod:scene run @a","give @s minecraft:stone","give @a[tag=x] minecraft:stone","trigger test","/execute as @a run say hi")){
+            var console=StudioCommand.parse(raw);
+            assertEquals(raw.replaceFirst("^/",""),console.line());
+        }
+        assertEquals("weather rain",StudioCommand.parse("/weather rain").line());
+        for(String invalid:List.of("","/","//bad","time set night\nstop","mod\rtest","mod\u2028next"))
             assertThrows(IllegalArgumentException.class,()->StudioCommand.parse(invalid));
     }
     @Test void dataOnly(@TempDir Path root)throws Exception{

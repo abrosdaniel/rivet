@@ -127,7 +127,7 @@ def stage(work, env, mode):
             upload = work / ("Test" + uuid.uuid4().hex[:8] + ".json")
             shutil.copy(directory / "Prism.json", upload)
             env["RIVET_TEST_MATERIAL"] = str(upload)
-            server.stdin.write(f"lp user {actor} permission set rivet.studio.execute true\n")
+            server.stdin.write(f"lp user {actor} permission set rivet.studio.execute true\nlp user {actor} permission set rivet.studio.console true\n")
             server.stdin.flush()
             launch("watcher")
         env.pop("RIVET_TEST_PACKAGE", None)
@@ -140,8 +140,12 @@ def stage(work, env, mode):
             if mode == "packages":
                 import json
                 cue = {"kind": "COMMAND", "start": 4600, "duration": 200, "command": {"line": "scoreboard players add @a studio_auto 1"}}
-                (directory.parent / "StudioClock.json").write_text(json.dumps({"name": "Clock", "layers": [cue]}))
-                server.stdin.write(f"lp user {actor} permission set rivet.studio.execute true\n")
+                missing = dict(cue, start=4300, command={"line": "give @a[tag=missing_fixture] minecraft:apple"})
+                weather = dict(cue, start=4450, command={"line": "weather rain"})
+                fixture = dict(cue, start=4770, command={"line": "fixture:check"})
+                server.stdin.write("weather clear\n")
+                (directory.parent / "StudioClock.json").write_text(json.dumps({"name": "Clock", "layers": [missing, weather, cue, fixture]}))
+                server.stdin.write(f"lp user {actor} permission set rivet.studio.execute true\nlp user {actor} permission set rivet.studio.console true\n")
                 server.stdin.flush()
                 launch("listener")
                 server.stdin.write("scoreboard objectives add studio_auto dummy\nscoreboard players set StudioGuest studio_auto 0\nscoreboard players set StudioAuthor studio_auto 0\n")
@@ -151,7 +155,7 @@ def stage(work, env, mode):
         if mode == "play":
             launch("guest")
         if mode == "actor":
-            server.stdin.write(f"lp user {actor} permission set rivet.studio.execute true\n")
+            server.stdin.write(f"lp user {actor} permission set rivet.studio.execute true\nlp user {actor} permission set rivet.studio.console true\n")
             server.stdin.flush()
             launch("performer")
         if mode == "worldfx":
@@ -252,6 +256,8 @@ def stage(work, env, mode):
             server.stdin.write("execute if score StudioGuest studio_auto matches 1 if score StudioAuthor studio_auto matches 0 run say STUDIO_OFFLINE_OK\n")
             server.stdin.flush()
             wait(server, path, "[Server] STUDIO_OFFLINE_OK")
+            if path.read_text().count("RIVET_OFFLINE_CONSOLE_OK") != 1:
+                raise AssertionError("Expected one server command after director disconnected and rain started")
         if mode == "sequence":
             server.stdin.write("execute if score StudioGuest studio_test matches 1 run say STUDIO_ACTION_OK\n")
             server.stdin.flush()

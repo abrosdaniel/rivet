@@ -3,6 +3,10 @@ import org.junit.jupiter.api.Test;
 import com.google.gson.*;
 import static org.junit.jupiter.api.Assertions.*;
 class ConnectionCompatibilityTest {
+ @Test void featureListFitsLegacyHandshake(){
+  assertTrue(ConnectionCompatibility.features().size()<=64);
+  assertEquals(ConnectionCompatibility.FEATURES,ConnectionCompatibility.common(ConnectionCompatibility.features()));
+ }
  @Test void clientsCanUpdateBeforeTheServerButOlderClientsMustUpdateBeforeJoining(){
   var wire=WireProtocols.current();
   assertEquals("",ConnectionCompatibility.failure("2.15.0","2.16.0",wire));

@@ -74,7 +74,7 @@ final class ServerStudio {
                 else if(e.getServer().getTickCount()%10==0)broadcast();
                 return;
             }
-            boolean continuous=show.timeline()!=null && cast.group();
+            boolean continuous=(show.timeline()!=null || actions!=null) && cast.group();
             if(continuous && !ServerFeatures.currentPlayer(director)){
                 var returning=director.server.getPlayerList().getPlayer(cast.director());
                 if(StudioPreparation.available(returning) && can(returning,"direct") && (!cameras || can(returning,"cameras"))
@@ -92,7 +92,8 @@ final class ServerStudio {
 
             show.advance(now());
             if(show.waiting()!=null && e.getServer().getTickCount()%5==0 && satisfied(show.waiting()))show.release(now());
-            if(actions!=null)actions.drain(show,director);
+            if(actions!=null)actions.drain(show);
+            if(show==null)return;
             if(show.done() || e.getServer().getTickCount()%5==0) broadcast();
         });
     }
@@ -165,7 +166,7 @@ final class ServerStudio {
         else if(liveMedia!=null && holdUntil==0)liveMedia.acknowledge(p,q,now());
     }
     static boolean running(StudioActions owner,StudioRun run){
-        return actions==owner && show==run && !run.done() && holdUntil==0;
+        return actions==owner && show==run && holdUntil==0;
     }
     private static void prepareTick() {
         var pending=preparing;
@@ -206,8 +207,6 @@ final class ServerStudio {
         if(pending.timeline==null?pending.ready.size()!=pending.participants.size():!pending.ready.contains(pending.author.getUUID()))return;
         // The director starts a sequence. Viewers join at the current timestamp.
         // Legacy shows retain their original recipient barrier. Never replay actions for late arrivals.
-        // The first cue can fire at time zero. Wait before arming, never replay a command.
-        if(pending.timeline==null && pending.actions!=null && pending.actions.waitingForRecipients(now()))return;
         show=pending.timeline==null?new StudioRun(pending.project,pending.index,pending.position,now()):
             new StudioRun(pending.timeline,pending.position,now());
         actions=pending.actions;
@@ -261,7 +260,8 @@ final class ServerStudio {
     }
     private static void broadcast() {
         var state=show.snapshot(now());
-        if(actions!=null && state.phase()!=StudioRun.Phase.RESET)actions.drain(show,director);
+        if(actions!=null && state.phase()!=StudioRun.Phase.RESET)actions.drain(show);
+        if(show==null)return;
         var packet=ServerFeatures.message("studioFrame","");
         if(sentRun!=show || sentScene!=state.scene()){
             sent.clear();sentRun=show;sentScene=state.scene();
@@ -274,6 +274,7 @@ final class ServerStudio {
         packet.addProperty("epoch",epoch);
         var cues=state.scene().cues();
         boolean effects=cues.stream().anyMatch(c->c.effect()!=null);
+        boolean cinema=cues.stream().anyMatch(c->c.effect()!=null && c.effect().type().screenOnly());
         boolean aurora=cues.stream().anyMatch(c->c.effect()!=null && c.effect().type()==StudioEffect.Type.AURORA);
         var recipients=recipients();
         if(liveMedia!=null)liveMedia.retain(recipients);
@@ -281,6 +282,7 @@ final class ServerStudio {
             .map(director.server.getPlayerList()::getPlayer)
             .filter(p->p!=null && AuthServer.authenticated(p) && ServerIntegration.supports(p,"studio"))
             .filter(p->!effects || ServerIntegration.supports(p,"studio-fx"))
+            .filter(p->!cinema || ServerIntegration.supports(p,"studio-live-v2"))
             .filter(p->!aurora || ServerIntegration.supports(p,"studio-sky"))
             .filter(p->liveMedia==null || (show.done() || holdUntil!=0 ? liveMedia.ready.contains(p.getUUID()) && liveMedia.participants.get(p.getUUID())==p : liveMedia.watching(p,state,now()))).toList();
         for(var p:connected) {
@@ -578,7 +580,7 @@ final class ServerStudio {
                         try {
                             if(loaded.hasMedia() && !assets(p) || loaded.hasCamera() && !can(p,"cameras") || epoch!=expected || show!=null || preparing!=null
                                 || loaded.revision()!=q.get("revision").getAsLong())throw new IllegalStateException();
-                            if(q.has("live"))reply.addProperty("reason","commandInvalid");
+                            if(q.has("live"))reply.addProperty("reason",StudioActions.consoleAllowed(p)?"commandInvalid":"consoleRequired");
                             var pending=new StudioPreparation(p,loaded,audience,q,reply,now(),media);
                             pending.timeline=document;pending.warm=warm;
                             if(sequence && pending.participants.values().stream().filter(player->player==p || warm).anyMatch(player->!ServerIntegration.supports(player,"studio-sequence")

@@ -88,6 +88,8 @@ final class StudioPreparation {
             && (!project.hasEffects() || ServerIntegration.supports(p,"studio-fx"))
             && (ServerIntegration.supports(p,"studio-rfx") || project.scenes().stream().flatMap(scene->scene.cues().stream())
                 .noneMatch(q->q.effect()!=null && q.effect().binding()!=null))
+            && (ServerIntegration.supports(p,"studio-live-v2") || project.scenes().stream().flatMap(scene->scene.cues().stream())
+                .noneMatch(q->q.effect()!=null && q.effect().type().screenOnly()))
             && (ServerIntegration.supports(p,"studio-sky") || project.scenes().stream().flatMap(scene->scene.cues().stream())
                 .noneMatch(q->q.effect()!=null && q.effect().type()==StudioEffect.Type.AURORA))
             && (!project.hasCuts() || ServerIntegration.supports(p,"studio-cuts"));

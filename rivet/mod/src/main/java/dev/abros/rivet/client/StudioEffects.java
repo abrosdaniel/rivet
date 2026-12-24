@@ -27,7 +27,10 @@ final class StudioEffects {
         float radius=Math.min(width,height)*sample.effect().size()/200f;
         g.enableScissor(left,top,left+width,top+height);
         try{
-            if(StudioSkyShader.supports(sample)){
+            if(sample.effect().type().screenOnly()){
+                if(StudioFilm.draw(g,sample,x,y,width,height))return;
+                new StudioCinema(g.pose().last().pose(),g.bufferSource().getBuffer(RenderType.gui()),sample,x,y,width,height).draw();
+            }else if(StudioSkyShader.supports(sample)){
                 g.flush();
                 StudioSkyShader.draw(g.pose().last().pose(),g.bufferSource().getBuffer(StudioSkyShader.LAYER),sample,x,y,radius);
             }else new StudioEffects(g.pose().last().pose(),g.bufferSource().getBuffer(RenderType.gui()),sample,x,y,radius,mc.options.particles().get()).render(sample.effect().type());

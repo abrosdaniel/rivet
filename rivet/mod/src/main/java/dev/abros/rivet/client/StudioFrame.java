@@ -115,7 +115,7 @@ final class StudioFrame {
     }
 
     static StudioOverlayBox bounds(StudioProject.Cue cue,long time,StudioMonitor.Area area,int width,int height){
-        var pose=cue.animation().pose(cue.sourceTime(time),cue.sourceLength());
+        var pose=cue.poseAt(time);
         if(cue.image()!=null){
             var image=cue.image();
             double scale=Math.min((double)width/image.width(),(double)height/image.height());
@@ -123,6 +123,10 @@ final class StudioFrame {
                 Math.max(1,(int)(image.height()*scale)),pose);
         }
         if(cue.effect()!=null){
+            if(cue.effect().type().screenOnly()){
+                float scale=cue.effect().size()/100f;
+                return StudioOverlayBox.fit(area,width,height,Math.round(width*scale),Math.round(height*scale),pose);
+            }
             int diameter=Math.round(Math.min(width,height)*cue.effect().size()/100f);
             return StudioOverlayBox.fit(area,width,height,diameter,diameter,pose);
         }

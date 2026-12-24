@@ -582,7 +582,7 @@ final class StudioScreen extends Screen implements RivetUiScreen {
     }
     private void effectStyles(int cell,int half){
         for(var type:StudioEffect.Type.values()){
-            if(type==StudioEffect.Type.PACKAGE)continue;
+            if(type==StudioEffect.Type.PACKAGE || type.screenOnly())continue;
             int i=type.ordinal();
             UiActions.quiet(button(x+(cell+4)*(i%4),y+24*(i/4),cell,tr("fx."+type.name()),()->{
                 fxDraft.addProperty("type",type.name());rebuildWidgets();
@@ -699,7 +699,7 @@ final class StudioScreen extends Screen implements RivetUiScreen {
     private void commandForm(){
         w=Math.min(w,440);x=(width-w)/2;y=UiDialog.top(height,196)+30;
         int n=(w-8)/3;
-        var line=UiFields.text(font,x,y+4,w,20,tr("command"),"/time set night",180,commandDraft,s->commandDraft=s);
+        var line=UiFields.text(font,x,y+4,w,20,tr("command"),"/time set night",StudioCommand.MAX_LINE+1,commandDraft,s->commandDraft=s);
         addRenderableWidget(line);setInitialFocus(line);
         String[] examples={"/time set night","/weather clear","/say "+tr("welcome"),"/effect give @a minecraft:glowing 5 0 true",
             "/scoreboard players add @a points 1","/give @a minecraft:gold_ingot 1"};
@@ -1371,12 +1371,21 @@ final class StudioScreen extends Screen implements RivetUiScreen {
             int row=height-y-25;
             UiActions.style(button(x,row,w,tr("goLive"),()->{
                 if(!pending.isEmpty() || dirty){due=0;status="saving";return;}
+                if(ServerMenuClient.supports("studio-live-v2") && !ServerMenuClient.may("rivet.studio.console")){
+                    status="consoleRequired";return;
+                }
+                var details=Component.translatable("rivet.studio.confirmLive");
+                for(var scene:scenes().asList())for(var value:scene.getAsJsonObject().getAsJsonArray("cues")){
+                    var cue=value.getAsJsonObject();
+                    if(cue.has("command") && (!cue.has("disabled") || !cue.get("disabled").getAsBoolean()))
+                        details.append("\n/"+cue.getAsJsonObject("command").get("line").getAsString());
+                }
                 minecraft.setScreen(new UiConfirmDialog(answer->{
                     minecraft.setScreen(this);
                     if(answer && pending.isEmpty() && !dirty && casting){
                         viewer=null;liveRequested=withCast=true;send("play");
                     }
-                },Client.tr("studio.goLive"),Client.tr("studio.confirmLive")));
+                },Client.tr("studio.goLive"),details));
             }),UiActions.Tone.DANGER,"").active=count>=2 && count<=40;
         }
         button(x,height-y,n,tr("properties"),()->{playWhenSaved=withCast=casting=false;advanced=false;rebuildWidgets();});

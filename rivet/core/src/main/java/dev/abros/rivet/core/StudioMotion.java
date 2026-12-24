@@ -49,7 +49,10 @@ public record StudioMotion(Edge in,Edge out,Pause pause,List<Key> keys){
             if(style==null || curve==null || ms<0 || ms>StudioSequence.MAX_TIME)throw new IllegalArgumentException("Invalid transition");
         }
         public double sample(long elapsed){
-            return style==Style.NONE || ms==0?1:curve.at((double)elapsed/ms);
+            return sample(elapsed,ms);
+        }
+        private double sample(long elapsed,int length){
+            return style==Style.NONE || length==0?1:curve.at((double)elapsed/length);
         }
     }
     public record Key(Channel channel,int ms,double value,Curve curve){
@@ -76,6 +79,16 @@ public record StudioMotion(Edge in,Edge out,Pause pause,List<Key> keys){
     public static StudioMotion initial(int length,boolean noTransition){
         var edge=new Edge(noTransition?Style.NONE:Style.FADE,noTransition?0:length/4,Curve.of(Ease.BOTH));
         return new StudioMotion(edge,edge,Pause.FREEZE,List.of());
+    }
+    /** Display the requested edge lengths, shrinking both only while they overlap. */
+    private StudioFade times(int length){
+        return new StudioFade(0,100,in.ms,out.ms).fit(length);
+    }
+    public StudioMotion fit(int duration){
+        if(duration<1)throw new IllegalArgumentException("Invalid visible duration");
+        if((long)in.ms+out.ms<=duration)return this;
+        var fit=times(duration);
+        return new StudioMotion(new Edge(in.style,fit.inMs(),in.curve),new Edge(out.style,fit.outMs(),out.curve),pause,keys);
     }
     public StudioMotion edge(boolean exit,Edge value){
         return new StudioMotion(exit?in:value,exit?value:out,pause,keys);
@@ -123,17 +136,25 @@ public record StudioMotion(Edge in,Edge out,Pause pause,List<Key> keys){
         return a.value+(b.value-a.value)*a.curve.at((double)(ms-a.ms)/(b.ms-a.ms));
     }
     public float alpha(long ms,int length){
-        return (float)Math.clamp(in.sample(ms)*out.sample(length-ms)*value(Channel.OPACITY,ms)/100,0,1);
+        return alpha(ms,ms,length);
+    }
+    public float alpha(long ms,long edgeTime,int length){
+        var edges=times(length);
+        return (float)Math.clamp(in.sample(edgeTime,edges.inMs())*out.sample(length-edgeTime,edges.outMs())*value(Channel.OPACITY,ms)/100,0,1);
     }
     public record Pose(double scale,double angle,double x,double y,double z,double width,double height,double yaw,double pitch){
         public static final Pose STILL=new Pose(1,0,0,0,0,1,1,0,0);
     }
     public Pose pose(long ms,int length){
+        return pose(ms,ms,length);
+    }
+    public Pose pose(long ms,long edgeTime,int length){
         double scale=value(Channel.SCALE,ms)/100,angle=value(Channel.ANGLE,ms);
         double x=value(Channel.X,ms),y=value(Channel.Y,ms);
+        var edges=times(length);
         for(int i=0;i<2;i++){
             Edge e=i==0?in:out;
-            double v=e.sample(i==0?ms:length-ms);
+            double v=e.sample(i==0?edgeTime:length-edgeTime,i==0?edges.inMs():edges.outMs());
             switch(e.style){
                 case GROW -> scale*=v;
                 case SPIN -> angle+=180*(1-v);
