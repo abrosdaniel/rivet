@@ -18,6 +18,10 @@ final class StudioAudio {
     private static UUID owner;
     private static long trigger;
 
+    // Keep event audio independent of the vanilla background music slider.
+    static SoundSource source(StudioMix mix){
+        return mix.speech()?SoundSource.VOICE:SoundSource.RECORDS;
+    }
     static void stop(){
         voices.values().forEach(Voice::close);
         voices.clear();owner=null;
@@ -92,7 +96,7 @@ final class StudioAudio {
         private long time;
         Voice(UUID id,StudioPcm pcm,long offset,float volume,StudioMix mix){
             super(SoundEvent.createVariableRangeEvent(ResourceLocation.fromNamespaceAndPath("rivet","studio/"+id)),
-                mix.speech()?SoundSource.VOICE:SoundSource.MUSIC,SoundInstance.createUnseededRandom());
+                source(mix),SoundInstance.createUnseededRandom());
             this.mix=mix;this.pitch=mix.settings().speed()/100f;
             this.pcm=pcm;this.offset=offset;this.volume=volume;
             repeat=mix.repeat();

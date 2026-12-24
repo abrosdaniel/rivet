@@ -17,6 +17,7 @@
   "rivet.studio.textItalic": "Курсив",
   "rivet.studio.textBold": "Полужирный",
   "rivet.studio.textClip": "Надпись",
+  "rivet.studio.overlayResize": "Внутри рамки — перемещение. Alt отключает привязку к центру. Круг — поворот, угол — масштаб, стороны — ширина и высота. Колесо меняет размер, Shift + колесо — точная настройка.",
   "rivet.studio.editText": "Изменить текст",
   "rivet.studio.applyFailed": "Проверьте паузу, версию и набор материалов",
   "rivet.studio.applySame": "В эфире уже эта версия",

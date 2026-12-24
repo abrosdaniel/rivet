@@ -17,6 +17,7 @@
   "rivet.studio.textItalic": "Italic",
   "rivet.studio.textBold": "Bold",
   "rivet.studio.textClip": "Text clip",
+  "rivet.studio.overlayResize": "Drag inside to move. Hold Alt to disable centre snapping. Drag the circle to rotate, corners to scale or sides to stretch. Scroll to resize, Shift + scroll for fine steps.",
   "rivet.studio.editText": "Edit text",
   "rivet.studio.applyFailed": "Check pause, revision and media set",
   "rivet.studio.applySame": "This revision is already live",

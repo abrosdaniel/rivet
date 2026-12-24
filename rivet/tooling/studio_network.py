@@ -111,6 +111,14 @@ def stage(work, env, mode):
             server.stdin.write("fill 394 119 6 409 119 10 stone\ntp StudioActor 397 120 8\n"
                                "summon pig 398 120 8 {Tags:[StudioPig],NoAI:1b,PersistenceRequired:1b}\n")
             server.stdin.flush()
+        if mode == "library":
+            media = work / "server/rivet/studio/media"
+            media.mkdir(exist_ok=True, parents=True)
+            (media / "OverlayCheck.png").write_bytes(test_signal())
+            materials = work / "server/rivet/studio/materials"
+            materials.mkdir(exist_ok=True, parents=True)
+            (materials / "OverlayPulse.json").write_text(
+                '{"name":"OverlayPulse","layers":[{"kind":"EFFECT","duration":4000,"effect":{"type":"PULSE","size":50}}]}')
         if mode == "sequence":
             env["RIVET_TEST_MONTAGE"] = "Edit-" + uuid.uuid4().hex[:8]
             directory = work / "server/rivet/studio/materials"

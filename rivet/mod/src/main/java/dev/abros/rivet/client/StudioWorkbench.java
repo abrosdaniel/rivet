@@ -261,27 +261,73 @@ final class StudioWorkbench extends Screen implements RivetUiScreen {
     @Override public void removed(){
         stopSample();motionDraft=null;super.removed();
     }
-    private double textX,textY;
+    private double grabXOverlay,grabYOverlay;
+    private StudioOverlayBox grabBox;
+    private double priorDirection,rotation;
+    private StudioOverlayBox.Grip grip=StudioOverlayBox.Grip.MOVE;
+
+    StudioOverlayBox overlayBox(){
+        if(live || drawer || popup() || sample!=null || sampling || audienceScreen || selected==null)return null;
+        var c=clip();
+        if(c==null || !overlay(c.cue()) || !inside(c.cue()) || doc.tracks().get(lane).locked()
+            || doc.tracks().get(lane).muted() || Boolean.TRUE.equals(c.cue().locked()))return null;
+        var q=preview().cues().stream().filter(item->item.id().equals(selected)).findFirst().orElse(null);
+        if(q==null)return null;
+        long time=q.clock(head,0,pausedTime());
+        if(q.opacity(time)<=.02f)return null;
+        return StudioFrame.bounds(q,time,area(),width,height);
+    }
+    private StudioMotion sized(Cue q,StudioMotion.Channel axis,int at,double value){
+        var m=q.animation();
+        var old=m.keys().stream().filter(k->k.channel()==axis && k.ms()==at).findFirst().orElse(null);
+        return m.key(old,new StudioMotion.Key(axis,at,value,old==null?StudioMotion.Curve.of(StudioMotion.Ease.BOTH):old.curve()));
+    }
+    private void commitOverlay(StudioMotion value,StudioMotion.Channel axis){
+        section=3;graph=false;channel=axis;inspected=selected;
+        animate(value);
+    }
     private StudioMotion motionDraft;
     private static boolean overlay(Cue q){
         return q.kind()==Kind.TITLE || q.kind()==Kind.IMAGE || q.effect()!=null && q.effect().anchor()==null;
     }
     private boolean startOverlayDrag(double x,double y){
+        grabBox=overlayBox();
+        if(grabBox==null || !monitor.issue(monitorPose()).isEmpty())return false;
+        grip=grabBox.hit(x,y);
+        if(grip==null)return false;
         var c=clip();
-        if(c==null || !overlay(c.cue()) || !inside(c.cue()) || (c.cue().opacity(head)<=0 && currentKey()==null) ||
-            doc.tracks().get(lane).locked() || doc.tracks().get(lane).muted() ||
-            preview().cues().stream().noneMatch(q->q.id().equals(c.cue().id())))return false;
-        gestureTime=(int)c.cue().sourceTime(head);textX=x;textY=y;drag=20;clock=-1;pausedAt=-1;return true;
+        head=(int)c.cue().clock(head,0,pausedTime());
+        priorDirection=grabBox.direction(x,y);
+        rotation=0;
+        gestureTime=(int)c.cue().sourceTime(head);grabXOverlay=x;grabYOverlay=y;drag=20;clock=-1;pausedAt=-1;return true;
     }
     private void dragOverlay(double x,double y){
         var q=clip().cue();
         var m=q.animation();
-        if(Math.hypot(x-textX,y-textY)<2){motionDraft=null;return;}
+        if(grip==StudioOverlayBox.Grip.ROTATE){
+            if(Math.hypot(x-grabBox.cx(),y-grabBox.cy())<3)return;
+            double direction=grabBox.direction(x,y);
+            rotation+=Math.IEEEremainder(direction-priorDirection,360);
+            priorDirection=direction;
+            var axis=StudioMotion.Channel.ANGLE;
+            double angle=Math.clamp(m.value(axis,gestureTime)+rotation,-3600,3600);
+            motionDraft=sized(q,axis,gestureTime,Math.round(angle*10)/10d);
+            return;
+        }
+        if(Math.hypot(x-grabXOverlay,y-grabYOverlay)<2){motionDraft=null;return;}
         int at=gestureTime;
+        if(grip!=StudioOverlayBox.Grip.MOVE){
+            var axis=grip.channel();
+            motionDraft=sized(q,axis,at,grabBox.resize(grip,x-grabXOverlay,y-grabYOverlay,m.value(axis,at)));
+            return;
+        }
         var area=area();
-        double dx=100*(x-textX)/area.w(),dy=100*(textY-y)/area.h();
-        motionDraft=m.position(at,Math.clamp(m.value(StudioMotion.Channel.X,at)+dx,-100,100),
-            Math.clamp(m.value(StudioMotion.Channel.Y,at)+dy,-100,100));
+        boolean snap=!hasAltDown();
+        double ox=grabBox.cx()-area.x()-area.w()*.5,oy=grabBox.cy()-area.y()-area.h()*.5;
+        double dx=StudioOverlayBox.snap(ox+x-grabXOverlay,snap)-ox;
+        double dy=StudioOverlayBox.snap(oy+y-grabYOverlay,snap)-oy;
+        motionDraft=m.position(at,Math.clamp(m.value(StudioMotion.Channel.X,at)+100*dx/area.w(),-100,100),
+            Math.clamp(m.value(StudioMotion.Channel.Y,at)-100*dy/area.h(),-100,100));
     }
     private boolean monitor(double x,double y){
         var box=area();
@@ -1106,7 +1152,7 @@ final class StudioWorkbench extends Screen implements RivetUiScreen {
         String issue=mediaUsage(result.playback().scenes().getFirst(),false);
         if(!issue.isEmpty()){status=issue;return;}
         head=at;selected=id;lane=chosen;mark=-1;tab="";scroll=0;first=Math.max(0,lane-rows+1);
-        if(material.layers().size()==1 && material.layers().getFirst().kind()==Kind.TITLE)
+        if(material.layers().size()==1 && overlay(material.layers().getFirst()))
             head+=material.layers().getFirst().duration()/2;
         change(result);
     }
@@ -2131,10 +2177,13 @@ final class StudioWorkbench extends Screen implements RivetUiScreen {
         }
         int z=y-6;
         if(q.kind()==Kind.TITLE){
-            button(x,z,w,tr("editText"),()->editText(c)).active=!locked;
+            var titleButton=button(x,z,w,tr("editText"),()->editText(c));
+            titleButton.active=!locked;
+            titleButton.setTooltip(Tooltip.create(Client.tr("studio.overlayResize")));
             z+=24;
         }
         var open=button(x,z,w,tr("transformTime"),()->{drawer=true;basic=true;graph=false;rebuildWidgets();});
+        if(overlay(q))open.setTooltip(Tooltip.create(Client.tr("studio.overlayResize")));
         UiActions.leading(UiActions.style(open,UiActions.Tone.NORMAL,UiIcons.TARGET));z+=24;
         if(parameters){
             panelHeader(x,z,w,4,"parameters",UiIcons.BRUSH);z+=22;
@@ -2732,6 +2781,10 @@ final class StudioWorkbench extends Screen implements RivetUiScreen {
                 StudioFrame.compose(g,live && run!=null?run.scene():preview(),t,live && run!=null?run.pad():0,
                     live && run!=null?ClientStudio.padTime(run):0,live && run!=null?ClientStudio.paused(run):pausedTime(),0,0,width,height);
                 monitor.present(g,frame);
+                if(clock<0){
+                    var box=overlayBox();
+                    if(box!=null)box.draw(g,mx,my,drag==20 && grip==StudioOverlayBox.Grip.MOVE && !hasAltDown());
+                }
                 line(g,rail,58,frame.x()-rail,deck-90,canvas);
                 line(g,frame.x()+frame.w(),58,right-frame.x()-frame.w(),deck-90,canvas);
                 line(g,frame.x(),58,frame.w(),frame.y()-58,canvas);
@@ -2766,7 +2819,10 @@ final class StudioWorkbench extends Screen implements RivetUiScreen {
         text(g,current,rail+10,timerY,available,UiKit.accent());
         if(font.width(current+" / "+total)<=available)
             text(g," / "+total,rail+10+font.width(current),timerY,available-font.width(current),UiKit.muted());
-        if(drag>=12){
+        if(drag==20){
+            if(motionDraft!=null && grip!=StudioOverlayBox.Grip.MOVE)
+                text(g,decimal(motionDraft.value(grip.channel(),gestureTime))+(grip==StudioOverlayBox.Grip.ROTATE?"°":" %"),width-125,deck+10,65,UiKit.accent());
+        }else if(drag>=12){
             text(g,seconds(draftMs),width-125,deck+10,65,UiKit.accent());
         }else if(dragTime>=0 || invalidDrop){
             text(g,invalidDrop?tr("blockedDrop"):StudioDesk.time(dragTime),width-173,deck+10,114,UiKit.accent());
@@ -3145,9 +3201,8 @@ final class StudioWorkbench extends Screen implements RivetUiScreen {
         if(audienceScreen)return true;
         if(drag==20){
             var value=motionDraft;motionDraft=null;drag=0;
-            if(value!=null && monitor(x,y))guard(()->{section=3;graph=false;
-                if(channel!=StudioMotion.Channel.Y)channel=StudioMotion.Channel.X;
-                inspected=selected;animate(value);});
+            if(value!=null && monitor(x,y))guard(()->commitOverlay(value,grip!=StudioOverlayBox.Grip.MOVE?
+                grip.channel():channel==StudioMotion.Channel.Y?channel:StudioMotion.Channel.X));
             return true;
         }
         if(held!=null){guard(()->releaseItem(x,y));return true;}
@@ -3309,7 +3364,20 @@ final class StudioWorkbench extends Screen implements RivetUiScreen {
             return true;
         }
         if(dy==0)return super.mouseScrolled(x,y,dx,dy);
-        if(monitor(x,y) && movable() && placement==null){
+        if(monitor(x,y) && !popup() && sample==null && !sampling && monitor.issue(monitorPose()).isEmpty()){
+            var box=overlayBox();
+            if(box!=null && box.hit(x,y)!=null){
+                var q=clip().cue();
+                head=(int)q.clock(head,0,pausedTime());clock=-1;pausedAt=-1;
+                int at=(int)q.sourceTime(head);
+                var axis=StudioMotion.Channel.SCALE;
+                double current=q.animation().value(axis,at);
+                double next=Math.clamp(current+dy*(hasShiftDown()?1:5),1,1000);
+                if(next!=current)guard(()->commitOverlay(sized(q,axis,at,next),axis));
+                return true;
+            }
+        }
+        if(!popup() && sample==null && !sampling && monitor(x,y) && movable() && placement==null){
             var fx=clip().cue().effect();
             guard(()->{
                 var next=new StudioEffect(fx.type(),fx.size(),fx.anchor(),fx.audience(),

@@ -73,15 +73,9 @@ final class StudioFrame {
         }
         if(frame.opacity()<=.02f)return;
 
-        var title=title(new dev.abros.rivet.core.StudioText(frame.title(),frame.styles()));
-        int scale=width>=290?2:1;
-        int lineHeight=font.lineHeight+3;
-        var lines=font.split(title,width/scale-12);
-        if(scale==2 && (lines.size()>3 || lines.size()*lineHeight*scale>height-8)){
-            scale=1;
-            lines=font.split(title,width-12);
-        }
-        int count=Math.min(lines.size(),Math.max(1,(height-4)/(lineHeight*scale)));
+        var layout=layout(new dev.abros.rivet.core.StudioText(frame.title(),frame.styles()),width,height);
+        int scale=layout.scale(),lineHeight=layout.lineHeight(),count=layout.count();
+        var lines=layout.lines();
         int ink=Math.round(frame.opacity()*255)<<24|frame.ink();
         int top=-(count*lineHeight)/2+1;
         g.pose().pushPose();
@@ -95,5 +89,38 @@ final class StudioFrame {
         }finally{
             g.pose().popPose();
         }
+    }
+
+    record Layout(java.util.List<net.minecraft.util.FormattedCharSequence> lines,int scale,int lineHeight,int count){}
+    private static Layout layout(dev.abros.rivet.core.StudioText value,int width,int height){
+        var font=UiFont.get();
+        var title=title(value);
+        int scale=width>=290?2:1;
+        int lineHeight=font.lineHeight+3;
+        var lines=font.split(title,width/scale-12);
+        if(scale==2 && (lines.size()>3 || lines.size()*lineHeight*scale>height-8)){
+            scale=1;
+            lines=font.split(title,width-12);
+        }
+        int count=Math.min(lines.size(),Math.max(1,(height-4)/(lineHeight*scale)));
+        return new Layout(lines,scale,lineHeight,count);
+    }
+
+    static StudioOverlayBox bounds(StudioProject.Cue cue,long time,StudioMonitor.Area area,int width,int height){
+        var pose=cue.animation().pose(cue.sourceTime(time),cue.sourceLength());
+        if(cue.image()!=null){
+            var image=cue.image();
+            double scale=Math.min((double)width/image.width(),(double)height/image.height());
+            return StudioOverlayBox.fit(area,width,height,Math.max(1,(int)(image.width()*scale)),
+                Math.max(1,(int)(image.height()*scale)),pose);
+        }
+        if(cue.effect()!=null){
+            int diameter=Math.round(Math.min(width,height)*cue.effect().size()/100f);
+            return StudioOverlayBox.fit(area,width,height,diameter,diameter,pose);
+        }
+        var layout=layout(new dev.abros.rivet.core.StudioText(cue.text(),cue.styles()),width,height);
+        int widest=0;
+        for(int i=0;i<layout.count();i++)widest=Math.max(widest,UiFont.get().width(layout.lines().get(i)));
+        return StudioOverlayBox.fit(area,width,height,widest*layout.scale(),layout.count()*layout.lineHeight()*layout.scale(),pose);
     }
 }

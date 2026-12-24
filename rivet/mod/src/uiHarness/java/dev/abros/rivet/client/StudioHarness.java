@@ -2,6 +2,7 @@ package dev.abros.rivet.client;
 
 import dev.abros.rivet.core.*;
 import net.minecraft.client.*;
+import net.minecraft.sounds.SoundSource;
 import net.minecraft.client.gui.components.*;
 import net.minecraft.client.gui.screens.*;
 import net.minecraft.client.multiplayer.ServerData;
@@ -22,6 +23,9 @@ public final class StudioHarness {
     private static int hudFrame;
     private static java.util.UUID run;
     private static void connect(Minecraft mc) {
+        if(StudioAudio.source(StudioMix.DEFAULT)!=SoundSource.RECORDS ||
+            StudioAudio.source(new StudioMix(100,false,true,"",null))!=SoundSource.VOICE)
+            throw new AssertionError("Unexpected Studio music or speech channel");
         var address=System.getenv("RIVET_STUDIO_ADDRESS");
         ConnectScreen.startConnecting(new TitleScreen(),mc,ServerAddress.parseString(address),
             new ServerData("Studio",address,ServerData.Type.OTHER),false,null);
@@ -358,6 +362,18 @@ public final class StudioHarness {
             .findFirst().orElseThrow();
         button.onPress();
     }
+    private static void rotateLayer(StudioWorkbench bench){
+        var box=bench.overlayBox();
+        if(box==null)throw new AssertionError("Missing selected layer bounds");
+        var grip=StudioOverlayBox.Grip.ROTATE;
+        int x=box.x(grip),y=box.y(grip);
+        double tx=box.cx()+25,ty=box.cy()-25;
+        bench.mouseClicked(x,y,0);
+        bench.mouseDragged(tx,ty,0,tx-x,ty-y);
+        bench.mouseReleased(tx,ty,0);
+        if(bench.overlayBox()==null || Math.abs(bench.overlayBox().sin()-.707)>.04)
+            throw new AssertionError("Rotation grip did not rotate layer");
+    }
     private static void library(Minecraft mc){
         switch(step){
             case 1 -> {
@@ -496,15 +512,19 @@ public final class StudioHarness {
                     q.styles().getFirst().from()!=6 || !q.styles().getFirst().style().bold() ||
                     !q.styles().getFirst().style().italic() || q.styles().getFirst().style().color()!=0xff2244)
                     throw new AssertionError("Rich text selection "+q);
-                bench.mouseClicked(305,180,0);bench.mouseDragged(322,193,0,17,13);bench.mouseReleased(322,193,0);
+                var box=bench.overlayBox();
+                bench.mouseClicked(box.cx(),box.cy(),0);bench.mouseDragged(box.cx()+17,box.cy()+13,0,17,13);
+                bench.mouseReleased(box.cx()+17,box.cy()+13,0);
                 var before=bench.preview().cues().getFirst().animation();
                 if(before.keys().size()!=2)throw new AssertionError("Position keys");
                 int deck=bench.height-bench.height/3,ky=deck+88+16,kx=bench.pixel(q.start()+before.keys().getFirst().ms()-q.sourceOffset());
                 bench.mouseClicked(kx+13,deck+38,0);bench.mouseReleased(kx+13,deck+38,0);
                 bench.mouseClicked(kx,ky,0);bench.mouseDragged(kx+1,ky,0,1,0);bench.mouseReleased(kx+1,ky,0);
                 if(!before.equals(bench.preview().cues().getFirst().animation()))throw new AssertionError("Click moved a key");
-                bench.mouseScrolled(305,180,0,1);
-                bench.mouseClicked(305,180,0);bench.mouseDragged(315,170,0,10,-10);bench.mouseReleased(315,170,0);
+                box=bench.overlayBox();
+                bench.mouseScrolled(box.cx()-100,box.cy(),0,1);
+                bench.mouseClicked(box.cx(),box.cy(),0);bench.mouseDragged(box.cx()+10,box.cy()-10,0,10,-10);
+                bench.mouseReleased(box.cx()+10,box.cy()-10,0);
                 var edited=bench.preview().cues().getFirst().animation();
                 if(edited.keys().size()!=2 || edited.equals(before) || edited.keys().stream().anyMatch(k->k.ms()!=before.keys().getFirst().ms()))
                     throw new AssertionError("Wrong text key "+edited);
@@ -512,6 +532,31 @@ public final class StudioHarness {
                 var moved=bench.preview().cues().getFirst().animation().keys();
                 if(moved.size()!=2 || moved.getFirst().ms()<=before.keys().getFirst().ms() || moved.getFirst().ms()!=moved.getLast().ms())
                     throw new AssertionError("Split position "+moved);
+                box=bench.overlayBox();
+                bench.mouseScrolled(box.cx(),box.cy(),0,1);
+                var scaled=bench.preview().cues().getFirst().animation();
+                if(scaled.keys().size()!=3 || scaled.value(StudioMotion.Channel.SCALE,moved.getFirst().ms())!=105)
+                    throw new AssertionError("Wheel scale "+scaled);
+                for(var handle:java.util.List.of(StudioOverlayBox.Grip.RIGHT,StudioOverlayBox.Grip.BOTTOM,StudioOverlayBox.Grip.SE)){
+                    box=bench.overlayBox();
+                    int x=box.x(handle),y=box.y(handle),dx=handle.x*6,dy=handle.y*6;
+                    bench.mouseClicked(x,y,0);
+                    bench.mouseDragged(x+dx,y+dy,0,dx,dy);
+                    bench.mouseReleased(x+dx,y+dy,0);
+                    var nextMotion=bench.preview().cues().getFirst().animation();
+                    if(nextMotion.value(handle.channel(),moved.getFirst().ms())<=scaled.value(handle.channel(),moved.getFirst().ms())
+                       || nextMotion.keys().stream().anyMatch(k->k.ms()!=moved.getFirst().ms()))
+                        throw new AssertionError("Failed resize "+handle+" "+nextMotion);
+                    scaled=nextMotion;
+                }
+                rotateLayer(bench);
+                box=bench.overlayBox();
+                bench.mouseClicked(box.cx(),box.cy(),0);
+                bench.mouseDragged(box.cx()-26,box.cy()-2,0,-26,-2);
+                bench.mouseReleased(box.cx()-26,box.cy()-2,0);
+                var centered=bench.preview().cues().getFirst().animation();
+                for(var axis:java.util.List.of(StudioMotion.Channel.X,StudioMotion.Channel.Y))
+                    if(Math.abs(centered.value(axis,moved.getFirst().ms()))>.0001)throw new AssertionError("Snap "+axis);
                 next(1700);
             }
             case 19 -> {shot("text-position");requireClick(text("library"));next(800);}
@@ -522,9 +567,28 @@ public final class StudioHarness {
             case 21 -> {
                 var bench=(StudioWorkbench)mc.screen;
                 var q=bench.preview().cues().getFirst();
-                if(q.styles()==null || q.styles().getFirst().style().color()!=0xff2244 || q.animation().keys().size()!=2)
+                if(q.styles()==null || q.styles().getFirst().style().color()!=0xff2244 || q.animation().keys().size()!=6)
                     throw new AssertionError("Styled text did not survive reopen");
-                requireClick(text("library"));next(650);
+                edit(0,"OverlayCheck.png");step=84;after=System.currentTimeMillis()+300;
+            }
+            case 84 -> {
+                if(click("OverlayCheck.png")){step=85;after=System.currentTimeMillis()+600;}
+            }
+            case 85 -> {
+                var bench=(StudioWorkbench)mc.screen;
+                if(bench.preview().cues().stream().noneMatch(q->q.image()!=null))return;
+                rotateLayer(bench);
+                edit(0,"OverlayPulse");step=86;after=System.currentTimeMillis()+400;
+            }
+            case 86 -> {
+                if(click("OverlayPulse")){step=87;after=System.currentTimeMillis()+600;}
+            }
+            case 87 -> {
+                var bench=(StudioWorkbench)mc.screen;
+                if(bench.preview().cues().stream().noneMatch(q->q.effect()!=null && q.effect().anchor()==null))return;
+                rotateLayer(bench);
+                System.out.println("RIVET_SCREEN_TRANSFORMS_OK");
+                requireClick(text("library"));step=22;after=System.currentTimeMillis()+900;
             }
             case 22 -> {
                 if(find(montage+" text")==null)return;
