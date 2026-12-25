@@ -310,9 +310,20 @@ public final class TradeHarness {
         && mc.player.getInventory().countItem(Items.DIAMOND)==192,
         "cursor for drag: cursor="+carried.getCount()+" offer="+offered.getCount()+" inventory="+mc.player.getInventory().countItem(Items.DIAMOND));
     click(menu,-999,0,ClickType.QUICK_CRAFT);click(menu,0,1,ClickType.QUICK_CRAFT);click(menu,1,1,ClickType.QUICK_CRAFT);click(menu,-999,2,ClickType.QUICK_CRAFT);step++;}
-   else if(menu!=null&&step==6){check(menu.getCarried().isEmpty()&&menu.getSlot(0).getItem().getCount()==64,"native drag merges identical items without loss");action(menu,1);step++;}
-   else if(menu!=null&&step==7){action(menu,2);step++;}
-   else if(menu!=null&&step==8){check(menu.ownEmpty&&mc.player.getInventory().countItem(Items.DIAMOND)==256,"burst and drag cancel returns exact inventory");finish(scenario);}
+   else if(menu!=null&&step==6){check(menu.getCarried().isEmpty()&&menu.getSlot(0).getItem().getCount()==64,"native drag merges identical items without loss");action(menu,1);dragSyncDeadline=now+5000;step++;}
+   else if(menu!=null&&step==7){
+    // Collect is a different action on the same button. Wait for the cancellation revision.
+    if(menu.status.equals("draft")&&now<dragSyncDeadline){next=now+50;return;}
+    check(menu.status.equals("cancelled"),"drag cancellation status="+menu.status);
+    action(menu,2);dragSyncDeadline=now+5000;step++;
+   }
+   else if(menu!=null&&step==8){
+    int inventory=mc.player.getInventory().countItem(Items.DIAMOND);
+    if((!menu.fullyCollected()||inventory==192)&&now<dragSyncDeadline){next=now+50;return;}
+    check(menu.status.equals("cancelled")&&menu.fullyCollected()&&inventory==256,
+      "burst and drag cancel returns exact inventory: status="+menu.status+" inventory="+inventory+" empty="+menu.ownEmpty+" cursor="+menu.getCarried().getCount());
+    finish(scenario);
+   }
   }else if(scenario.equals("cancel")){
    if(step==0){command("tradeFixture seed");step++;}
    else if(step==1){command("rivet trade RivetTradeB");step++;}

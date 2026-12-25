@@ -33,6 +33,13 @@ public final class HudNoticeQueue {
   if(limit>1)entries.addAll(others);
   return List.copyOf(entries);
  }
+ /** Stable membership in delivery order, including deferred notices. */
+ public List<Entry> pending(){
+  var entries=new ArrayList<>(visible);
+  entries.addAll(waiting);
+  for(var item:deferred)entries.add(item.entry());
+  return List.copyOf(entries);
+ }
  public void clear(){pinned=null;visible.clear();waiting.clear();deferred.clear();seen.clear();overflow=0;pausedAt=-1;}
  public boolean add(Notice notice,long now,int limit){
   if(notice.deadline()>0&&now>=notice.deadline())return false;

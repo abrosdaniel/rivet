@@ -161,7 +161,7 @@ public final class NotificationApiHarness {
         check(Json.str(row, "id").equals(noticeId) && Json.str(row, "title").equals(title), "Wrong notification identity or localization");
         return row;
     }
-    @SuppressWarnings("unchecked") private static List<HudNoticeQueue.Entry> hud() throws Exception { var method = HudNoticeQueue.class.getDeclaredMethod("all"); method.setAccessible(true); return (List<HudNoticeQueue.Entry>) method.invoke(RivetHud.QUEUE); }
+    private static List<HudNoticeQueue.Entry> hud() { return RivetHud.QUEUE.pending(); }
     private static PagedMenuController controller(NotificationPopup popup) throws Exception { return (PagedMenuController) field(popup, NotificationPopup.class, "controller"); }
     private static Object field(Object target, Class<?> owner, String name) throws Exception { var field = owner.getDeclaredField(name); field.setAccessible(true); return field.get(target); }
     private static int unread() { return ServerMenuClient.state.has("unread") ? ServerMenuClient.state.get("unread").getAsInt() : -1; }
