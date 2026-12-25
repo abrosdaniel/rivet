@@ -86,6 +86,13 @@ public final class StudioHarness {
             .findFirst().orElseThrow();
         screen.mouseClicked(yes.getX()+3,yes.getY()+3,0);
     }
+    private static boolean prepared(String label){
+        var action=find(text(label));
+        if(action!=null && action.active)return true;
+        var prepare=find(text("prepare"));
+        if(prepare!=null && prepare.active)requireClick(text("prepare"));
+        return false;
+    }
     private static void requireClick(String label) {
         if(!click(label))throw new AssertionError("Missing "+label);
     }
@@ -1303,7 +1310,7 @@ public final class StudioHarness {
                 if(StudioTerrainClient.lookup(cache,24,0)==null || find(text("stopWarm"))==null)return;
                 System.out.println("STUDIO_TERRAIN_PREPARED");step=5;after=System.currentTimeMillis()+500;
             }
-            case 5 -> {requireClick(text("startShow"));confirm();next(150);}
+            case 5 -> {if(!prepared("startShow"))return;requireClick(text("startShow"));confirm();next(150);}
             case 6,7,8 -> {
                 if(run==null)return;
                 long ms=ClientStudio.position(run);
@@ -1742,7 +1749,7 @@ public final class StudioHarness {
                     case 8 -> {requireClick(text("prepare"));next(2500);}
                     case 9 -> {
                         if(ClientStudio.active()!=null)throw new AssertionError("Preflight started playback");
-                        shot("package-ready");
+                        if(!prepared(mode.equals("packages")?"goLive":"startShow"))return;shot("package-ready");
                         if(mode.equals("packages")){requireClick(text("goLive"));step=40;after=t+500;}
                         else{requireClick(text("startShow"));confirm();next(300);}
                     }
@@ -1830,7 +1837,7 @@ public final class StudioHarness {
                         if(StudioAudio.playing()!=1)throw new AssertionError("Chime preview");
                         shot("starter-preview");requireClick(text("pause"));requireClick(text("showTo"));requireClick(text("fxAll"));next(400);
                     }
-                    case 8 -> {requireClick(text("startShow"));confirm();next(300);}
+                    case 8 -> {if(!prepared("startShow"))return;requireClick(text("startShow"));confirm();next(300);}
                     case 9 -> {if(ClientStudio.active()!=null)next(3400);}
                     case 10 -> {requireClick(text("shortStop"));confirm();next(850);}
                     case 11 -> finish();
@@ -1950,6 +1957,9 @@ public final class StudioHarness {
                     case 8 -> {
                         if(ClientStudio.active()==null || ClientStudio.active().scene().markers().size()!=15)
                             throw new AssertionError("Server project did not start");
+                        if(mc.screen!=null || !ClientStudio.controlsBody() || ClientStudio.active().scene().camera()!=null)
+                            throw new AssertionError("Private preview captured controls");
+                        mc.setScreen(new HudInteractionScreen(false,null));
                         requireClick(text("shortStop"));confirm();next(1500);
                     }
                     case 9 -> {
@@ -2022,7 +2032,24 @@ public final class StudioHarness {
                             || ClientStudio.active()!=null)throw new AssertionError("Reopened montage differs");
                         requireClick(text("transport"));next(2100);
                     }
-                    case 6 -> {shot("sequence-reopen");requireClick(text("library"));next(800);}
+                    case 6 -> {
+                        shot("sequence-reopen");requireClick(text("showTo"));requireClick(text("specific"));
+                        if(find(text("goLive")).active)throw new AssertionError("Live before preparation");
+                        step=73;
+                    }
+                    case 73 -> {
+                        if(!prepared("goLive"))return;
+                        if(!find(text("rehearse")).active || !find(text("goLive")).active)
+                            throw new AssertionError("Host-only rehearsal or live disabled");
+                        shot("host-only");requireClick(text("goLive"));confirm();step=70;after=t+2000;
+                    }
+                    case 70 -> {
+                        if(ClientStudio.active()==null || ClientStudio.audience!=1 || !ClientStudio.commands.endsWith("1/1"))
+                            throw new AssertionError("Host-only live command failed: "+ClientStudio.commands);
+                        requireClick(text("editor"));step=71;after=t+500;
+                    }
+                    case 71 -> {StudioConsole.control("stop");step=72;after=t+900;}
+                    case 72 -> {requireClick(text("library"));step=7;after=t+800;}
                     case 7 -> {
                         if(find(text("new"))==null)return;
                         requireClick(text("new"));requireClick(text("camCreate"));
@@ -2035,7 +2062,10 @@ public final class StudioHarness {
                         flight.onClose();
                         var pose=((StudioWorkbench)mc.screen).preview().camera().shots().getFirst().pose();
                         if(pose.yaw()==mc.player.getYRot())throw new AssertionError("Camera capture");
-                        requireClick(text("acceptEdit"));requireClick(text("onlyMe"));next(1800);
+                        requireClick(text("acceptEdit"));requireClick(text("showTo"));
+                        requireClick(text("specific"));step=74;
+                    }
+                    case 74 -> {if(!prepared("startShow"))return;requireClick(text("startShow"));confirm();step=8;next(1800);
                     }
                     case 9 -> {
                         var run=ClientStudio.active();
@@ -2092,6 +2122,7 @@ public final class StudioHarness {
                             if(++hudFrame<hudFrames.size()){step=2;after=t+100;return;}
                             new VisualMatrixHarness.Frame(0,2,false,0).apply();
                         }
+                        checkKeyLabels();
                         System.out.println("STUDIO_HUD_LAYOUT_OK");
                         mc.getConnection().sendCommand("rivet studio");step=3;after=t+1200;
                     }
@@ -2274,24 +2305,25 @@ public final class StudioHarness {
                     }
                     case 9 -> {
                         requireClick(text("showTo"));
-                        if(find(text("startShow")).active)throw new AssertionError("Empty default audience required");
+                        if(find(text("startShow")).active)throw new AssertionError("No start before preflight");
                         requireClick(text("fxAll"));
-                        if(find("StudioAuthor")!=null || find("StudioGuest")!=null || !find(text("startShow")).active)throw new AssertionError("Open audience");
+                        if(find("StudioAuthor")!=null || find("StudioGuest")!=null || find(text("startShow")).active)throw new AssertionError("Open audience");
                         requireClick(text("myRole"));requireClick(text("roleDirector"));
                         requireClick(text("roleViewer"));requireClick(text("roleActor"));
                         requireClick(text("backToCast"));
                         requireClick(text("exceptions"));
                         requireClick("StudioGuest");
-                        if(find(text("viewOptions")).active || !find(text("startShow")).active)
+                        if(find(text("viewOptions")).active || find(text("startShow")).active)
                             throw new AssertionError("Excluded viewer must be off while late arrivals remain eligible");
                         requireClick("StudioGuest");requireClick(text("specific"));
-                        if(find(text("startShow")).active)throw new AssertionError("Empty selection");
+                        if(find(text("startShow")).active)throw new AssertionError("Host-only preflight skipped");
                         requireClick("StudioGuest");requireClick(text("viewOptions"));requireClick(text("roleActor"));
                         requireClick(text("backToCast"));requireClick(text("fxAll"));requireClick(text("exceptions"));next(600);
                     }
+                    case 77 -> {if(ClientStudio.active()!=null)step=10;}
                     case 10 -> {
                         if(ClientStudio.active()==null){
-                            if(find(text("startShow"))!=null){shot("sequence-audience");requireClick(text("startShow"));confirm();}
+                            if(find(text("startShow"))!=null){if(!prepared("startShow"))return;shot("sequence-audience");requireClick(text("startShow"));confirm();step=77;}
                             after=t+600;return;
                         }
                         if(!ClientStudio.controlsBody() || ClientStudio.active().scene().camera()!=null)
@@ -2404,7 +2436,8 @@ public final class StudioHarness {
                         shot("sequence-suggest");requireClick("/scoreboard ");
                         edit(0,"/scoreboard players add StudioGuest studio_test 1");requireClick(text("insert"));step=22;after=t+1600;
                     }
-                    case 22 -> {requireClick(text("showTo"));requireClick(text("fxAll"));requireClick(text("goLive"));next(800);}
+                    case 22 -> {requireClick(text("showTo"));requireClick(text("fxAll"));step=76;}
+                    case 76 -> {if(!prepared("goLive"))return;requireClick(text("goLive"));step=22;next(800);}
                     case 23 -> {confirm();next(2300);}
                     case 24 -> {
                         if(ClientStudio.active()==null || !ClientStudio.commands.endsWith("1/1"))throw new AssertionError("Command failed: "+ClientStudio.commands);
@@ -2575,5 +2608,22 @@ public final class StudioHarness {
             System.out.println("RIVET_STUDIO_FAILED "+step);
             failure.printStackTrace();done=true;mc.stop();
         }
+    }
+
+    private static void checkKeyLabels(){
+        var binding=RivetHud.INTERACT;
+        var original=binding.getKey();
+        var keys=com.mojang.blaze3d.platform.InputConstants.Type.KEYSYM;
+        try{
+            for(int code=org.lwjgl.glfw.GLFW.GLFW_KEY_A;code<=org.lwjgl.glfw.GLFW.GLFW_KEY_Z;code++){
+                binding.setKey(keys.getOrCreate(code));
+                if(!Character.toString((char)code).equals(KeyLabels.label(binding)))throw new AssertionError("Letter "+code);
+            }
+            for(int code:new int[]{org.lwjgl.glfw.GLFW.GLFW_KEY_F7,org.lwjgl.glfw.GLFW.GLFW_KEY_SPACE,org.lwjgl.glfw.GLFW.GLFW_KEY_UNKNOWN}){
+                binding.setKey(keys.getOrCreate(code));
+                if(!binding.getTranslatedKeyMessage().getString().equals(KeyLabels.label(binding)))throw new AssertionError("Special key "+code);
+            }
+        }finally{binding.setKey(original);}
+        System.out.println("STUDIO_LATIN_KEYS_OK");
     }
 }

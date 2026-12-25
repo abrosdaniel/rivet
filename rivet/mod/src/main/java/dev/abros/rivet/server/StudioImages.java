@@ -9,11 +9,28 @@ import net.minecraft.server.level.ServerPlayer;
 
 /** Prepared on the read lane. Only selected, validated pixels leave the server. */
 record StudioImages(Map<StudioAsset,List<String>> chunks) {
+    static StudioModel.Limits limits(ServerSettings s){
+        return new StudioModel.Limits(s.number("studio.modelTriangles"),s.number("studio.modelTextureSide"),
+            s.number("studio.modelBones"),s.number("studio.modelAnimations"),s.number("studio.modelTexturePixels"),
+            s.number("studio.modelNodes"),
+            s.number("studio.modelParts"),
+            s.number("studio.modelTracks"),
+            s.number("studio.modelTextures"),
+            s.number("studio.modelVertices"),
+            s.number("studio.modelKeys"),
+            s.number("studio.modelDrawCalls"));
+    }
     static StudioImages prepare(Path root,List<StudioAsset> manifest)throws IOException{
         var result=new LinkedHashMap<StudioAsset,List<String>>();
+        long modelBytes=0;
         for(var expected:manifest){
             var data=StudioAsset.load(root,expected.name());
             if(!expected.equals(data.asset()))throw new IOException("Image revision changed");
+            if(expected.model()){
+                var settings=ServerDatabase.settings();
+                modelBytes+=StudioModel.decode(data.bytes(),limits(settings)).gpuBytes;
+                if(modelBytes>settings.number("studio.projectModelMiB")*1048576L)throw new IOException("Model budget");
+            }
             result.put(expected,encoded(expected,data.bytes()));
         }
         return new StudioImages(Map.copyOf(result));
@@ -40,11 +57,14 @@ record StudioImages(Map<StudioAsset,List<String>> chunks) {
     static final StudioDelivery delivery=new StudioDelivery();
     private static long tickTime;
     static long now(){return tickTime;}
-    static void tick(long now){
+    private static final StudioDelivery.Rate rate=new StudioDelivery.Rate();
+    static void tick(long now,long tickNanos){
         tickTime=now;
-        if(delivery.size()==0)return;
+        if(delivery.size()==0){rate.reset();return;}
         var settings=ServerDatabase.settings();
-        delivery.tick(now,settings.number("studio.mediaBandwidthKiBps"),settings.number("studio.viewerBandwidthKiBps"),settings.number("studio.mediaBlocksPerTick"));
+        int speed=rate.update(now,tickNanos,settings.number("studio.mediaBandwidthKiBps"),delivery.congested());
+        int burst=Math.min(settings.number("studio.mediaBlocksPerTick"),Math.max(1,(speed+439)/440));
+        delivery.tick(now,speed,settings.number("studio.viewerBandwidthKiBps"),burst);
     }
     static void clear(){
         delivery.clear();
@@ -74,7 +94,7 @@ record StudioImages(Map<StudioAsset,List<String>> chunks) {
         long total=0,pixels=0;
         for(var f:files){
             if((long)f.width()*f.height()>settings.number("studio.maxImagePixels"))return "largePixels";
-            if(f.size()>settings.studioFileKiB()*1024)return "largeFile";
+            if(f.size()>(f.model()?settings.number("studio.modelFileMiB")*1048576:settings.studioFileKiB()*1024))return "largeFile";
             total+=f.size();pixels+=(long)f.width()*f.height();
         }
         if(total>settings.number("studio.maxProjectMediaMiB")*1048576L)return "largeMedia";
@@ -95,13 +115,14 @@ record StudioImages(Map<StudioAsset,List<String>> chunks) {
     }
     static void policy(JsonObject packet){
         var settings=ServerDatabase.settings();
-        for(String key:List.of("maxImagePixels","maxProjectMediaMiB","maxProjectFiles","maxProjectPixels","mediaIdleSeconds","mediaCacheMiB","mediaCacheFiles"))
+        for(String key:List.of("modelCacheMiB","modelIdleSeconds","modelDistance","modelFileMiB","projectModelMiB","maxImagePixels","maxProjectMediaMiB","maxProjectFiles","maxProjectPixels","mediaIdleSeconds","mediaCacheMiB","mediaCacheFiles"))
             packet.addProperty(key,settings.number("studio."+key));
     }
     static void browse(ServerPlayer p,JsonObject q,JsonObject reply,boolean select){
         var root=p.server.getServerDirectory();
         var ticket=Json.str(q,"request");
         boolean modern=ServerIntegration.supports(p,"studio-stream");
+        boolean models=ServerIntegration.supports(p,"studio-models") && q.has("sequence");
         int max=ServerDatabase.settings().studioFileKiB()*1024;
         if(!select){
             policy(reply);
@@ -115,14 +136,18 @@ record StudioImages(Map<StudioAsset,List<String>> chunks) {
                 if(select){
                     var data=StudioAsset.load(root,Json.str(q,"name"));
                     image=data.asset();
-                    if(image.size()>max || !modern && image.size()>1024*1024)throw new IOException("Media limit");
+                    if(image.model()){
+                        var settings=ServerDatabase.settings();
+                        if(!models || image.size()>settings.number("studio.modelFileMiB")*1048576)throw new IOException("Model limit");
+                        StudioModel.decode(data.bytes(),limits(settings));
+                    }else if(image.size()>max || !modern && image.size()>1024*1024)throw new IOException("Media limit");
                     if(image.size()>256*1024 && !q.has("largeMedia"))throw new IOException("Client update required");
                     if(q.has("hash") && !image.hash().equals(Json.str(q,"hash")))throw new IOException("Image changed");
                     if(modern && q.has("describe"))reply.addProperty("describe",true);
                     else chunks=encoded(image,data.bytes());
                     reply.add("image",Json.GSON.toJsonTree(image));
                 }else{
-                    var names=StudioAsset.catalog(root);
+                    var names=StudioAsset.catalog(root).stream().filter(n->models || !n.endsWith(".glb")).toList();
                     int start=modern && q.has("offset")?q.get("offset").getAsInt():0;
                     if(start<0 || start>names.size())throw new IOException("Catalog changed");
                     if(start>0)reply.addProperty("offset",start);

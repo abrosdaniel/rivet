@@ -135,8 +135,8 @@ final class StudioFlight extends Screen implements RivetUiScreen {
         String stats=(shot==null?"":StudioDesk.time(shot.ms())+"   ")+(int)Math.sqrt(minecraft.player.distanceToSqr(pose.x(),pose.y(),pose.z()))+
             (limit>0?" / "+limit:"")+"   ·   "+Math.round(speed*20)+" "+Client.text("studio.camDrag")+"   ·   Esc";
         Ui.text(g,font,UiKit.fit(font,stats,width-32),16,height-42,UiKit.muted(),false);
-        String hint=CAPTURE.getTranslatedKeyMessage().getString()+" · "+Client.text(shot==null?"studio.shot":"studio.camReplace")+"    "+
-            PLAY.getTranslatedKeyMessage().getString()+" · "+Client.text("studio.preview")+"   "+message;
+        String hint=KeyLabels.label(CAPTURE)+" · "+Client.text(shot==null?"studio.shot":"studio.camReplace")+"    "+
+            KeyLabels.label(PLAY)+" · "+Client.text("studio.preview")+"   "+message;
         if(locate)hint=Client.text("studio.focusWorld")+"   "+message;
         Ui.text(g,font,UiKit.fit(font,hint,width-32),16,height-26,UiKit.text(),false);
     }

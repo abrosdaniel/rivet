@@ -145,6 +145,7 @@ def main():
     parser.add_argument('--routes', nargs='+', choices=['direct', 'proxy', 'fallback'], default=['direct'])
     sources = parser.add_mutually_exclusive_group()
     published = {
+        '2.20.0': 'e96f6b48871e35dbd26ef934d9d324c554551b8b43e13e4666cf1b8bfd66d4d7',
         '2.17.0': '22d86bad77548aaa35c5eadc2bf474bd5bd5f18f4260e3de0e343a49c45981cf',
         '2.16.1': 'f7342d2570403e37a8cfdc67e4e3330083f5dacd55dc32ea4bfd7cbc30276d62',
         '2.16.0': '46e7342704cbbf27693350f2ce7074ed5f33fad0691359fc5c495cd804becccd',
@@ -174,7 +175,7 @@ def main():
     if any(work.iterdir()):
         raise ValueError('Use a new empty test directory')
     prepare(root, work, args.database_port, args.database, args.game_port)
-    source_dev = args.runtime.resolve() / 'build/mod/moddev'
+    source_dev = (args.runtime / 'build/mod/moddev').resolve()
     dev = work / 'build/mod/moddev'
     dev.mkdir(parents=True)
     (dev / 'artifacts').symlink_to(source_dev / 'artifacts', target_is_directory=True)

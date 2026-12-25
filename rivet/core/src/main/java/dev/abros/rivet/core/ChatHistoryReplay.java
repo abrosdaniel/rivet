@@ -13,7 +13,9 @@ public final class ChatHistoryReplay {
   for(var message:messages){
    try{
     // Minecraft components may be objects, strings or arrays. Keep strict JSON validation.
-    var body=Json.parse("{\"message\":"+message.body()+"}").get("message");
+    var row=Json.parse("{\"message\":"+message.body()+"}");
+    Json.keys(row,"message");
+    var body=row.get("message");
     if(body.isJsonNull()||body.isJsonPrimitive()&&!body.getAsJsonPrimitive().isString())throw new IOException("Invalid component");
     var packet=new JsonObject();packet.addProperty("kind","chatHistory");packet.addProperty("id",message.id());packet.addProperty("at",message.at());packet.add("message",body);
     if(packet.toString().length()>32767)throw new IOException("History packet too large");

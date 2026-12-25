@@ -12,6 +12,7 @@ public record StudioAsset(String name,String hash,int size,int width,int height,
     public StudioAsset(String name,String hash,int size,int width,int height){this(name,hash,size,width,height,null);}
     // A reserved identifier outside the server filename alphabet keeps user files independent.
     public static final String CHIME="@rivet-chime-v1.wav";
+    public boolean model(){return name.endsWith(".glb");}
     public boolean program(){return StudioPackage.isFile(name);}
     public boolean audio(){return rate!=null;}
     public static final int MAX_BYTES=64*1024*1024, MAX_FILES=64, TOTAL_BYTES=256*1024*1024, MAX_PIXELS=16*1024*1024;
@@ -19,7 +20,7 @@ public record StudioAsset(String name,String hash,int size,int width,int height,
     public StudioAsset {
         Hashes.check(hash);
         if(!(StudioPackage.isFile(name) || CHIME.equals(name) || validName(name)) || size<33 || size>MAX_BYTES)throw new IllegalArgumentException("Invalid media");
-        if(StudioPackage.isFile(name)){
+        if(StudioPackage.isFile(name) || name.endsWith(".glb")){
             if(rate!=null || width!=0 || height!=0)throw new IllegalArgumentException();
         }else if(rate!=null){
             if(!name.endsWith(".wav") || rate<8000 || rate>48000 || width!=0 || height!=0 || (size&1)!=0 || size<44+rate/5)
@@ -28,7 +29,7 @@ public record StudioAsset(String name,String hash,int size,int width,int height,
             throw new IllegalArgumentException("Invalid image");
     }
     private static boolean validName(String name){
-        return name!=null && name.matches("[\\p{L}0-9_-][\\p{L}0-9 _-]{0,59}\\.(png|wav)");
+        return name!=null && name.matches("[\\p{L}0-9_-][\\p{L}0-9 _-]{0,59}\\.(png|wav|glb)");
     }
     private static Path directory(Path root)throws IOException{return directory(root,false);}
     private static Path directory(Path root,boolean create)throws IOException{
@@ -61,6 +62,7 @@ public record StudioAsset(String name,String hash,int size,int width,int height,
         try(var stream=Files.newInputStream(path,LinkOption.NOFOLLOW_LINKS)){
             var input=stream.readNBytes(MAX_BYTES+1);
             if(input.length>MAX_BYTES)throw new IOException("Oversized image");
+            if(name.endsWith(".glb"))return new Data(new StudioAsset(name,Hashes.sha256(input),input.length,0,0),input);
             if(name.endsWith(".wav"))return audioData(name,input);
             byte[] png=PngPixels.pixelsOnly(input);
             var header=ByteBuffer.wrap(png);
@@ -76,8 +78,12 @@ public record StudioAsset(String name,String hash,int size,int width,int height,
         install(root,name,input,kib,files,libraryBytes,MAX_PIXELS);
     }
     public static synchronized void install(Path root,String name,byte[] input,int kib,int files,long libraryBytes,int pixels)throws IOException{
+        install(root,name,input,kib,files,libraryBytes,pixels,StudioModel.HARD);
+    }
+    public static synchronized void install(Path root,String name,byte[] input,int kib,int files,long libraryBytes,int pixels,StudioModel.Limits limits)throws IOException{
         if(!validName(name) || input.length<33 || input.length>Math.min(kib*1024,MAX_BYTES))throw new IOException("Invalid upload");
-        if(name.endsWith(".wav"))audioData(name,input);
+        if(name.endsWith(".glb"))StudioModel.decode(input,limits);
+        else if(name.endsWith(".wav"))audioData(name,input);
         else{
             input=PngPixels.pixelsOnly(input);
             var b=ByteBuffer.wrap(input);

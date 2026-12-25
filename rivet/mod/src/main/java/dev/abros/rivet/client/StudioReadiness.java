@@ -15,12 +15,12 @@ final class StudioReadiness {
     static void reset(){
         pending=null;current=reported="";reportAt=0;prepared=java.util.Set.of();
     }
-    static void report(String ticket,StudioRun.Snapshot state){
+    static void report(String ticket,StudioRun.Snapshot state,Integer drift,boolean free){
         if(ticket.isEmpty())return;
         var path=state.scene().camera();
         long ms=ClientStudio.position(state);
         boolean visible=true;
-        if(path!=null && path.at(ms,state.scene().length())!=null){
+        if(!free && path!=null && path.at(ms,state.scene().length())!=null){
             var mc=Minecraft.getInstance();
             if(mc.level==null || mc.player==null)return;
             var pose=path.sample(ms,state.scene().length(),StudioCamera.body());
@@ -30,6 +30,7 @@ final class StudioReadiness {
         if(ticket.equals(reported) && ClientStudio.now()<reportAt && last==visible)return;
         last=visible;reported=ticket;reportAt=ClientStudio.now()+1000;
         var q=new JsonObject();q.addProperty("action","studioAck");q.addProperty("ticket",ticket);
+        if(drift!=null)q.addProperty("drift",drift);
         q.addProperty("visible",visible);ServerMenuClient.request(q);
     }
     static void tick(){
@@ -60,7 +61,8 @@ final class StudioReadiness {
         pending=null;prepared=java.util.Set.of();
         String ticket=Json.str(probe,"ticket");
         String issue=reason(probe);
-        current=ticket;deadline=ClientStudio.now()+13000;
+        long wait=probe.has("worldWait")?Math.clamp(probe.get("worldWait").getAsInt(),1,3600)*1000L:13000;
+        current=ticket;deadline=ClientStudio.now()+wait;
         if(!issue.equals("ready") || !probe.has("images")){
             answer(ticket,issue,java.util.Set.of());return;
         }
@@ -70,7 +72,7 @@ final class StudioReadiness {
             boolean complete=ok && manifest.stream().allMatch(StudioTextures::ready);
             if(!ticket.equals(current))return;
             if(complete && !loaded(probe)){
-                deadline=ClientStudio.now()+13000;pending=probe;prepared=hashes;
+                deadline=ClientStudio.now()+wait;pending=probe;prepared=hashes;
                 answer(ticket,"materials",hashes);
             }else answer(ticket,complete?reason(probe):"mediaInvalid",hashes);
         },needed->answer(ticket,"need",needed));

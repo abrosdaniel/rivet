@@ -56,7 +56,7 @@ final class ClientStudio {
         for(int i=0;i<32 && screen instanceof UiParentScreen child;i++)screen=child.parentScreen();
         return screen instanceof StudioWorkbench workbench?workbench:null;
     }
-    static void reset() { if(bench!=null)bench.updateMonitor(false);StudioReadiness.reset();readiness=loading="";StudioAudio.stop();StudioTextures.reset();epoch=-1; commands=stage=nextStage=outside="";action=null; director=false; audience=0; state=null; editor=null;bench=null; }
+    static void reset() { if(bench!=null)bench.updateMonitor(false);StudioReadiness.reset();StudioReport.clear();RivetHud.QUEUE.pin(null,0);readiness=loading="";StudioAudio.stop();StudioTextures.reset();epoch=-1; commands=stage=nextStage=outside="";action=null; director=false; audience=0; state=null; editor=null;bench=null; }
     static long now() { return System.nanoTime()/1_000_000; }
     static boolean controlsBody(){return active()!=null && controlsBody;}
     static StudioRun.Snapshot active() {
@@ -67,6 +67,19 @@ final class ClientStudio {
         if(Minecraft.getInstance().screen instanceof StudioFlight flight && flight.receive(packet))return true;
         switch(Json.opt(packet,"kind","")) {
             case "studioImage" -> StudioTextures.receive(packet);
+            case "studioStatus" -> StudioReport.update(packet);
+            case "studioWaiting" -> {
+                long time=net.minecraft.Util.getMillis();
+                if(!packet.has("state"))RivetHud.QUEUE.pin(null,time);
+                else{
+                    String key=Json.str(packet,"state");
+                    String body=Client.text("studio."+key);
+                    if(packet.has("progress"))body+=" "+packet.get("progress").getAsInt()+"%";
+                    boolean complete=key.equals("readyAudience");
+                    RivetHud.QUEUE.pin(new HudNoticeQueue.Notice("","studio","","studioPreparing",
+                        Client.text("studio.preflight"),body,HudNoticeQueue.Priority.IMPORTANT,"",complete?time+2000:0),time);
+                }
+            }
             case "studioProbe" -> StudioReadiness.respond(packet);
             case "studioOpen" -> open(null);
             case "studioFrame" -> {
@@ -105,13 +118,17 @@ final class ClientStudio {
                         java.util.UUID.fromString(Json.str(packet,"actor")),Json.GSON.fromJson(packet.get("target"),StudioPoint.class),
                         StudioRun.MoveStatus.valueOf(Json.str(packet,"moveStatus"))):null;
                     until=packet.has("until")?packet.get("until").getAsLong():Long.MAX_VALUE;
+                    Integer drift=null;
+                    if(state!=null && generation==epoch && state.pass()==update.pass() && state.phase()==update.phase())
+                        drift=(int)(position(state)-update.position()-(packet.has("transit") && update.phase()==StudioRun.Phase.PLAYING?
+                            Math.clamp(packet.get("transit").getAsInt(),0,250):0));
                     epoch=generation;
                     state=update;
                     loading=director?Json.opt(packet,"loading",""):"";
                     readiness=director && packet.has("visibleCount")?
                         Client.text("studio.readyCount")+" "+packet.get("visibleCount").getAsInt()+"/"+packet.get("expectedCount").getAsInt():"";
                     received=now()-(packet.has("transit")?Math.clamp(packet.get("transit").getAsInt(),0,250):0);
-                    StudioReadiness.report(Json.opt(packet,"cameraTicket",""),update);
+                    StudioReadiness.report(Json.opt(packet,"syncTicket",Json.opt(packet,"cameraTicket","")),update,drift,controlsBody);
                 }
             }
             default -> { return bench!=null && bench.receive(packet) || editor!=null && editor.receive(packet); }

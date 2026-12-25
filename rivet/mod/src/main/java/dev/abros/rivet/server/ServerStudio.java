@@ -26,7 +26,7 @@ final class ServerStudio {
 
     static void start() { store=new StudioStore(ServerDatabase.get(),ServerDatabase.settings().number("studio.storageMiB")); }
     static void stop() { StudioImages.clear();StudioUploads.clear();StudioTerrain.clear(true);clear(); store=null; }
-    private static void clear() { sent.clear();sentRun=null;sentScene=null;StudioTerrain.clear(false);show=null; holdUntil=0; director=null; cast=null; actions=null; preparing=liveMedia=null; cameras=images=false; epoch++; }
+    private static void clear() { if(preparing!=null)preparing.closeNotices(); if(liveMedia!=null)liveMedia.closeNotices(); sent.clear();sentRun=null;sentScene=null;StudioTerrain.clear(false);show=null; holdUntil=0; director=null; cast=null; actions=null; preparing=liveMedia=null; cameras=images=false; epoch++; }
     static boolean can(ServerPlayer p,String right) {
         return store!=null && ServerFeatures.currentPlayer(p) && ServerIntegration.supports(p,"studio")
             && ServerCommands.allowed(p,"rivet.studio.access") && ServerCommands.allowed(p,"rivet.studio."+right);
@@ -66,7 +66,7 @@ final class ServerStudio {
     static void install() {
         NeoForge.EVENT_BUS.addListener((ServerTickEvent.Post e)->{
             StudioTerrain.tick(e.getServer().getTickCount());
-            StudioImages.tick(now());
+            StudioImages.tick(now(),e.getServer().getAverageTickTimeNanos());
             if(preparing!=null){prepareTick();return;}
             if(show==null) return;
             if(holdUntil!=0){
@@ -100,7 +100,7 @@ final class ServerStudio {
     private static Set<UUID> gateViewers(){
         var viewers=new HashSet<>(recipients());
         if(liveMedia!=null)viewers.retainAll(liveMedia.ready);
-        if(cast.group() && !cast.everyone())viewers.remove(director.getUUID());
+        if(cast.group() && !cast.everyone() && cast.assignments().size()>1)viewers.remove(director.getUUID());
         else if(show.timeline()==null && viewers.size()>1)viewers.remove(director.getUUID());
         return viewers;
     }
@@ -184,6 +184,7 @@ final class ServerStudio {
                 StudioTerrain.prepare(p,scene.camera(),scene.length(),pending.position,pending.participants.size());
         }
 
+        pending.report(now(),false);
         if(pending.warm){
             int ready=pending.ready.size();
             int progress=Objects.hash(ready,pending.materials());
@@ -199,14 +200,19 @@ final class ServerStudio {
                 ServerFeatures.send(pending.author,pending.reply.deepCopy());
             }
             if(ready==pending.participants.size()){
+                if(pending.holding(now()))return;
+                pending.closeNotices();
+                if(ServerIntegration.supports(pending.author,"studio-models")){
+                    pending.reply.addProperty("error",true);pending.reply.addProperty("reason","timeout");
+                    ServerFeatures.send(pending.author,pending.reply);
+                }
                 for(var p:pending.participants.values())StudioTerrain.keepWarm(p);
                 preparing=null;
             }
             return;
         }
-        if(pending.timeline==null?pending.ready.size()!=pending.participants.size():!pending.ready.contains(pending.author.getUUID()))return;
-        // The director starts a sequence. Viewers join at the current timestamp.
-        // Legacy shows retain their original recipient barrier. Never replay actions for late arrivals.
+        if(!pending.ready.containsAll(pending.participants.keySet()))return;
+        // The initial cast must be ready before arming commands. Later joins use the current timestamp.
         show=pending.timeline==null?new StudioRun(pending.project,pending.index,pending.position,now()):
             new StudioRun(pending.timeline,pending.position,now());
         actions=pending.actions;
@@ -244,7 +250,8 @@ final class ServerStudio {
             }
             return new StudioCast(author,assignments,options,excluded);
         }
-        return new StudioCast(author,assignments,options);
+        boolean directed=q.has("sequence") && q.has("cast") && assignments.containsKey(author);
+        return new StudioCast(author,assignments,options,null,directed);
     }
     private static void reset() {
         if(show==null) { clear(); return; }
@@ -285,6 +292,7 @@ final class ServerStudio {
             .filter(p->!cinema || ServerIntegration.supports(p,"studio-live-v2"))
             .filter(p->!aurora || ServerIntegration.supports(p,"studio-sky"))
             .filter(p->liveMedia==null || (show.done() || holdUntil!=0 ? liveMedia.ready.contains(p.getUUID()) && liveMedia.participants.get(p.getUUID())==p : liveMedia.watching(p,state,now()))).toList();
+        if(liveMedia!=null && !show.done())liveMedia.report(now(),true);
         for(var p:connected) {
             var frame=packet.deepCopy();
             boolean full=!sent.contains(p) || state.scene().actorTarget()!=null;
@@ -294,6 +302,7 @@ final class ServerStudio {
             }else frame.addProperty("sameScene",true);
             frame.addProperty("director",p==director);
             if(p==director)stage(frame,state);
+            if(liveMedia!=null && ServerIntegration.supports(p,"studio-models"))frame.addProperty("syncTicket",liveMedia.ticket.toString());
             if(liveMedia!=null && cameras){
                 if(!cast.controlsBody(p.getUUID()))frame.addProperty("cameraTicket",liveMedia.ticket.toString());
                 if(p==director){
@@ -331,10 +340,14 @@ final class ServerStudio {
                 var roles=cast.assignments().getOrDefault(p.getUUID(),Set.of(StudioCast.Role.PARTICIPANT));
                 if(restricted==null)restricted=show.timeline()==null?Map.of():show.timeline().restrictedClips();
                 var visible=frame.getAsJsonObject("state").getAsJsonObject("scene").getAsJsonArray("cues");
+                // Only the project owner's private walk can inspect every layer, as in the editor.
+                boolean inspect=show.timeline()!=null && !cast.group() && p==director && cast.controlsBody(p.getUUID());
                 for(int i=cues.size()-1;i>=0;i--){
-                    var effect=cues.get(i).effect();
-                    var group=restricted.get(cues.get(i).id());
-                    if(!cast.includes(p.getUUID(),cues.get(i)) || cues.get(i).command()!=null || effect!=null && !effect.visibleTo(roles)
+                    var cue=cues.get(i);
+                    if(cue.command()!=null){visible.remove(i);continue;}
+                    if(inspect)continue;
+                    var group=restricted.get(cue.id());
+                    if(!cast.includes(p.getUUID(),cue) || cue.effect()!=null && !cue.effect().visibleTo(roles)
                         || group!=null && !group.contains(p.getUUID()))visible.remove(i);
                 }
             }
@@ -360,6 +373,7 @@ final class ServerStudio {
             if(preparing!=null && preparing.warm && preparing.author==p &&
                 Json.str(q,"request").equals(Json.str(preparing.reply,"request"))){
                 if(q.has("launch")){
+                    preparing.closeNotices();
                     for(var viewer:preparing.participants.values())StudioTerrain.keepWarm(viewer);
                     preparing=null;
                 }else clear();
@@ -583,7 +597,7 @@ final class ServerStudio {
                             if(q.has("live"))reply.addProperty("reason",StudioActions.consoleAllowed(p)?"commandInvalid":"consoleRequired");
                             var pending=new StudioPreparation(p,loaded,audience,q,reply,now(),media);
                             pending.timeline=document;pending.warm=warm;
-                            if(sequence && pending.participants.values().stream().filter(player->player==p || warm).anyMatch(player->!ServerIntegration.supports(player,"studio-sequence")
+                            if(sequence && pending.participants.values().stream().anyMatch(player->!ServerIntegration.supports(player,"studio-sequence")
                                 || !ServerIntegration.supports(player,"studio-layers") || !ServerIntegration.supports(player,"studio-motion"))){
                                 reply.addProperty("reason","mediaUnsupported");throw new IllegalStateException();
                             }

@@ -3,7 +3,10 @@ package dev.abros.rivet.core;
 import java.util.*;
 
 /** Roles are specific to a run. Being cast never grants a server permission. */
-public record StudioCast(UUID director, Map<UUID,Set<Role>> assignments,Map<UUID,Set<Option>> options,Set<UUID> exceptions) {
+public record StudioCast(UUID director, Map<UUID,Set<Role>> assignments,Map<UUID,Set<Option>> options,Set<UUID> exceptions,boolean group) {
+    public StudioCast(UUID director,Map<UUID,Set<Role>> assignments,Map<UUID,Set<Option>> options,Set<UUID> exceptions){
+        this(director,assignments,options,exceptions,false);
+    }
     public StudioCast(UUID director,Map<UUID,Set<Role>> assignments,Map<UUID,Set<Option>> options){
         this(director,assignments,options,null);
     }
@@ -37,6 +40,8 @@ public record StudioCast(UUID director, Map<UUID,Set<Role>> assignments,Map<UUID
 
         assignments=Map.copyOf(copy);
         boolean open=exceptions!=null;
+        // A directed performance can have a single participant. Never downgrade a multi-user cast.
+        group=group || open || assignments.size()>1;
         var settings=new HashMap<UUID,Set<Option>>();
         options.forEach((id,flags)->{
             if(!copy.containsKey(id) && !open)throw new IllegalArgumentException("Unknown viewer");
@@ -48,7 +53,6 @@ public record StudioCast(UUID director, Map<UUID,Set<Role>> assignments,Map<UUID
         var actors=assignments.entrySet().stream().filter(entry->entry.getValue().contains(Role.MONSTER)).toList();
         return actors.size()==1?Optional.of(actors.getFirst().getKey()):Optional.empty();
     }
-    public boolean group() {return everyone() || assignments.size()>1;}
     public boolean controlsBody(UUID id) {
         var roles=assignments.get(id);
         return options.getOrDefault(id,Set.of()).contains(Option.FREE) || roles!=null && (roles.contains(Role.MONSTER) || roles.contains(Role.OPERATOR));

@@ -21,7 +21,7 @@ class StudioMediaQuotaTest {
         assertEquals(expected,result);
     }
     @Test void serverPolicyAppliesToTheWholeManifest()throws Exception{
-        template=ServerSettings.template();
+        template=ServerSettings.template()+"\nmaxProjectMediaMiB = 50\nmaxProjectFiles = 64\nmaxProjectPixels = 8388608\nmaxFileMiB = 10\n";
         check(5,"","","");
         check(6,"","","largeMedia");
         check(6,"maxProjectMediaMiB = 50","maxProjectMediaMiB = 60","");

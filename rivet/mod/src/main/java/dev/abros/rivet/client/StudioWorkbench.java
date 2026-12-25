@@ -365,13 +365,13 @@ final class StudioWorkbench extends Screen implements RivetUiScreen {
         while(names.contains(tr("lane")+" "+n))n++;
         return new Track(tr("lane")+" "+n,false,false,List.of());
     }
-    private boolean warming;
+    private boolean warming,preflightReady;
     private Set<UUID> warmed=Set.of();
     private String progress="";
     private List<StudioPackage.Entry> packages=List.of();
     private void load(StudioSequence value){
         rememberAudience();
-        warming=false;progress="";
+        warming=preflightReady=false;progress="";
         restored=null;doc=value;output=doc.playback().scenes().getFirst();dirty=false;localCopy=null;
         solo=-1;previewViewer=null;multi.clear();undo.clear();redo.clear();clipboard=null;excluded.clear();picked.clear();views.clear();specific=true;
         var last=audiences.get(value.id());
@@ -405,7 +405,7 @@ final class StudioWorkbench extends Screen implements RivetUiScreen {
             if(moved>=0)solo=moved;
             else if(value.tracks().size()!=doc.tracks().size())solo=-1;
         }
-        warming=false;progress="";
+        warming=preflightReady=false;progress="";
         doc=value.version(doc.revision());output=doc.playback().scenes().getFirst();
         if(pending.isEmpty())leaveAfterSave=null;
         dirty=true;due=ClientStudio.now()+1100;status="unsaved";clock=-1;pausedAt=-1;
@@ -474,7 +474,7 @@ final class StudioWorkbench extends Screen implements RivetUiScreen {
             }));
         }catch(java.util.concurrent.RejectedExecutionException busy){reading=false;status="error";}
     }
-    private int imagePixels=2097152,mediaKiB=-1,projectMiB=1,projectFiles=8,projectPixels=4194304;
+    private int modelKiB,imagePixels=2097152,mediaKiB=-1,projectMiB=1,projectFiles=8,projectPixels=4194304;
     private String retryHash;
     private Object usageScene;
     private String usage="",usageHint="";
@@ -513,7 +513,7 @@ final class StudioWorkbench extends Screen implements RivetUiScreen {
             status=mediaKiB==0?"mediaOff":"mediaUnsupported";return;
         }
         var player=minecraft.player;
-        int limit=mediaKiB,pixels=imagePixels;
+        int limit=path.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".glb")?modelKiB:mediaKiB,pixels=imagePixels;
         reading=true;status="preparing";
         java.util.concurrent.CompletableFuture.supplyAsync(()->{
             try{return StudioImport.read(path,limit,pixels);}
@@ -689,17 +689,22 @@ final class StudioWorkbench extends Screen implements RivetUiScreen {
         if(op.equals("apply") || op.equals("play") || warm){
             q.addProperty("revision",doc.revision());q.addProperty("index",0);q.addProperty("position",0);
             if(op.equals("play") && !ServerMenuClient.supports("studio-motion")){status="mediaUnsupported";return;}
-            if(warm || op.equals("play") && file!=null){
+            walkingPreview=op.equals("play") && "walk".equals(file);
+            if(walkingPreview){
+                // Private viewing keeps the author's body free, independently of saved cast roles.
+                q.addProperty("position",head>=doc.length()?0:head);
+                q.add("views",Json.GSON.toJsonTree(Map.of(minecraft.player.getUUID(),Set.of(StudioCast.Option.FREE))));
+            }else if(warm || op.equals("play") && file!=null){
                 var cast=new LinkedHashMap<UUID,Set<StudioCast.Role>>();
                 boolean open=!specific && ServerMenuClient.supports("studio-rfx");
-                var current=online().keySet();current.removeIf(id->!inAudience(id));
+                var current=audienceNow();
                 if(open)q.add("exceptions",Json.GSON.toJsonTree(excluded));
                 else{
                     for(var id:specific?picked:current)cast.put(id,Set.of(StudioCast.Role.PARTICIPANT));
-                    if(cast.isEmpty()){status="invalid";return;}
+                    cast.put(minecraft.player.getUUID(),Set.of(StudioCast.Role.PARTICIPANT));
                     q.add("cast",Json.GSON.toJsonTree(cast));
                 }
-                warming=warm;progress="";
+                warming=warm;preflightReady=false;if(warm)StudioReport.clear();progress="";
                 if(warm)warmed=Set.copyOf(current);
                 var options=new HashMap<>(views);
                 options.keySet().removeIf(id->!inAudience(id));
@@ -710,6 +715,7 @@ final class StudioWorkbench extends Screen implements RivetUiScreen {
         pending=UUID.randomUUID().toString();operation=op;deadline=ClientStudio.now()+StudioTextures.timeout();
         q.addProperty("request",pending);status=op.equals("save")?"saving":"preparing";
         ServerMenuClient.request(q);
+        if(warm && tab.equals("cast"))rebuildWidgets();
     }
     private void flush(Runnable then){
         if(!pending.isEmpty()){if(operation.equals("save"))saved=then;else status="preparing";return;}
@@ -739,14 +745,15 @@ final class StudioWorkbench extends Screen implements RivetUiScreen {
             int total=packet.get("total").getAsInt();
             progress=tr("readyCount")+" "+(total-names.length)+" / "+total+(names.length==0?"":" · "+String.join(", ",names));
             if(packet.has("materials"))progress+=" · "+tr("camMedia")+" "+packet.get("materials").getAsInt()+"/"+total;
-            if(!packet.get("progress").getAsBoolean()){pending="";status="";}
+            preflightReady=!packet.get("progress").getAsBoolean();
+            if(preflightReady){if(!ServerMenuClient.supports("studio-models"))pending="";status="";}
             if(tab.equals("cast"))rebuildWidgets();
             return true;
         }
         pending="";status="";
         if(packet.has("error")){
             if(operation.equals("prepare") || operation.equals("play")){
-                warming=false;progress=Json.opt(packet,"participant","");
+                warming=preflightReady=false;progress=Json.opt(packet,"participant","");
                 if(tab.equals("cast"))rebuildWidgets();
             }
             status=packet.has("conflict") && packet.get("conflict").getAsBoolean()?"conflict":Json.opt(packet,"reason",operation.equals("apply")?"applyFailed":"error");
@@ -817,7 +824,7 @@ final class StudioWorkbench extends Screen implements RivetUiScreen {
                         pending="";
                         if(!ok){sampling=false;sampleTicket="";dropLane=-1;status="mediaInvalid";return;}
                         if(!inserting){rebuildWidgets();return;}
-                        if(asset.program()){
+                        if(asset.program() || asset.model()){
                             guard(()->addFx(new StudioEffect(StudioEffect.Type.PACKAGE,70,null,null,null,null,new StudioBinding(asset))));
                             return;
                         }
@@ -840,7 +847,7 @@ final class StudioWorkbench extends Screen implements RivetUiScreen {
                 case "play","apply" -> {
                     tab="";drawer=false;scroll=0;
                     if(operation.equals("play") && minecraft.screen==this && ClientStudio.active()!=null && ClientStudio.director)
-                        minecraft.setScreen(new HudInteractionScreen(false,null));
+                        minecraft.setScreen(walkingPreview?null:new HudInteractionScreen(false,null));
                 }
             }
         }catch(RuntimeException invalid){bad();if(operation.equals("save"))saveFailed();}
@@ -855,7 +862,7 @@ final class StudioWorkbench extends Screen implements RivetUiScreen {
             deadline=Math.max(deadline,StudioTextures.activity+StudioTextures.timeout());
         if(!pending.isEmpty() && now>deadline){
             dropLane=-1;
-            sampling=false;sampleTicket="";uploading=null;status="timeout";saved=null;preload=null;pending="";warming=false;progress="";rebuildWidgets();
+            sampling=false;sampleTicket="";uploading=null;status="timeout";saved=null;preload=null;pending="";warming=preflightReady=false;progress="";rebuildWidgets();
             if(operation.equals("save"))saveFailed();
         }
         if((sample!=null || !dirty) && pending.isEmpty() && !live && ServerMenuClient.may("rivet.studio.assets")){
@@ -875,9 +882,9 @@ final class StudioWorkbench extends Screen implements RivetUiScreen {
                 }
             }
         }
-        if(warming && !dirty && pending.isEmpty() && tab.equals("cast") && !live){
-            var current=online().keySet();current.removeIf(id->!inAudience(id));
-            if(!current.equals(warmed) && (!specific || !picked.isEmpty()))request("prepare",null);
+        if(warming && !dirty && tab.equals("cast") && !live){
+            var current=audienceNow();
+            if(!current.equals(warmed)){cancelWarm(false);status="castChanged";rebuildWidgets();}
         }
         if(dirty && now>=due && pending.isEmpty())request("save",null);
         var run=ClientStudio.active();
@@ -1202,6 +1209,7 @@ final class StudioWorkbench extends Screen implements RivetUiScreen {
     private void tab(String id){
         tab=id;scroll=0;drawer=false;clock=-1;pausedAt=-1;
         if(id.equals("folder")){folderDraft="";childFolder=!browser.selected.isEmpty();}
+        if(id.equals("cast") && warming)cancelWarm(false);
         if(id.equals("cast")){editingViewer=null;expanded=specific;rosterQuery="";if(specific)roster(false);}
         if(id.equals("list"))request(id,null);
         rebuildWidgets();
@@ -1292,6 +1300,7 @@ final class StudioWorkbench extends Screen implements RivetUiScreen {
         if(packet.has("mediaKiB")){
             imagePixels=packet.has("maxImagePixels")?packet.get("maxImagePixels").getAsInt():2097152;
             mediaKiB=packet.get("mediaKiB").getAsInt();
+            modelKiB=packet.has("modelFileMiB")?packet.get("modelFileMiB").getAsInt()*1024:0;
             StudioTextures.policy(packet);
             if(packet.has("maxProjectMediaMiB")){
                 projectMiB=packet.get("maxProjectMediaMiB").getAsInt();
@@ -1357,7 +1366,7 @@ final class StudioWorkbench extends Screen implements RivetUiScreen {
             browser.add("audioBin",new StudioBrowser.Item("chime",tr("chime"),UiIcons.PLAY,()->request("image",StudioAsset.CHIME)));
         for(String file:mediaNames){
             boolean audio=file.endsWith(".wav");
-            browser.add(audio?"audioBin":"imagesBin",new StudioBrowser.Item("media/"+file,file,UiIcons.CHEST,()->request("image",file)));
+            browser.add(file.endsWith(".glb")?"modelsBin":audio?"audioBin":"imagesBin",new StudioBrowser.Item("media/"+file,file,UiIcons.CHEST,()->request("image",file)));
         }
         var counts=new HashMap<String,Integer>();
         for(String f:materialNames)counts.merge(materialLabels.getOrDefault(f,f),1,Integer::sum);
@@ -1529,7 +1538,15 @@ final class StudioWorkbench extends Screen implements RivetUiScreen {
             change(doc.organize(new Organization(org.groups(),folders)));return;
         }
     }
-    private boolean specific=true,expanded;
+    private boolean specific=true,expanded,walkingPreview;
+    // The directory and saved picks contain other people. The host always receives the show.
+    private Set<UUID> audienceNow(){
+        var ids=new HashSet<>(online().keySet());
+        ids.removeIf(id->!inAudience(id));
+        ids.add(minecraft.player.getUUID());
+        return ids;
+    }
+    private int selectedCount(){return picked.size()+1;}
     private record Audience(Set<UUID> members,Map<UUID,Set<StudioCast.Option>> options){}
     private final Map<UUID,Audience> audiences=new HashMap<>();
     private void rememberAudience(){
@@ -1559,18 +1576,21 @@ final class StudioWorkbench extends Screen implements RivetUiScreen {
             q.addProperty("request",pending);ServerMenuClient.request(q);
             pending="";status="";
         }
-        warming=false;progress="";
+        warming=preflightReady=false;progress="";
+    }
+    private boolean canLaunch(){
+        return !ServerMenuClient.supports("studio-models") || warming && preflightReady && warmed.equals(audienceNow());
     }
     private void reviewShow(boolean commands){
+        if(!canLaunch())return;
         if(commands && ServerMenuClient.supports("studio-live-v2") && !ServerMenuClient.may("rivet.studio.console")){
             status="consoleRequired";return;
         }
-        var current=online().keySet();
-        current.removeIf(id->!inAudience(id));
+        var current=audienceNow();
         boolean open=!specific && ServerMenuClient.supports("studio-rfx");
         var snapshot=doc;
         String summary=doc.name()+" · "+StudioDesk.time(doc.length())+"\n"+tr("castTotal")+" "+current.size()
-            +(open?" · "+tr("castLater"):"")+(specific && current.size()<picked.size()?"\n"+tr("castOffline")+" "+(picked.size()-current.size()):"")
+            +(open?" · "+tr("castLater"):"")+(specific && current.size()<selectedCount()?"\n"+tr("castOffline")+" "+(selectedCount()-current.size()):"")
             +"\n"+(commands?tr("castCommands")+" "+output.cues().stream().filter(c->c.command()!=null).count():tr("castSafe"))
             +(doc.camera()==null?"":" · "+tr("camera"))+(doc.playback().hasSound()?" · "+tr("sound"):"");
         String warning=routeWarning();
@@ -1585,10 +1605,9 @@ final class StudioWorkbench extends Screen implements RivetUiScreen {
         minecraft.setScreen(new UiConfirmDialog(ok->{
             minecraft.setScreen(this);
             if(!ok || !snapshot.version(doc.revision()).equals(doc) || ClientStudio.active()!=null)return;
-            var checked=online().keySet();
-            checked.removeIf(id->!inAudience(id));
-            if(!checked.equals(current)){status="castChanged";return;}
-            cancelWarm(true);
+            var checked=audienceNow();
+            if(!checked.equals(current) || !canLaunch()){status="castChanged";return;}
+            cancelWarm(true);rebuildWidgets();
             rememberAudience();
             var id=doc.id();
             var savedMembers=specific?Set.copyOf(picked):Set.<UUID>of();
@@ -1627,6 +1646,7 @@ final class StudioWorkbench extends Screen implements RivetUiScreen {
         return flags.contains(StudioCast.Option.CLEAR_SCREEN)?"customView":"roleViewer";
     }
     private void setView(UUID id,Set<StudioCast.Option> flags){
+        if(warming)cancelWarm(false);
         if(flags.isEmpty())views.remove(id);else views.put(id,Set.copyOf(flags));
         rebuildWidgets();
     }
@@ -1748,7 +1768,7 @@ final class StudioWorkbench extends Screen implements RivetUiScreen {
         var key=keys.stream().filter(k->k.ms()==ms).findFirst().orElse(null);
         double value=binding.value(p,ms);
         boolean color=p.type().equals("color"),toggle=p.type().equals("bool");
-        Function<StudioPackage.Parameter,String> caption=param->fx.type().screenOnly()?tr("optics."+param.id()):param.label();
+        Function<StudioPackage.Parameter,String> caption=param->fx.model()?tr("model."+param.id()):fx.type().screenOnly()?tr("optics."+param.id()):param.label();
         var pick=button(x,y,w-23,caption.apply(p),()->choices(x,y+21,def.parameters().stream().map(caption).toList(),
             i->{paramIndex=i;rebuildWidgets();}));
         UiActions.leading(UiActions.style(pick,UiActions.Tone.NORMAL,UiIcons.DOWN));
@@ -1771,7 +1791,16 @@ final class StudioWorkbench extends Screen implements RivetUiScreen {
             }else values.put(p.id(),next);
             updateEffect(fx.bind(new StudioBinding(binding.file(),values,list)));
         };
-        if(toggle)button(x,y+22,w-24,tr(value==0?"switchOff":"switchOn"),()->apply.accept(false,curve));
+        if(fx.model() && p.id().equals("animation")){
+            removeWidget(input);
+            var model=StudioMeshes.model(binding.file());
+            if(model!=null){
+                var names=new ArrayList<String>();
+                for(var animation:model.animations)names.add((names.size()+1)+" · "+animation.name());
+                button(x,y+22,w-24,names.get(Math.clamp(Math.round(value)-1,0,names.size()-1)),()->
+                    choices(x,y+44,names,i->{input.setValue(Integer.toString(i+1));apply.accept(false,StudioMotion.Curve.of(StudioMotion.Ease.STEP));}));
+            }
+        }else if(toggle)button(x,y+22,w-24,tr(value==0?"switchOff":"switchOn"),()->apply.accept(false,curve));
         else{
             motionInput=input;motionApply=()->apply.accept(false,curve);
             tool(x+w-46,y+22,"acceptEdit",UiIcons.CHECK,motionApply);
@@ -1789,7 +1818,7 @@ final class StudioWorkbench extends Screen implements RivetUiScreen {
         if(color){
             label(tr("color")+" · RRGGBB",x,y+50,w-28);
             labels.add(g->UiKit.control(g,x+w-26,y+48,24,12,UiPalette.color(0xff000000|(int)value)));
-        }else if(!toggle){
+        }else if(!toggle && !p.id().equals("animation")){
             var limits=Component.literal(caption.apply(p)+" · "+decimal(p.min())+" – "+decimal(p.max()));
             var slider=addRenderableWidget(UiFields.slider(x,y+44,w,limits,(value-p.min())/(p.max()-p.min()),
                 v->input.setValue(decimal(p.min()+v*(p.max()-p.min()))),()->guard(()->apply.accept(false,curve))));
@@ -1866,15 +1895,14 @@ final class StudioWorkbench extends Screen implements RivetUiScreen {
                 viewerPanel(x,y,w,bottom,users.get(editingViewer));return;
             }
             boolean open=!specific && ServerMenuClient.supports("studio-rfx");
-            int n=specific?picked.size():(int)users.keySet().stream().filter(this::inAudience).count();
-            boolean eligible=open || n>0;
+            int n=specific?selectedCount():audienceNow().size();
             int half=(w-4)/2;
             var all=button(x,y,half,tr("fxAll"),()->{rememberAudience();specific=false;tab("cast");});
             var chosen=button(x+half+4,y,half,tr("specific"),()->{specific=true;tab("cast");});
             primary(specific?chosen:all);
             if(users.isEmpty() && !ServerMenuClient.supports("studio-rfx")){
                 label(tr("soloHint"),x,y+36,w);
-                primary(button(x,bottom,w,tr("privateHint"),()->{closePanel();flush(()->request("play",null));}));
+                primary(button(x,bottom,w,tr("onlyMe"),()->{closePanel();walk();}));
                 return;
             }
             if(ServerMenuClient.supports("studio-rfx")){
@@ -1882,21 +1910,24 @@ final class StudioWorkbench extends Screen implements RivetUiScreen {
                     if(warming){cancelWarm(false);rebuildWidgets();}
                     else flush(()->request("prepare",null));
                 });
-                prep.active=warming || eligible && pending.isEmpty();
-                label(progress,x+half+4,y+30,w-half-4);
+                prep.active=warming || pending.isEmpty() || operation.equals("save");
+                label(progress,x+half+4,y+30,w-half-26);
+                if(warming)tool(x+w-20,y+24,"viewers",UiIcons.EYE,()->StudioReport.viewers(this));
                 String tip=progress+(progress.isEmpty()?"":"\n")+routeWarning();
                 if(!tip.isBlank())prep.setTooltip(Tooltip.create(Component.literal(tip)));
                 y+=24;
             }
             boolean commands=doc.playback().hasCommands() && ServerMenuClient.may("rivet.studio.execute");
             var launch=button(x,bottom,commands?(w-4)/2:w,tr(commands?"rehearse":"startShow"),()->reviewShow(false));
-            primary(launch);launch.active=eligible;
-            launch.setTooltip(Tooltip.create(Client.tr("studio.castSafe")));
+            primary(launch);
+            launch.active=canLaunch();
+            launch.setTooltip(Tooltip.create(Client.tr(launch.active?"studio.castSafe":"studio.hostWaiting")));
             if(commands){
                 var live=button(x+(w+4)/2,bottom,(w-4)/2,tr("goLive"),()->reviewShow(true));
                 boolean allowed=!ServerMenuClient.supports("studio-live-v2") || ServerMenuClient.may("rivet.studio.console");
                 live.active=launch.active && allowed;
-                if(!allowed)live.setTooltip(Tooltip.create(Client.tr("studio.consoleRequired")));
+                if(!launch.active)live.setTooltip(Tooltip.create(Client.tr("studio.hostWaiting")));
+                else if(!allowed)live.setTooltip(Tooltip.create(Client.tr("studio.consoleRequired")));
             }
             label(open?tr("openAudience"):tr("selectedCount")+" "+n,x,bottom-17,w-76);
             if(!specific){
@@ -1951,9 +1982,11 @@ final class StudioWorkbench extends Screen implements RivetUiScreen {
                 });
                 options.active=on;
                 if(author){
-                    button(x,y+26+j*23,w-104,entry.getValue()+" · "+tr(viewRole(id)),()->{
+                    var host=button(x,y+26+j*23,w-104,entry.getValue()+" · "+tr(viewRole(id)),()->{
                         editingViewer=id;rebuildWidgets();
                     });
+                    UiActions.leading(UiActions.quiet(host,true));
+                    UiActions.style(host,UiActions.Tone.NORMAL,UiIcons.CHECK);
                     continue;
                 }
             }
@@ -2689,7 +2722,7 @@ final class StudioWorkbench extends Screen implements RivetUiScreen {
         button(x+half+4,row,half,tr("delete"),()->replace(null)).active=!locked;
         if(effect!=null){
             boolean world=effect.anchor()!=null;
-            if(!effect.type().screenOnly())button(x,row+24,w,tr(world?"toScreen":"toWorld"),()->updateEffect(world?
+            if(!effect.model() && !effect.type().screenOnly())button(x,row+24,w,tr(world?"toScreen":"toWorld"),()->updateEffect(world?
                 new StudioEffect(effect.type(),effect.size(),null,effect.audience(),null,effect.shape(),effect.binding()):placed(effect)))
                 .setTooltip(Tooltip.create(Client.tr("studio.placeHint")));
         }
@@ -2760,9 +2793,13 @@ final class StudioWorkbench extends Screen implements RivetUiScreen {
         });
         UiActions.quiet(projectsButton,false);
         int action=width-(narrow?196:252);
+        if(action>=114)tool(action-23,5,"diagnostics",UiIcons.TARGET,()->minecraft.setScreen(new StudioReport(this,output,head)));
         if(narrow)addRenderableWidget(UiActions.tool(Client.tr("studio.save"),UiIcons.SAVE,action,5,()->flush(()->{})));
         else button(action,5,76,tr("save"),()->flush(()->{}));
-        var preview=button(width-172,5,82,tr(live?"publishEdit":"onlyMe"),()->flush(()->request(live?"apply":"play",null)));
+        var preview=button(width-172,5,82,tr(live?"publishEdit":"onlyMe"),()->{
+            if(live)flush(()->request("apply",null));
+            else walk();
+        });
         String restriction=live?applyReason():"";
         preview.active=live?restriction.isEmpty():ClientStudio.canPreview();
         preview.setTooltip(Tooltip.create(Client.tr(live?(restriction.isEmpty()?"studio.updateHint":"studio."+restriction):preview.active?"studio.privateHint":"studio.previewDenied")));
@@ -3698,6 +3735,10 @@ final class StudioWorkbench extends Screen implements RivetUiScreen {
     }
     StudioPath.Shot flightKey(){return tab.equals("camKey")?cameraKey:null;}
     void flightError(String reason){status=reason;}
+    private void walk(){
+        clock=-1;pausedAt=-1;
+        flush(()->request("play","walk"));
+    }
     void previewFlight(){flush(()->request("play",null));}
     private void exitToMenu(){
         clock=-1;pausedAt=-1;

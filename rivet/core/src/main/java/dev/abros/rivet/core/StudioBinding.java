@@ -17,7 +17,7 @@ public record StudioBinding(StudioAsset file,Map<String,Double> values,List<Key>
         values=Map.copyOf(values);
         // Keep equal-time properties together. Rendering and seeking need only one forward pass.
         keys=keys.size()<2?List.copyOf(keys):keys.stream().sorted(Comparator.comparingInt(Key::ms)).toList();
-        if(file!=null && !file.program() || values.size()>12)throw new IllegalArgumentException();
+        if(file!=null && !file.program() && !file.model() || values.size()>12)throw new IllegalArgumentException();
         values.forEach(StudioBinding::check);
         var seen=new HashSet<String>();
         for(var k:keys)if(!seen.add(k.id+":"+k.ms))throw new IllegalArgumentException();

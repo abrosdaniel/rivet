@@ -116,7 +116,9 @@ final class StudioSkyShader {
         if(fx.shape()!=null)return null;
         return fx.type()==StudioEffect.Type.PACKAGE?external.get(fx.binding().file()):defaults.get(fx.type());
     }
+    static final Map<StudioAsset,StudioPackage.Definition> models=new HashMap<>();
     static StudioPackage.Definition definition(StudioEffect fx){
+        if(fx!=null && fx.model())return models.get(fx.binding().file());
         if(fx!=null && fx.type().screenOnly())return StudioOptics.spec(fx.type()).definition();
         var loaded=resolve(fx);
         return loaded==null?null:loaded.pack.definition();

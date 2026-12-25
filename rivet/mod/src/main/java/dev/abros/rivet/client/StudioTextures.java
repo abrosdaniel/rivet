@@ -37,6 +37,10 @@ final class StudioTextures {
     private static int cacheMiB=256,cacheFiles=512,idle=60000;
     static long activity;
     static void policy(JsonObject p){
+        if(p.has("modelDistance"))StudioMeshes.distance=Math.clamp(p.get("modelDistance").getAsInt(),1,30000000);
+        if(p.has("modelCacheMiB"))StudioMeshes.cacheMiB=Math.min(Math.clamp(p.get("modelCacheMiB").getAsInt(),0,1024),
+            (int)Math.clamp(Runtime.getRuntime().maxMemory()/(16L*1048576),32,512));
+        if(p.has("modelIdleSeconds"))StudioMeshes.idleSeconds=Math.clamp(p.get("modelIdleSeconds").getAsInt(),1,86400);
         if(!p.has("mediaIdleSeconds"))return;
         idle=Math.clamp(p.get("mediaIdleSeconds").getAsInt(),30,600)*1000;
         cacheMiB=Math.clamp(p.get("mediaCacheMiB").getAsInt(),0,512);
@@ -45,12 +49,17 @@ final class StudioTextures {
     static int timeout(){return idle+5000;}
     static int parts(){return parts;}
     static void reset(){
-        parts=0;queue.clear();activity=0;idle=60000;cacheMiB=256;cacheFiles=512;StudioSkyShader.reset();
+        parts=0;queue.clear();activity=0;idle=60000;cacheMiB=256;cacheFiles=512;StudioSkyShader.reset();StudioMeshes.reset();
         batches.clear();pinned=Set.of();
         textures.values().forEach(id->Minecraft.getInstance().getTextureManager().release(id));
         textures.clear();audio.clear();
     }
+    private static long nextSweep;
     static void tick(){
+        if(ClientStudio.now()>nextSweep){
+            nextSweep=ClientStudio.now()+10000;
+            if(ClientStudio.visibleWorkbench()==null && batches.isEmpty())StudioMeshes.evict(pinned,false,0);
+        }
         while(decoding<2 && !queue.isEmpty()){
             var job=queue.removeFirst();
             if(batches.get(job.ticket)!=job.batch)continue;
@@ -64,7 +73,7 @@ final class StudioTextures {
         }
         if(batches.isEmpty() && ClientStudio.active()==null)pinned=Set.of();
     }
-    static boolean ready(StudioAsset image){return image.program()?StudioSkyShader.ready(image):image.audio()?audio.containsKey(image):textures.containsKey(image);}
+    static boolean ready(StudioAsset image){return image.model()?StudioMeshes.ready(image):image.program()?StudioSkyShader.ready(image):image.audio()?audio.containsKey(image):textures.containsKey(image);}
     static Set<String> expect(String ticket,List<StudioAsset> manifest,boolean live,Consumer<Boolean> complete){
         var missing=new HashMap<String,Part>();
         long total=0,pixels=0;
@@ -157,7 +166,8 @@ final class StudioTextures {
         var mc=Minecraft.getInstance();
         CompletableFuture.supplyAsync(()->{
             try{
-                Object decoded=part.image.program()?StudioPackage.decode(part.image,part.bytes):part.image.audio()?StudioPcm.decode(part.image,part.bytes):part.image.decode(part.bytes);
+                if(part.image.model() && !Hashes.sha256(part.bytes).equals(hash))throw new java.io.IOException("Invalid GLB hash");
+                Object decoded=part.image.model()?StudioModel.decode(part.bytes,StudioModel.HARD):part.image.program()?StudioPackage.decode(part.image,part.bytes):part.image.audio()?StudioPcm.decode(part.image,part.bytes):part.image.decode(part.bytes);
                 if(cache!=null)cache.save(part.image,part.bytes);
                 return decoded;
             }
@@ -168,7 +178,8 @@ final class StudioTextures {
             if(batches.get(ticket)!=batch)return;
             try{
                 if(failure!=null)throw new IllegalArgumentException();
-                if(pixels instanceof StudioPackage pack)StudioSkyShader.install(pack,pinned);
+                if(pixels instanceof StudioModel model)StudioMeshes.install(part.image,model,pinned);
+                else if(pixels instanceof StudioPackage pack)StudioSkyShader.install(pack,pinned);
                 else if(pixels instanceof StudioPcm pcm){
                     long bytes=part.image.size();
                     for(var asset:audio.keySet())bytes+=asset.size();

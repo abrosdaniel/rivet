@@ -67,4 +67,12 @@ class UpdateMetadataCacheTest {
   var stale=new AtomicBoolean();assertEquals("[]",new String(new UpdateMetadataCache(root,now::get).read(source,url,1024,false,()->stale.set(true))));assertTrue(stale.get());
   now.addAndGet(UpdateMetadataCache.FRESH);stale.set(false);cache.read(source,url,1024,false,()->stale.set(true));assertTrue(stale.get());
  }
+
+ @Test void cachedBytesAreNotSharedWithReaders()throws Exception{
+  var source=new Source();var cache=new UpdateMetadataCache(root,()->1000L);
+  cache.read(source,url,1024);
+  cache.read(source,url,1024)[0]='!';
+  assertArrayEquals(new byte[]{'[',']'},cache.read(source,url,1024));
+  assertEquals(1,source.calls.get());
+ }
 }

@@ -50,7 +50,7 @@ public final class ServerIntegration {
         event.register(new ICustomConfigurationTask(){
             public ConfigurationTask.Type type(){return TYPE;}
             public void run(Consumer<CustomPacketPayload> sender){
-                NONCES.put(listener,pending);JsonObject hello=new JsonObject();hello.addProperty("coreVersion",dev.abros.rivet.Rivet.VERSION);hello.add("protocols",WireProtocols.current());hello.add("features",ConnectionCompatibility.features());hello.addProperty("protocolVersion",WireProtocols.version("pack"));hello.addProperty("nonce",pending.nonce());hello.addProperty("requiredHash",current);sender.accept(new Protocol.Hello(Json.GSON.toJson(hello)));
+                NONCES.put(listener,pending);JsonObject hello=new JsonObject();hello.addProperty("coreVersion",dev.abros.rivet.Rivet.VERSION);hello.add("protocols",WireProtocols.current());hello.add("features",ConnectionCompatibility.features());hello.addProperty("studioModels",true);hello.addProperty("protocolVersion",WireProtocols.version("pack"));hello.addProperty("nonce",pending.nonce());hello.addProperty("requiredHash",current);sender.accept(new Protocol.Hello(Json.GSON.toJson(hello)));
                 CompletableFuture.delayedExecutor(ServerDatabase.settings().number("connection.handshakeTimeout"),TimeUnit.SECONDS).execute(()->{if(server!=null)server.execute(dev.abros.rivet.core.Messages.capture(()->{if(NONCES.remove(listener,pending))listener.disconnect(Component.translatable("rivet.message.error_128401eb179e"));}));});
             }
         });
@@ -60,7 +60,7 @@ public final class ServerIntegration {
         var pending=NONCES.remove(context.listener());if(pending==null||!pending.nonce().equals(Json.opt(state,"nonce",""))){context.disconnect(Component.translatable("rivet.message.error_cb61f4d3da31"));return;}
         String compatibility=ConnectionCompatibility.failure(dev.abros.rivet.Rivet.VERSION,Json.opt(state,"coreVersion",""),state.getAsJsonObject("protocols"));
         if(!compatibility.isEmpty()){com.mojang.logging.LogUtils.getLogger().warn("Rivet: rejected incompatible client {}, server {}",Json.opt(state,"coreVersion",""),dev.abros.rivet.Rivet.VERSION);context.disconnect(Component.literal(compatibility));return;}
-        var features=ConnectionCompatibility.common(state.get("features"));
+        var features=ConnectionCompatibility.negotiated(state);
         if(AuthServer.enabled()&&!features.contains("auth")||!pending.hash().isEmpty()&&!features.contains("pack")){context.disconnect(Component.translatable("rivet.core.this_rivet_client_is_missing_features_99a89de6"));return;}
         String failure=pending.hash().isEmpty()||pending.hash().equals(Json.opt(state,"packHash",""))?"":dev.abros.rivet.core.Messages.text("rivet.core.update_modpack_files_before_connecting_to_a9c9cc24");if(!failure.isEmpty()){context.disconnect(Component.literal(failure));return;}
         if(context.listener() instanceof net.minecraft.server.network.ServerConfigurationPacketListenerImpl listener)ServerFeatures.record(listener.getOwner().getId(),state);

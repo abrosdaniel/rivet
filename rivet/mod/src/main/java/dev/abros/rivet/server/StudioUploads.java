@@ -22,7 +22,7 @@ final class StudioUploads {
 
     static void accept(ServerPlayer p,JsonObject q,JsonObject reply,BooleanSupplier allowed){
         var settings=ServerDatabase.settings();
-        int kib=settings.studioFileKiB(),files=settings.studioLibraryFiles();
+        int kib=Json.str(q,"name").endsWith(".glb")?settings.number("studio.modelFileMiB")*1024:settings.studioFileKiB(),files=settings.studioLibraryFiles();
         try{
             long now=System.nanoTime();
             active.values().removeIf(u->now>u.expires);
@@ -51,7 +51,7 @@ final class StudioUploads {
             ServerDataRuntime.workers().execute(ServerWorkQueues.Lane.WRITE,()->{
                 try{
                     if(!server.submit(allowed::getAsBoolean).get(2,java.util.concurrent.TimeUnit.SECONDS))throw new SecurityException();
-                    StudioAsset.install(root,name,u.bytes,kib,files,settings.number("studio.maxLibraryMiB")*1048576L,settings.number("studio.maxImagePixels"));
+                    StudioAsset.install(root,name,u.bytes,kib,files,settings.number("studio.maxLibraryMiB")*1048576L,settings.number("studio.maxImagePixels"),StudioImages.limits(settings));
                 }catch(Exception e){
                     reply.addProperty("error",true);
                     reply.addProperty("reason",e instanceof java.nio.file.FileAlreadyExistsException?"exists":"uploadFailed");

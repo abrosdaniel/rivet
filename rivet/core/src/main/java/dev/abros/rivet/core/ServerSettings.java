@@ -182,6 +182,8 @@ public final class ServerSettings {
         try{values=flatten(new TomlParser().parse(text));defaults=flatten(new TomlParser().parse(template()));}
         catch(Exception failure){throw invalid("ошибка TOML: проверьте кавычки, типы и повторяющиеся параметры (значения скрыты)");}
         // Preview builds used KiB. Preserve any stricter owner policy until the old keys are removed.
+        // Older files may specify these budgets. Never write tuning keys to new servers.
+        studioDefaults(defaults);
         for(String key:List.of("studio.mediaKiB","studio.mediaFiles"))if(values.containsKey(key))defaults.put(key,1);
         // Accept published configuration without reintroducing retired switches in new files.
         // The feature policy rejects these domains regardless of their preserved values.
@@ -211,6 +213,45 @@ public final class ServerSettings {
     public JsonObject preview(ServerSettings next){var result=new JsonObject();var changes=new JsonArray();for(String key:new TreeSet<>(values.keySet()))if(!Objects.equals(values.get(key),next.values.get(key))){var entry=new JsonObject();entry.addProperty("key",key);boolean live=key.startsWith("menu.")||key.startsWith("community.");entry.addProperty("live",live);if(live){entry.add("before",key.equals("menu.links")?menu().get("links"):Json.GSON.toJsonTree(values.get(key)));entry.add("after",key.equals("menu.links")?next.menu().get("links"):Json.GSON.toJsonTree(next.values.get(key)));}changes.add(entry);}result.add("changes",changes);return result;}
     public ServerSettings liveFrom(ServerSettings next){var merged=new HashMap<>(values);next.values.forEach((key,value)->{if(key.startsWith("menu.")||key.startsWith("community."))merged.put(key,value);});return new ServerSettings(merged);}
     public String text(String key){return (String)values.get(key);}
+    private static void studioDefaults(Map<String,Object> defaults){
+        defaults.put("studio.cameraDistance",4096);
+        defaults.put("studio.maxImagePixels",8388608);
+        defaults.put("studio.maxFileMiB",10);
+        defaults.put("studio.modelFileMiB",64);
+        defaults.put("studio.modelTriangles",2000000);
+        defaults.put("studio.modelTextureSide",8192);
+        defaults.put("studio.modelBones",4096);
+        defaults.put("studio.modelAnimations",4096);
+        defaults.put("studio.modelNodes",16384);
+        defaults.put("studio.modelParts",8192);
+        defaults.put("studio.modelTracks",65536);
+        defaults.put("studio.modelTextures",1024);
+        defaults.put("studio.modelVertices",2000000);
+        defaults.put("studio.modelKeys",1000000);
+        defaults.put("studio.modelDrawCalls",16384);
+        defaults.put("studio.modelCacheMiB",512);
+        defaults.put("studio.modelIdleSeconds",120);
+        defaults.put("studio.modelDistance",1024);
+        defaults.put("studio.readyHoldSeconds",120);
+        defaults.put("studio.readyWorldSeconds",15);
+        defaults.put("studio.modelTexturePixels",67108864);
+        defaults.put("studio.projectModelMiB",512);
+        defaults.put("studio.maxProjectMediaMiB",50);
+        defaults.put("studio.maxProjectFiles",64);
+        defaults.put("studio.maxProjectPixels",8388608);
+        defaults.put("studio.maxLibraryFiles",1000);
+        defaults.put("studio.maxConcurrentUploads",16);
+        defaults.put("studio.uploadBufferMiB",64);
+        defaults.put("studio.serverMediaCacheMiB",64);
+        defaults.put("studio.serverMediaCacheFiles",512);
+        defaults.put("studio.mediaBlocksPerTick",160);
+        defaults.put("studio.viewerBandwidthKiBps",8192);
+        defaults.put("studio.mediaIdleSeconds",60);
+        defaults.put("studio.mediaCacheMiB",512);
+        defaults.put("studio.mediaCacheFiles",512);
+        defaults.put("studio.cameraRadius",3);
+        defaults.put("studio.cameraPackets",8);
+    }
     public int studioFileKiB(){return Math.min(number("studio.maxFileMiB")*1024,values.containsKey("studio.mediaKiB")?number("studio.mediaKiB"):65536);}
     public int studioLibraryFiles(){return Math.min(number("studio.maxLibraryFiles"),values.containsKey("studio.mediaFiles")?number("studio.mediaFiles"):4096);}
     public boolean flag(String key){return (Boolean)values.get(key);}
@@ -225,13 +266,32 @@ public final class ServerSettings {
         if(values.containsKey("studio.mediaFiles"))range("studio.mediaFiles",1,4096);
         range("studio.storageMiB",1,32768);
         range("studio.maxImagePixels",1,16777216);
+        range("studio.modelFileMiB",1,64);
+        range("studio.modelTriangles",1,2000000);
+        range("studio.modelTextureSide",1,8192);
+        range("studio.modelBones",0,4096);
+        range("studio.modelAnimations",0,4096);
+        range("studio.readyWorldSeconds",1,3600);
+        range("studio.readyHoldSeconds",1,86400);
+        range("studio.modelNodes",1,16384);
+        range("studio.modelParts",1,8192);
+        range("studio.modelTracks",0,65536);
+        range("studio.modelTextures",0,1024);
+        range("studio.modelVertices",3,2000000);
+        range("studio.modelKeys",1,1000000);
+        range("studio.modelDrawCalls",1,16384);
+        range("studio.modelCacheMiB",0,1024);
+        range("studio.modelIdleSeconds",1,86400);
+        range("studio.modelDistance",1,30000000);
+        range("studio.modelTexturePixels",1,67108864);
+        range("studio.projectModelMiB",1,1024);
         range("studio.maxFileMiB",1,64);range("studio.maxProjectMediaMiB",1,256);
         range("studio.maxProjectFiles",1,64);range("studio.maxProjectPixels",1,16777216);
         range("studio.maxLibraryFiles",1,4096);range("studio.maxLibraryMiB",1,32768);
-        range("studio.mediaBandwidthKiBps",64,16384);range("studio.viewerBandwidthKiBps",64,16384);
+        if(number("studio.mediaBandwidthKiBps")!=0)range("studio.mediaBandwidthKiBps",64,225280);range("studio.viewerBandwidthKiBps",64,225280);
         range("studio.maxConcurrentUploads",1,16);range("studio.uploadBufferMiB",1,256);
         range("studio.serverMediaCacheMiB",0,64);range("studio.serverMediaCacheFiles",1,512);
-        range("studio.mediaBlocksPerTick",1,32);
+        range("studio.mediaBlocksPerTick",1,StudioDelivery.MAX_PER_TICK);
         range("studio.mediaIdleSeconds",30,600);range("studio.mediaCacheMiB",0,512);range("studio.mediaCacheFiles",1,2048);
         range("studio.cameraDistance",0,30000000);range("studio.cameraRadius",0,5);range("studio.cameraPackets",1,32);
         range("trade.days",1,365);range("trade.maxOutgoing",1,100);range("trade.maxPositions",16,1024);range("trade.radius",0,100000);

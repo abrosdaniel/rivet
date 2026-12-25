@@ -5,6 +5,14 @@ import java.util.*;
 public final class ConnectionCompatibility {
     private ConnectionCompatibility(){}
     public static final Set<String> FEATURES=Set.of("studio-stream","studio-upload","studio-delete","studio-text","studio-archive","studio-rfx","studio-live-v2","studio-sky","studio-motion","studio-layers","studio-cuts","studio-sequence","studio-commands","studio-actor","studio-fx","studio-audio","studio-images","studio","appearance-undo","skin-undo","skin-capes","skin-outfits","notification-state","map-integration-layers","map-publication-deltas","map-teleport-permission","map-publications","map-marker-links","group-map-pages","chat-history","map-position-pages","map-positions","map-activities","group-map","world-map","social-display","spark-diagnostics","compatibility-adapters","scheduled-announcements","notice-actions","hud","menu","auth","pack","home","players","groups","notifications","help","admin","player-statistics","admin-tools","moderation-votes","moderation-vote-duration","moderation-vote-status","skins","skin-names","skin-order","community-plus","skin-receipts","skin-profile-resolution","menu-page-deltas","player-tools","community-extensions");
+    // The original handshake accepts at most 64 items. Keep extensions outside that array.
+    public static Set<String> negotiated(JsonObject packet){
+        var features=common(packet.get("features"));
+        if(!packet.has("studioModels") || !packet.get("studioModels").getAsBoolean())return features;
+        var extended=new HashSet<>(features);
+        extended.add("studio-models");
+        return Set.copyOf(extended);
+    }
     public static JsonArray features(){var array=new JsonArray();FEATURES.stream().sorted().forEach(array::add);return array;}
     public static String branch(String version){if(!Versions.sameMajor(version,version))throw new IllegalArgumentException(dev.abros.rivet.core.Messages.text("rivet.message.error_295eba40e7fd"));return version.split("\\.")[0]+".x";}
     public static Set<String> common(JsonElement value){

@@ -19,4 +19,11 @@ class ChatHistoryReplayTest {
   assertTrue(ChatHistoryReplay.packets(List.of(new ChatHistory.Message(1,1,"\""+"x".repeat(32768)+"\""),new ChatHistory.Message(2,1,"null"),new ChatHistory.Message(3,1,"true")),rejected::add).isEmpty());
   assertEquals(List.of(1L,2L,3L),rejected);
  }
+
+ @Test void extraDataInOneRowDoesNotLeakIntoHistory(){
+  var rejected=new ArrayList<Long>();
+  var messages=List.of(new ChatHistory.Message(1,1,"\"bad\",\"extra\":1"),new ChatHistory.Message(2,1,"\"valid\""));
+  assertEquals(1,ChatHistoryReplay.packets(messages,rejected::add).size());
+  assertEquals(List.of(1L),rejected);
+ }
 }

@@ -54,8 +54,8 @@ public final class Protocol {
             try{var hello=Json.parse(payload.json());String serverVersion=Json.str(hello,"coreVersion");
                 String failure=ConnectionCompatibility.failure(serverVersion,dev.abros.rivet.Rivet.VERSION,hello.getAsJsonObject("protocols"));
                 if(!failure.isEmpty()){incompatible.accept(serverVersion);context.disconnect(net.minecraft.network.chat.Component.literal(failure));return;}
-                supportedFeatures=ConnectionCompatibility.common(hello.get("features"));
-                var state=clientState.get();state.addProperty("nonce",Json.str(hello,"nonce"));state.addProperty("protocolVersion",WireProtocols.version("pack"));state.add("protocols",WireProtocols.current());state.add("features",ConnectionCompatibility.features());context.reply(new ClientState(Json.GSON.toJson(state)));}
+                supportedFeatures=ConnectionCompatibility.negotiated(hello);
+                var state=clientState.get();state.addProperty("nonce",Json.str(hello,"nonce"));state.addProperty("protocolVersion",WireProtocols.version("pack"));state.add("protocols",WireProtocols.current());state.add("features",ConnectionCompatibility.features());state.addProperty("studioModels",true);context.reply(new ClientState(Json.GSON.toJson(state)));}
             catch(Exception e){context.disconnect(net.minecraft.network.chat.Component.literal("Invalid Rivet handshake"));}
         });
         handshake.configurationToServer(ClientState.TYPE,ClientState.CODEC,(payload,context)->{try{serverReply.accept(Json.parse(payload.json()),context);}catch(Exception e){context.disconnect(net.minecraft.network.chat.Component.literal("Invalid Rivet client state"));}});

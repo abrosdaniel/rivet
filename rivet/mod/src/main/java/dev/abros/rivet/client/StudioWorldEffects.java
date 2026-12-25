@@ -53,9 +53,12 @@ final class StudioWorldEffects {
             var offset=sample.pose();
             var center=new Vec3(point.x()+offset.x(),point.y()+offset.y(),point.z()+offset.z());
             var relative=center.subtract(camera);
-            if(relative.lengthSqr()>384*384)continue;
+            boolean model=sample.effect().model();
+            int range=model?StudioMeshes.distance:384;
+            if(relative.lengthSqr()>(double)range*range)continue;
             var pose=sample.effect().placement();
             double radius=Math.hypot(pose.width()*offset.width(),pose.height()*offset.height())*offset.scale();
+            if(model)radius*=2;
             if(!event.getFrustum().isVisible(new AABB(center,center).inflate(radius)))continue;
             visible.add(new Plane(sample,relative));
         }
@@ -71,12 +74,16 @@ final class StudioWorldEffects {
                 .rotateX((float)Math.toRadians(pose.pitch()+a.pitch()))
                 .rotateZ((float)Math.toRadians(-pose.roll()-a.angle()))
                 .scale((float)(pose.width()*a.width()*a.scale()/2),-(float)(pose.height()*a.height()*a.scale()/2),1);
-            if(StudioSkyShader.supports(plane.sample())){
+            if(plane.sample().effect().model()){
+                matrix.scale(1,-1,(float)(pose.width()*a.width()*a.scale()/2));
+                StudioMeshes.submit(plane.sample(),matrix,v.lengthSqr()>StudioMeshes.lodRangeSquared());
+            }else if(StudioSkyShader.supports(plane.sample())){
                 StudioSkyShader.draw(matrix,buffers.getBuffer(StudioSkyShader.LAYER),plane.sample(),0,0,1);
                 buffers.endBatch(StudioSkyShader.LAYER);
             }else StudioEffects.world(matrix,buffers.getBuffer(LAYER),plane.sample(),mc.options.particles().get());
         }
         buffers.endBatch(LAYER);
         buffers.endBatch(StudioSkyShader.LAYER);
+        StudioMeshes.flush();
     }
 }

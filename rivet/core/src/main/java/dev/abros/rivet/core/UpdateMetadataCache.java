@@ -28,7 +28,7 @@ final class UpdateMetadataCache {
    Path file=directory.resolve(key+".json");long now=clock.getAsLong(),fetched=0,retry=0;byte[] cached=null;
    try{
     var snapshot=memory.get(file);
-    if(snapshot!=null){fetched=snapshot.fetched();retry=snapshot.retry();byte[] bytes=snapshot.body();if(bytes!=null&&bytes.length<=limit&&fetched<=now&&now-fetched<=MAX_AGE)cached=bytes;}
+    if(snapshot!=null){fetched=snapshot.fetched();retry=snapshot.retry();byte[] bytes=snapshot.body();if(bytes!=null&&bytes.length<=limit&&fetched<=now&&now-fetched<=MAX_AGE)cached=bytes.clone();}
     else if(Files.exists(file)&&Files.size(file)<=2L*limit+4096){var record=Json.read(file);Json.keys(record,"url","fetched","retry","body");
      if(!Json.str(record,"url").equals(url))throw new IOException("Cache source mismatch");
      fetched=record.get("fetched").getAsLong();retry=record.get("retry").getAsLong();String body=Json.str(record,"body");

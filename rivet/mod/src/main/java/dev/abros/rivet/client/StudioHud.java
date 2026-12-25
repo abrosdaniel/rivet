@@ -96,7 +96,7 @@ final class StudioHud {
         String[] names={"prevAnchor",paused?"transport":"pause","nextAnchor","shortStop","editor"};
         String[] actions={"previous",paused?"resume":"pause","next","stop",""};
         var list=new java.util.ArrayList<net.minecraft.client.gui.components.Button>();
-        int cell=(w-10)/5;
+        int cell=(w-10-px(21))/5;
         for(int i=0;i<5;i++){
             String action=actions[i];
             var tone=i==3?UiActions.Tone.DANGER:i==1?UiActions.Tone.PRIMARY:UiActions.Tone.NORMAL;
@@ -107,6 +107,8 @@ final class StudioHud {
             }).bounds(x+5+cell*i,y,cell-2,px(20)).build();
             list.add(button);
         }
+        list.add(UiActions.tool(Client.tr("studio.viewers"),UiIcons.EYE,x+w-5-px(21),y,
+            ()->StudioReport.viewers(Minecraft.getInstance().screen)));
         lastPads=pads;
         int n=0,columns=Math.min(3,pads.size());
         for(var entry:pads.entrySet()){
@@ -145,7 +147,7 @@ final class StudioHud {
         String status="";
         if(active!=null){
             int seconds=(int)Math.min(active.scene().length(),ClientStudio.position(active))/1000;
-            String key=RivetHud.INTERACT.isUnbound()?net.minecraft.network.chat.Component.translatable("key.rivet.hudInteract").getString():RivetHud.INTERACT.getTranslatedKeyMessage().getString();
+            String key=RivetHud.INTERACT.isUnbound()?net.minecraft.network.chat.Component.translatable("key.rivet.hudInteract").getString():KeyLabels.label(RivetHud.INTERACT);
             status=(captured?key+" · ":"")+Client.text("studio."+active.phase().name())+"  ·  "+seconds+" / "+active.scene().length()/1000+" s  ·  "+ClientStudio.audienceLabel();
         }
         int detail=Math.min(w-inset-32,font.width(status));

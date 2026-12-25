@@ -33,6 +33,7 @@ public record StudioEffect(Type type,int size,StudioPoint anchor,StudioCast.Role
     public StudioEffect(Type type,int size,StudioPoint anchor,StudioCast.Role audience){this(type,size,anchor,audience,null);}
     public StudioEffect(Type type,int size,StudioPoint anchor){this(type,size,anchor,null);}
 
+    public boolean model(){return binding!=null && binding.file()!=null && binding.file().model();}
     public boolean visibleTo(java.util.Set<StudioCast.Role> roles){
         return audience==null || roles.contains(audience);
     }

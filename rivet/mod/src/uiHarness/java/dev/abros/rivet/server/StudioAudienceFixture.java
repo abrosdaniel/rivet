@@ -21,6 +21,8 @@ import net.neoforged.neoforge.event.tick.ServerTickEvent;
 /** Dedicated fixture. Exercise the real camera scheduler and vanilla tracker with in-process sinks. */
 @EventBusSubscriber(modid="rivet")
 public final class StudioAudienceFixture {
+    private static final int count=Math.clamp(Integer.parseInt(System.getenv().getOrDefault("RIVET_TEST_VIEWERS","100")),1,200);
+    private static final int lastStatic=1100+Math.max(0,count-100)*7;
     private static final boolean enabled="audienceLoad".equals(System.getenv("RIVET_STUDIO_STAGE"));
     private static final List<ServerPlayer> viewers=new ArrayList<>();
     private static final List<Cow> herd=new ArrayList<>();
@@ -65,14 +67,14 @@ public final class StudioAudienceFixture {
     }
     @SubscribeEvent(priority=EventPriority.HIGHEST)
     public static void pre(ServerTickEvent.Pre e)throws ReflectiveOperationException{
-        if(!enabled || frame>=1500)return;
+        if(!enabled || frame>=(lastStatic+400))return;
         started=System.nanoTime();frame++;
         var level=e.getServer().overworld();
-        if(frame==1 || frame==101 || frame==301 || frame==1101 || frame==1401){
+        if(frame==1 || frame==101 || frame==301 || frame==(lastStatic+1) || frame==(lastStatic+301)){
             samples.clear();wall=started;chunks=prior=peak=0;updates=bytes=0;
         }
-        if(frame>=101 && frame<=1400 && frame%5==1)
-            focus(level,frame<=300?1:100,frame<=1100?24:24+(frame-1101)/75);
+        if(frame>=101 && frame<=(lastStatic+300) && frame%5==1)
+            focus(level,frame<=300?1:count,frame<=lastStatic?24:24+(frame-(lastStatic+1))/75);
         if(frame==200){
             for(int i=0;i<24;i++){
                 var cow=new Cow(net.minecraft.world.entity.EntityType.COW,level);
@@ -85,17 +87,17 @@ public final class StudioAudienceFixture {
                 herd.add(cow);
             }
         }
-        if(frame%3==0 && frame<=1400){
+        if(frame%3==0 && frame<=(lastStatic+300)){
             for(var cow:herd)cow.setPos(cow.getX(),160+Math.sin(frame*.1),cow.getZ());
         }
     }
     @SubscribeEvent(priority=EventPriority.LOWEST)
     public static void post(ServerTickEvent.Post e)throws ReflectiveOperationException{
-        if(!enabled || frame>1500 || started==0)return;
+        if(!enabled || frame>(lastStatic+400) || started==0)return;
         long now=System.nanoTime();
         samples.add(now-started);
         peak=Math.max(peak,chunks-prior);prior=chunks;
-        if(frame==100 || frame==300 || frame==1100 || frame==1400 || frame==1500){
+        if(frame==100 || frame==300 || frame==lastStatic || frame==(lastStatic+300) || frame==(lastStatic+400)){
             Collections.sort(samples);
             int watchers=herd.isEmpty()?0:e.getServer().overworld().getChunkSource().chunkMap.getPlayersWatching(herd.getFirst()).size();
             int active=((Set<?>)field("active")).size(),tickets=((Set<?>)field("tickets")).size();
@@ -103,10 +105,10 @@ public final class StudioAudienceFixture {
                 frame,samples.stream().mapToLong(Long::longValue).average().orElseThrow()/1e6,
                 samples.get(samples.size()*95/100)/1e6,samples.getLast()/1e6,samples.stream().filter(t->t>50000000).count(),
                 (now-wall)/1e9,chunks,peak,bytes,updates,watchers,active,tickets,clears);
-            if(peak>8 || active>64 || tickets>256 || frame==1100 && (watchers!=100 || updates==0 || chunks<4851))
+            if(peak>8 || active>64 || tickets>256 || frame==lastStatic && (watchers!=count || updates==0 || chunks<(count-1)*49))
                 throw new AssertionError("Camera budget or delivery");
-            if(frame==1500){
-                if(clears!=100 || active+watchers+tickets!=0 || !((Map<?,?>)field("views")).isEmpty())throw new AssertionError("Camera leak");
+            if(frame==(lastStatic+400)){
+                if(clears!=count || active+watchers+tickets!=0 || !((Map<?,?>)field("views")).isEmpty())throw new AssertionError("Camera leak");
                 System.out.println("STUDIO_LOAD_OK");
                 frame++;
             }

@@ -20,7 +20,7 @@ final class ServerClientDelivery {
     static void sendLocalized(ServerPlayer player,JsonObject packet){
         if(!current(player)||!player.connection.hasChannel(Protocol.FeatureState.TYPE)||!ServerIntegration.supports(player,"menu"))return;
         String kind=Json.opt(packet,"kind","");
-        boolean studio=kind.equals("studioFrame") || kind.equals("studio") || kind.equals("studioProbe");
+        boolean studio=kind.equals("studioFrame") || kind.equals("studio") || kind.equals("studioProbe") || kind.equals("studioStatus") || kind.equals("studioWaiting");
         String encoded=studio?packet.toString():Json.GSON.toJson(packet);
         if(studio && encoded.length()>32767 && player.connection.hasChannel(StudioPart.TYPE)
             && encoded.getBytes(java.nio.charset.StandardCharsets.UTF_8).length<=4*1024*1024){

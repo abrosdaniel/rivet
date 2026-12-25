@@ -18,4 +18,35 @@ class HudNoticeQueueTest {
  @Test void pausedMenuDoesNotConsumeLifetime(){var q=new HudNoticeQueue();q.add(notice("1","a",HudNoticeQueue.Priority.ORDINARY),0,2);q.advance(1000,2,false);var e=q.advance(21000,2,true).getFirst();assertEquals(5/6d,e.remaining(21000),.001);}
  @Test void burstsStayBoundedAndSummarizeOverflow(){var q=new HudNoticeQueue();for(int i=0;i<100;i++)q.add(notice(""+i,""+i,HudNoticeQueue.Priority.ORDINARY),0,2);boolean summary=false;for(int n=1;n<25;n++){var entries=q.advance(n*6000,2,true);assertTrue(entries.size()<=2);summary|=entries.stream().anyMatch(e->e.notice().event().equals("summary"));}assertTrue(summary);}
  @Test void urgentFloodIsBoundedAndDuplicateDoesNotRequestSound(){var q=new HudNoticeQueue();for(int i=0;i<1000;i++)assertTrue(q.add(notice(""+i,""+i,HudNoticeQueue.Priority.URGENT),0,1));assertFalse(q.add(notice("999","999",HudNoticeQueue.Priority.URGENT),0,1));int shown=0;for(int t=0;t<40;t++)shown+=q.advance(t*9000,1,true).size();assertTrue(shown<=34,"Urgent displacement must not grow waiting queue");}
+
+ @Test void newMessageAtExpiryGetsItsOwnLifetime(){
+  var q=new HudNoticeQueue();
+  q.add(notice("1","group",HudNoticeQueue.Priority.ORDINARY),0,1);
+  q.add(notice("2","group",HudNoticeQueue.Priority.ORDINARY),6000,1);
+  var shown=q.advance(6001,1,true).getFirst();
+  assertEquals(java.util.List.of("2"),shown.ids());
+  assertEquals(1,shown.age(6001));
+ }
+ @Test void urgentUpdateBreaksDeferralWithoutReplayingIt(){
+  var q=new HudNoticeQueue();
+  q.add(notice("1","group",HudNoticeQueue.Priority.ORDINARY),0,1);
+  assertTrue(q.defer(q.advance(1,1,true).getFirst(),1,60000));
+  q.add(notice("2","group",HudNoticeQueue.Priority.URGENT),100,1);
+  assertEquals(java.util.List.of("1","2"),q.dismiss(q.advance(100,1,true).getFirst()));
+  assertTrue(q.advance(60002,1,true).isEmpty());
+ }
+ @Test void distinctRoutesWithDelimitersDoNotMerge(){
+  var q=new HudNoticeQueue();
+  q.add(new HudNoticeQueue.Notice("1","app","a|b","c","first","",HudNoticeQueue.Priority.ORDINARY),0,2);
+  q.add(new HudNoticeQueue.Notice("2","app","a","b|c","second","",HudNoticeQueue.Priority.ORDINARY),1,2);
+  assertEquals(2,q.advance(2,2,true).size());
+ }
+
+ @Test void urgentArrivalDoesNotReviveExpiredToast(){
+  var q=new HudNoticeQueue();
+  q.add(notice("1","old",HudNoticeQueue.Priority.ORDINARY),0,1);
+  q.add(notice("2","new",HudNoticeQueue.Priority.URGENT),6000,1);
+  assertEquals(java.util.List.of("2"),q.dismiss(q.advance(6001,1,true).getFirst()));
+  assertTrue(q.advance(6002,1,true).isEmpty());
+ }
 }

@@ -26,7 +26,7 @@ public final class Json {
                 JsonObject o=new JsonObject();Set<String> seen=new HashSet<>();r.beginObject();
                 while(r.hasNext()){String k=r.nextName();if(!seen.add(k))throw new IOException("Duplicate key: "+k);o.add(k,readValue(r,depth+1));}r.endObject();yield o;
             }
-            case BEGIN_ARRAY -> {JsonArray a=new JsonArray();r.beginArray();while(r.hasNext()){if(a.size()>20000)throw new IOException("Array limit");a.add(readValue(r,depth+1));}r.endArray();yield a;}
+            case BEGIN_ARRAY -> {JsonArray a=new JsonArray();r.beginArray();while(r.hasNext()){if(a.size()>=20000)throw new IOException("Array limit");a.add(readValue(r,depth+1));}r.endArray();yield a;}
             case STRING -> new JsonPrimitive(r.nextString());
             case BOOLEAN -> new JsonPrimitive(r.nextBoolean());
             case NUMBER -> new JsonPrimitive(new java.math.BigDecimal(r.nextString()));

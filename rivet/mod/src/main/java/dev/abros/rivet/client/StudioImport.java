@@ -10,10 +10,10 @@ import javax.imageio.ImageIO;
 import javax.sound.sampled.*;
 import net.minecraft.client.sounds.JOrbisAudioStream;
 
-/** Convert local files on a worker. Only bounded still PNG or canonical PCM crosses the wire. */
+/** Convert local files on a worker. Validate GLB or convert images and audio before transfer. */
 record StudioImport(String name,byte[] bytes,String details) {
     private static final int LIMIT=StudioAsset.MAX_BYTES;
-    private static final List<String> formats=List.of("png","jpg","jpeg","webp","wav","ogg");
+    private static final List<String> formats=List.of("png","jpg","jpeg","webp","wav","ogg","glb");
     static boolean accepts(String name){return formats.contains(extension(name));}
     private static String extension(String name){return name.substring(name.lastIndexOf('.')+1).toLowerCase(Locale.ROOT);}
     static Path choose(String label){
@@ -35,6 +35,11 @@ record StudioImport(String name,byte[] bytes,String details) {
         try(var in=Files.newInputStream(path,LinkOption.NOFOLLOW_LINKS)){raw=in.readNBytes(LIMIT+1);}
         if(raw.length>LIMIT)throw new IOException();
         int max=Math.min(StudioAsset.MAX_BYTES,kib*1024);
+        if(ext.equals("glb")){
+            if(raw.length>max)throw new IOException("Model too large");
+            var model=StudioModel.decode(raw,StudioModel.HARD);
+            return new StudioImport(base+".glb",raw,"GLB · "+model.triangles+" △ · "+model.animations.size()+" ▶");
+        }
         if(ext.equals("ogg") || ext.equals("wav"))return sound(base,raw,ext,max);
         if(ext.equals("png"))raw=dev.abros.rivet.core.skins.PngPixels.pixelsOnly(raw);
         if(ext.equals("webp")){

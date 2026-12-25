@@ -50,6 +50,9 @@ public final class StudioCache {
         synchronized(StudioCache.class){
             try{
                 var dir=directory(true);
+                long free=Files.getFileStore(dir).getUsableSpace();
+                long budget=Math.min(limit,Math.max(0L,free-256L*1048576)/16);
+                if(bytes.length>budget)return;
                 var target=file(dir,asset);
                 var temp=Files.createTempFile(dir,"incoming-",".tmp");
                 try{
@@ -65,7 +68,7 @@ public final class StudioCache {
                         var path=files.get(i);
                         long size=Files.size(path);
                         boolean own=path.getFileName().toString().startsWith(scope+"-");
-                        if((own && (local+size>limit || count>=entries)) || used+size>512L*1048576 || kept>=2048){
+                        if((own && (local+size>budget || count>=entries)) || used+size>512L*1048576 || kept>=2048){
                             Files.deleteIfExists(path);continue;
                         }
                         if(own){local+=size;count++;}

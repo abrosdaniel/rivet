@@ -135,7 +135,7 @@ public record StudioProject(UUID id, int format, long revision, UUID owner, Stri
                 }
             }
             check(start >= 0 && duration >= 1 && duration <= StudioSequence.MAX_TIME);
-            check((kind==Kind.IMAGE)==(image!=null) && (image==null || !image.audio() && !image.program()));
+            check((kind==Kind.IMAGE)==(image!=null) && (image==null || !image.audio() && !image.program() && !image.model()));
             check((kind==Kind.COMMAND)==(command!=null));
             check(command==null || keys==null && pad==null);
             check((kind==Kind.EFFECT)==(effect!=null));

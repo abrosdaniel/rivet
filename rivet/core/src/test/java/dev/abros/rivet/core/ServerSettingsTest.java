@@ -220,16 +220,19 @@ class ServerSettingsTest {
   assertThrows(IllegalArgumentException.class,()->ServerSettings.parse(t.replace("idleSeconds = 30","idleSeconds = 0")));
  }
  @Test void upgradedStudioKeepsValuesAndBoundsTerrainLoads()throws Exception{
-  String template=fixtureTemplate();
+  String base=fixtureTemplate();
   var file=root.resolve("config/rivet-server.toml");
   Files.createDirectories(file.getParent());
-  Files.writeString(file,template.replaceAll("(?m)^camera(Distance|Packets|Radius) = .*\\n",""));
+  Files.writeString(file,base.replaceAll("(?m)^camera(Distance|Packets|Radius) = .*\\n",""));
   var defaults=ServerSettings.load(root);
   assertEquals(4096,defaults.number("studio.cameraDistance"));
   assertEquals(10240,defaults.studioFileKiB());
   assertEquals(1000,defaults.studioLibraryFiles());
   assertEquals(50,defaults.number("studio.maxProjectMediaMiB"));
   assertTrue(defaults.flag("studio.mediaUpload"));
+  assertFalse(Files.readString(file).contains("cameraPackets"));
+  assertEquals(0,defaults.number("studio.mediaBandwidthKiBps"));
+  String template=base+"\nmaxFileMiB = 10\nmaxLibraryFiles = 1000\ncameraDistance = 4096\ncameraRadius = 3\ncameraPackets = 8\n";
   var limits=ServerSettings.parse(template.replace("maxFileMiB = 10","maxFileMiB = 12")
       .replace("maxLibraryFiles = 1000","maxLibraryFiles = 256").replace("mediaUpload = true","mediaUpload = false"));
   assertEquals(12288,limits.studioFileKiB());
@@ -243,7 +246,7 @@ class ServerSettingsTest {
   assertThrows(IllegalArgumentException.class,()->ServerSettings.parse(template.replace("maxLibraryFiles = 1000","maxLibraryFiles = 0")));
   assertEquals(3,defaults.number("studio.cameraRadius"));
   assertEquals(8,defaults.number("studio.cameraPackets"));
-  String custom=Files.readString(file).replace("cameraDistance = 4096","cameraDistance = 0")
+  String custom=template.replace("cameraDistance = 4096","cameraDistance = 0")
       .replace("cameraRadius = 3","cameraRadius = 0").replace("cameraPackets = 8","cameraPackets = 1");
   Files.writeString(file,custom);
   var loaded=ServerSettings.load(root);

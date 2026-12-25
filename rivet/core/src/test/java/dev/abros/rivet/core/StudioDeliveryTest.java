@@ -40,4 +40,21 @@ class StudioDeliveryTest {
         d.clear();
         assertEquals(0,d.size());
     }
+
+    @Test void slowTransferCountsOnlyOncePerTick(){
+        var delivery=new StudioDelivery();
+        boolean[] ready={false,true,true,true,true,true};
+        for(int i=0;i<ready.length;i++){
+            int user=i;
+            delivery.offer(new StudioDelivery.Key(new UUID(0,i),false),()->true,()->ready[user],()->true);
+        }
+        assertEquals(18,delivery.tick(50,8192,4096));
+        assertFalse(delivery.congested());
+        ready[1]=false;
+        delivery.tick(100,8192,4096);
+        assertTrue(delivery.congested());
+        ready[0]=ready[1]=true;
+        delivery.tick(150,8192,4096);
+        assertFalse(delivery.congested());
+    }
 }

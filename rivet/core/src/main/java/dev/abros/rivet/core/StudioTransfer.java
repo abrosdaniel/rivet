@@ -40,6 +40,7 @@ public final class StudioTransfer {
             byte[] buf=new byte[PART];
             while(!inflater.finished()){
                 int n=inflater.inflate(buf);
+                if(n==0 && inflater.finished())break;
                 if(n==0 || raw.size()+n>LIMIT)throw new IOException("Invalid Studio stream");
                 raw.write(buf,0,n);
             }
