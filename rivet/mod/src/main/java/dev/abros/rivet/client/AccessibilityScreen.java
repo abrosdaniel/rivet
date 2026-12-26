@@ -20,7 +20,7 @@ final class AccessibilityScreen extends ScrollScreen implements SettingsTarget {
  static java.time.ZoneId zone(){load();try{return serverTime?java.time.ZoneId.of(Json.opt(ServerMenuClient.state,"timezone",java.time.ZoneId.systemDefault().getId())):java.time.ZoneId.systemDefault();}catch(Exception ex){return java.time.ZoneId.systemDefault();}}
  static boolean highContrast(){load();return contrast;}
  static int background(int color){load();return opaque?color|0xFF000000:color;}
- static int foreground(int color){load();return contrast?(UiPalette.light()?0x24131D:0xFFFFFF):UiPalette.color(color);}
+ static int foreground(int color){load();return contrast?((color&0xFF000000)|(UiPalette.light()?0x24131D:0xFFFFFF)):UiPalette.color(color);}
 
  private UiDialog layout;private final java.util.List<Setting> settings=new java.util.ArrayList<>();
  static void applyProfile(int profile){load();density=profile==0?0:profile==1?1:2;compact=density==0;motion=profile==1?0:1;reducedMotion=motion==0;try{Json.write(file(),java.util.Map.of("contrast",contrast,"opaque",opaque,"compact",compact,"serverTime",serverTime,"reducedMotion",reducedMotion,"density",density,"motion",motion));}catch(Exception ex){Client.failure(ex);}}

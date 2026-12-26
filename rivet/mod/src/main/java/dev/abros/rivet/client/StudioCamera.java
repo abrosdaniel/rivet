@@ -26,7 +26,7 @@ public final class StudioCamera {
             if(pose!=null)event.setFOV(pose.fov());
         });
         NeoForge.EVENT_BUS.addListener((RenderHandEvent event)->{
-            if(ClientStudio.imageOnScreen() || current(Minecraft.getInstance().gameRenderer.getMainCamera())!=null)event.setCanceled(true);
+            if(StudioWorldEdit.clean() || ClientStudio.imageOnScreen() || current(Minecraft.getInstance().gameRenderer.getMainCamera())!=null)event.setCanceled(true);
         });
     }
     static StudioPath.Pose body() {
@@ -41,6 +41,7 @@ public final class StudioCamera {
     private static int lastPass;
     private static long lastTime;
     public static StudioPath.Pose current(Camera camera) {
+        if(StudioWorldEdit.local())return camera==Minecraft.getInstance().gameRenderer.getMainCamera()?StudioWorldEdit.camera():null;
         if(Minecraft.getInstance().screen instanceof StudioFlight flight &&
             camera==Minecraft.getInstance().gameRenderer.getMainCamera())return flight.pose();
         var state=ClientStudio.active();

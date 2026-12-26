@@ -16,8 +16,17 @@ final class StudioBrowser {
     String query="",selected="";
     int top;
 
-    void clear(){types.clear();byId.clear();}
+    private List<Item> spatial;
+    List<Item> worldItems(){
+        if(spatial==null)spatial=java.util.stream.Stream.of("effects","modelsBin","audioBin","serverFiles")
+            .flatMap(type->types.getOrDefault(type,List.of()).stream())
+            .filter(i->i.add()!=null && (!i.id().startsWith("fx.") ||
+                !dev.abros.rivet.core.StudioEffect.Type.valueOf(i.id().substring(3)).screenOnly())).toList();
+        return spatial;
+    }
+    void clear(){spatial=null;types.clear();byId.clear();}
     void add(String type,Item item){
+        spatial=null;
         types.computeIfAbsent(type,k->new ArrayList<>()).add(item);
         byId.put(item.id,item);
     }

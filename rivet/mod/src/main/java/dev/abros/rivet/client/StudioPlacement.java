@@ -64,7 +64,7 @@ record StudioPlacement(double x,double y,StudioPoint origin,Axis right,Axis up,d
         result=adjustKey(result,Channel.WIDTH,ms,(w-1)*result.value(Channel.WIDTH,ms));
         return adjustKey(result,Channel.HEIGHT,ms,(h-1)*result.value(Channel.HEIGHT,ms));
     }
-    private static StudioMotion adjustKey(StudioMotion m,Channel channel,int ms,double delta){
+    static StudioMotion adjustKey(StudioMotion m,Channel channel,int ms,double delta){
         if(Math.abs(delta)<.000001)return m;
         var prior=m.keys().stream().filter(k->k.channel()==channel && k.ms()==ms).findFirst().orElse(null);
         var curve=prior==null?StudioMotion.Curve.of(StudioMotion.Ease.BOTH):prior.curve();

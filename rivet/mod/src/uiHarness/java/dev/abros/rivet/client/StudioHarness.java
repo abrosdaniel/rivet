@@ -1486,7 +1486,7 @@ public final class StudioHarness {
     private static String text(String key){return Client.text("studio."+key);}
     private static Button find(String label) {
         var screen=Minecraft.getInstance().screen;
-        if(!(screen instanceof StudioScreen) && !(screen instanceof StudioWorkbench) && !(screen instanceof StudioDrawing) && !(screen instanceof StudioTextEditor) && !(screen instanceof HudInteractionScreen) && !(screen instanceof UiContextPopup))return null;
+        if(!(screen instanceof StudioWorldEdit) && !(screen instanceof StudioScreen) && !(screen instanceof StudioWorkbench) && !(screen instanceof StudioDrawing) && !(screen instanceof StudioTextEditor) && !(screen instanceof HudInteractionScreen) && !(screen instanceof UiContextPopup))return null;
         for(var child:screen.children()) if(child instanceof Button b && b.getMessage().getString().equals(label)) return b;
         return null;
     }
@@ -1844,6 +1844,7 @@ public final class StudioHarness {
                 }
                 return;
             }
+            if(mode.equals("space")){space(mc);return;}
             if(mode.equals("benchmark")){benchmark(mc);return;}
             if(mode.equals("library")){library(mc);return;}
             if(!mode.equals("sequence") && !mode.equals("reopen") && !mode.equals("soundedit") && !mode.equals("montage") && !mode.equals("palette") && mc.screen instanceof StudioWorkbench)ClientStudio.openLegacy(null);
@@ -2610,6 +2611,168 @@ public final class StudioHarness {
         }
     }
 
+    private static StudioProject.Cue originalSpatial,movedSpatial;
+    private static int editHead;
+    private static void space(Minecraft mc){
+        mc.getToasts().clear();
+        switch(step){
+            case 1 -> {
+                if(mc.screen!=null || !ServerMenuClient.supports("studio-sequence"))return;
+                mc.options.guiScale().set(2);mc.resizeDisplay();next(800);
+            }
+            case 2 -> {mc.getConnection().sendCommand("rivet studio");next(1300);}
+            case 3 -> {
+                if(find(text("fx.RIFT"))==null)return;
+                requireClick(text("fx.RIFT"));next(2000);
+            }
+            case 4 -> {shot("space-timeline");requireClick(text("onlyMe"));next(900);}
+            case 5 -> {
+                if(ClientStudio.active()==null || mc.screen!=null)return;
+                if(!StudioWorldEdit.cursor())throw new AssertionError("Owner walk did not provide editing");
+                next(1000);
+            }
+            case 6 -> {
+                if(!(mc.screen instanceof StudioWorldEdit edit))throw new AssertionError("Missing world editor "+mc.screen);
+                var b=StudioWorldEdit.editor();
+                originalSpatial=b.worldCue();editHead=b.position();
+                if(originalSpatial==null || originalSpatial.effect().anchor()==null)throw new AssertionError("Missing selection");
+                if((UiKit.text()>>>24)!=255)throw new AssertionError("Transparent playhead in dark theme");
+                shot("space-start");
+                var marker=edit.projected(originalSpatial);
+                if(marker==null)throw new AssertionError("Missing world pivot");
+                edit.mouseClicked(marker.x(),marker.y(),0);
+                edit.mouseDragged(marker.x()+24,marker.y(),0,24,0);
+                edit.mouseReleased(marker.x()+24,marker.y(),0);
+                movedSpatial=b.worldCue();
+                if(movedSpatial==null || movedSpatial.equals(originalSpatial) || b.position()!=editHead)
+                    throw new AssertionError("World drag missed or clock advanced");
+                edit.keyPressed(90,0,2);
+                if(!originalSpatial.equals(b.worldCue()))throw new AssertionError("One drag one undo");
+                edit.keyPressed(89,0,2);
+                if(!movedSpatial.equals(b.worldCue()))throw new AssertionError("Redo mismatch");
+                requireClick(text("spaceKey"));next(450);
+            }
+            case 7 -> {
+                var b=StudioWorldEdit.editor();var edit=(StudioWorldEdit)mc.screen;
+                edit.mouseScrolled(100,120,0,1);
+                var q=b.worldCue();
+                if(StudioSpatial.times(q).size()!=1 || q.motion().value(StudioMotion.Channel.SCALE,q.sourceTime(editHead))<=100)
+                    throw new AssertionError("Unexpected key time or value");
+                movedSpatial=q;
+                shot("space-key");
+                var trim=new StudioSequence.Clip(q,null).resize(q.start()+100,q.duration()-100,true).cue();
+                if(!StudioSpatial.times(trim).contains(editHead))throw new AssertionError("Trim displaced key");
+                var pivot=edit.projected(q);
+                edit.mouseClicked(pivot.x(),pivot.y(),0);
+                edit.mouseDragged(pivot.x()+20,pivot.y(),0,20,0);
+                edit.keyPressed(256,0,0);
+                edit.mouseReleased(pivot.x()+20,pivot.y(),0);
+                if(!q.equals(b.worldCue()))throw new AssertionError("Escape committed drag");
+                int middle=b.worldScene().length()/2;
+                int x=edit.ruler(editHead),y=edit.height-39;
+                edit.mouseClicked(x,y,0);
+                edit.mouseDragged(edit.ruler(middle),y,0,edit.ruler(middle)-x,0);
+                edit.mouseReleased(edit.ruler(middle),y,0);
+                if(b.position()!=middle)throw new AssertionError("World timeline drag "+b.position());
+                edit.mouseClicked(edit.ruler(0),edit.height-39,0);
+                edit.mouseReleased(edit.ruler(0),edit.height-39,0);
+                if(b.position()!=0)throw new AssertionError("Scrub");
+                requireClick(text("nextKey"));
+                if(b.position()!=editHead)throw new AssertionError("Next key");
+                edit.keyPressed(68,0,2);
+                if(b.worldScene().cues().size()!=2)throw new AssertionError("Duplicate");
+                edit.keyPressed(261,0,0);
+                if(b.worldScene().cues().size()!=1)throw new AssertionError("Delete");
+                edit.keyPressed(256,0,0);
+                if(mc.screen!=null || !StudioWorldEdit.cursor())throw new AssertionError("Walk and return");
+                requireClick(text("spaceFlight"));next(1400);
+            }
+            case 8 -> {
+                if(StudioWorldEdit.camera()==null)throw new AssertionError("Missing editor camera");
+                mc.screen.keyPressed(256,0,0);
+                UiPalette.preview(UiPalette.names().indexOf("Sky Light"));
+                mc.options.guiScale().set(3);mc.resizeDisplay();next(550);
+            }
+            case 9 -> {
+                if((UiKit.text()>>>24)!=255)throw new AssertionError("Transparent playhead in light theme");
+                shot("space-compact");
+                requireClick(text("materials"));next(500);
+            }
+            case 10 -> {
+                shot("space-materials");
+                requireClick(text("fx.PULSE"));next(800);
+            }
+            case 11 -> {
+                var b=StudioWorldEdit.editor();
+                if(b.worldScene().cues().size()!=2 || b.worldCue().effect().type()!=StudioEffect.Type.PULSE)
+                    throw new AssertionError("Library insert");
+                b.worldHistory(false);b.worldSelect(movedSpatial.id());UiPalette.reload();
+                mc.options.guiScale().set(1);mc.resizeDisplay();next(500);
+            }
+            case 12 -> {shot("space-wide");requireClick(text("editor"));next(1700);}
+            case 13 -> {
+                var b=(StudioWorkbench)mc.screen;
+                if(b.position()!=editHead || !movedSpatial.equals(b.worldCue()) || StudioWorldEdit.local() || ClientStudio.active()!=null)
+                    throw new AssertionError("Lost selection, time or edits");
+                b.worldHistory(false);
+                if(b.worldScene().cues().size()!=2)throw new AssertionError("Undo delete");
+                b.worldHistory(false);
+                if(b.worldScene().cues().size()!=1 || !movedSpatial.equals(b.worldCue()))throw new AssertionError("Undo duplicate");
+                b.worldHistory(false);
+                if(movedSpatial.equals(b.worldCue()))throw new AssertionError("Lost history");
+                b.worldHistory(true);
+                if(!b.worldCue().equals(movedSpatial))throw new AssertionError("Lost redo");
+                mc.options.guiScale().set(2);mc.resizeDisplay();next(500);
+            }
+            case 14 -> {requireClick(text("onlyMe"));next(900);}
+            case 15 -> {
+                if(ClientStudio.active()==null || mc.screen!=null)return;
+                if(!StudioWorldEdit.cursor())throw new AssertionError("Reentry");
+                requireClick(text("materials"));next(600);
+            }
+            case 16 -> {shot("space-files");requireClick("Crystal.glb");next(1700);}
+            case 17 -> {
+                var b=StudioWorldEdit.editor();var edit=(StudioWorldEdit)mc.screen;
+                var q=b.worldCue();
+                if(q==null || q.effect()==null || !q.effect().model())throw new AssertionError("Missing model "+b.worldStatus());
+                shot("space-model");
+                var marker=edit.projected(q);
+                edit.keyPressed(82,0,0);edit.keyPressed(90,0,0);
+                edit.mouseClicked(marker.x(),marker.y(),0);
+                edit.mouseDragged(marker.x()+24,marker.y(),0,24,0);
+                edit.mouseReleased(marker.x()+24,marker.y(),0);
+                if(StudioSpatial.depth(b.worldCue(),b.position())<=StudioSpatial.depth(q,b.position()))throw new AssertionError("GLB depth");
+                movedSpatial=b.worldCue();
+                edit.keyPressed(90,0,2);
+                if(!q.equals(b.worldCue()))throw new AssertionError("GLB undo");
+                edit.keyPressed(89,0,2);
+                requireClick(text("materials"));next(800);
+            }
+            case 18 -> {requireClick(text("chime"));next(1400);}
+            case 19 -> {
+                var b=StudioWorldEdit.editor();var edit=(StudioWorldEdit)mc.screen;
+                var sound=b.worldCue();
+                if(sound==null || sound.sound()==null || StudioSpatial.origin(sound)==null)throw new AssertionError("Spatial audio");
+                var start=StudioSpatial.center(sound,b.position());
+                requireClick(text("spaceKey"));
+                var first=b.worldCue();
+                int at=b.position()+500;
+                var target=start.add(2,0,0);
+                var moving=StudioSpatial.move(first,at,target,true);
+                if(StudioSpatial.center(moving,at).distanceTo(target)>.001 ||
+                    StudioSpatial.center(moving,b.position()).distanceTo(start)>.001)throw new AssertionError("Audio path");
+                edit.keyPressed(90,0,2);edit.keyPressed(90,0,2);
+                b.worldSelect(movedSpatial.id());
+                requireClick(text("editor"));next(2200);
+            }
+            case 20 -> {
+                var b=(StudioWorkbench)mc.screen;
+                if(!movedSpatial.equals(b.worldCue()))throw new AssertionError("GLB redo");
+                if(!b.worldStatus().equals(text("saved")))throw new AssertionError("GLB save "+b.worldStatus());
+                System.out.println("STUDIO_WORLD_EDIT_OK");finish();
+            }
+        }
+    }
     private static void checkKeyLabels(){
         var binding=RivetHud.INTERACT;
         var original=binding.getKey();

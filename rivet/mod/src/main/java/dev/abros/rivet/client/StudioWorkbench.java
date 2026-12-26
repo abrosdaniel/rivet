@@ -237,9 +237,10 @@ final class StudioWorkbench extends Screen implements RivetUiScreen {
     private StudioEffect placed(StudioEffect fx){
         var camera=minecraft.gameRenderer.getMainCamera();
         var v=camera.getPosition().add(new net.minecraft.world.phys.Vec3(camera.getLookVector()).scale(18));
+        if(StudioWorldEdit.owns(this))v=camera.getPosition().add(new net.minecraft.world.phys.Vec3(camera.getLookVector()).scale(7));
         // The live world extends behind the timeline. Aim at the visible monitor centre.
         double unit=36*Math.tan(Math.toRadians(minecraft.options.fov().get())*.5)/height;
-        v=v.add(new net.minecraft.world.phys.Vec3(camera.getUpVector()).scale((height-deck-26)*.5*unit))
+        if(!StudioWorldEdit.owns(this))v=v.add(new net.minecraft.world.phys.Vec3(camera.getUpVector()).scale((height-deck-26)*.5*unit))
             .add(new net.minecraft.world.phys.Vec3(camera.getLeftVector()).scale((properties-rail)*.5*unit));
         var point=new StudioPoint(minecraft.level.dimension().location().toString(),v.x,v.y,v.z);
         var def=StudioSkyShader.definition(fx);
@@ -847,7 +848,10 @@ final class StudioWorkbench extends Screen implements RivetUiScreen {
                 case "play","apply" -> {
                     tab="";drawer=false;scroll=0;
                     if(operation.equals("play") && minecraft.screen==this && ClientStudio.active()!=null && ClientStudio.director)
-                        minecraft.setScreen(walkingPreview?null:new HudInteractionScreen(false,null));
+                        {
+                            if(walkingPreview)StudioWorldEdit.arm(this,ClientStudio.active());
+                            minecraft.setScreen(walkingPreview?null:new HudInteractionScreen(false,null));
+                        }
                 }
             }
         }catch(RuntimeException invalid){bad();if(operation.equals("save"))saveFailed();}
@@ -888,7 +892,7 @@ final class StudioWorkbench extends Screen implements RivetUiScreen {
         }
         if(dirty && now>=due && pending.isEmpty())request("save",null);
         var run=ClientStudio.active();
-        boolean playing=run!=null && ClientStudio.director;
+        boolean playing=run!=null && ClientStudio.director && !StudioWorldEdit.owns(this);
         boolean stopped=playing && run.phase()==StudioRun.Phase.PAUSED;
         if(playing && drag==0 && (!stopped || !paused || frozenPosition!=run.position())){
             frozenPosition=run.position();
@@ -1139,6 +1143,10 @@ final class StudioWorkbench extends Screen implements RivetUiScreen {
     }
     private void insert(StudioMaterial material){
         if(sampling){showSample(material);return;}
+        if(StudioWorldEdit.owns(this) && material.layers().stream().anyMatch(c->c.pad()!=null ||
+            (c.sound()==null && (c.effect()==null || c.effect().type().screenOnly())))){
+            dropLane=-1;status="spaceFullEditor";return;
+        }
         stopSample();
         var tracks=new ArrayList<>(doc.tracks());
         int at=dropLane>=0?dropTime:head;
@@ -1149,9 +1157,10 @@ final class StudioWorkbench extends Screen implements RivetUiScreen {
         for(var item:material.layers()){
             if(item.command()!=null && !ServerMenuClient.may("rivet.studio.execute"))throw new IllegalArgumentException();
             var c=new Clip(item,null).at(at+item.start(),item.duration(),true);
+            if(StudioWorldEdit.owns(this))c=new Clip(StudioWorldEdit.placeNew(c.cue()),c.audience());
             int start=c.cue().start(),finish=start+c.cue().duration();
             end=Math.max(end,finish);
-            while(dest<tracks.size() && !tracks.get(dest).fits(start,finish))dest++;
+            while(dest<tracks.size() && (!tracks.get(dest).fits(start,finish) || StudioWorldEdit.owns(this) && tracks.get(dest).muted()))dest++;
             if(dest==tracks.size())tracks.add(track(dest+1));
             var t=tracks.get(dest);var items=new ArrayList<>(t.clips());items.add(c);
             tracks.set(dest,new Track(t.name(),false,t.muted(),items));
@@ -2755,6 +2764,7 @@ final class StudioWorkbench extends Screen implements RivetUiScreen {
         change(doc.edit(items,doc.anchors()));
     }
     @Override protected void init(){
+        if(StudioWorldEdit.owns(this) && minecraft.screen!=this)return;
         if(doc==null){
             load(fresh());
             String server=minecraft.getCurrentServer()!=null?"server:"+minecraft.getCurrentServer().ip:
@@ -2802,7 +2812,7 @@ final class StudioWorkbench extends Screen implements RivetUiScreen {
         });
         String restriction=live?applyReason():"";
         preview.active=live?restriction.isEmpty():ClientStudio.canPreview();
-        preview.setTooltip(Tooltip.create(Client.tr(live?(restriction.isEmpty()?"studio.updateHint":"studio."+restriction):preview.active?"studio.privateHint":"studio.previewDenied")));
+        preview.setTooltip(Tooltip.create(Client.tr(live?(restriction.isEmpty()?"studio.updateHint":"studio."+restriction):preview.active?"studio.spaceHint":"studio.previewDenied")));
         var console=button(width-86,5,80,tr(live?"stop":"showTo"),()->{
             if(live)StudioConsole.confirmStop();else {hidden=false;tab("cast");}
         });
@@ -3133,7 +3143,12 @@ final class StudioWorkbench extends Screen implements RivetUiScreen {
             if(draft>=rail+6 && draft<=width-8)line(g,draft,lanes-5,1,height-lanes,UiKit.accent());
         }
         int x=pixel(t);
-        if(x>=rail+6 && x<=width-8){line(g,x,deck+31,1,height-deck-31,UiKit.accent());UiKit.control(g,x-3,deck+29,7,6,UiKit.accent());}
+        if(x>=rail+6 && x<=width-8){
+            line(g,x-2,deck+32,4,height-deck-32,UiKit.surface());
+            line(g,x-1,deck+32,2,height-deck-32,UiKit.accent());
+            UiKit.rounded(g,x-5,deck+28,11,8,2,UiKit.surface());
+            UiKit.rounded(g,x-4,deck+29,9,6,2,UiKit.text());
+        }
         drawBrowser(g,mx,my);
         if(popup()){
             var d=UiDialog.fit(width,height,354,320);
@@ -3735,6 +3750,65 @@ final class StudioWorkbench extends Screen implements RivetUiScreen {
     }
     StudioPath.Shot flightKey(){return tab.equals("camKey")?cameraKey:null;}
     void flightError(String reason){status=reason;}
+
+    // The HUD operates on the same document, revision and undo stacks as the timeline.
+    Scene worldScene(){return output;}
+    boolean worldWritable(){
+        return doc!=null && doc.owner().equals(minecraft.player.getUUID()) && ServerMenuClient.may("rivet.studio.edit");
+    }
+    boolean worldMuted(){return doc.tracks().get(lane).muted();}
+    boolean worldLocked(){
+        var c=clip();
+        return c==null || doc.tracks().get(lane).locked() || Boolean.TRUE.equals(c.cue().locked());
+    }
+    Cue worldCue(){var c=clip();return c==null?null:c.cue();}
+    String worldStatus(){return !pending.isEmpty()?tr("preparing"):status.isEmpty()?"":tr(status);}
+    void worldSeek(int ms){
+        clock=pausedAt=-1;head=Math.clamp(ms,0,doc.length());reveal();
+    }
+    void worldPlay(){
+        if(clock>=0){clock=-1;pausedAt=ClientStudio.now();}
+        else{if(head>=doc.length())head=0;pausedAt=-1;clock=ClientStudio.now()-head;}
+    }
+    void worldSelect(UUID id){
+        multi.clear();cameraKey=null;mark=-1;selected=null;
+        if(id==null)return;
+        for(int i=0;i<doc.tracks().size();i++){
+            var t=doc.tracks().get(i);
+            if(t.clips().stream().anyMatch(c->c.cue().id().equals(id))){
+                lane=i;selected=id;first=Math.clamp(first,i-rows+1,i);first=Math.max(0,first);return;
+            }
+        }
+    }
+    void worldCommit(Cue before,Cue after){
+        if(!worldWritable() || worldLocked() || !Objects.equals(worldCue(),before))return;
+        guard(()->replace(after==null?null:new Clip(after,clip().audience())));
+    }
+    void worldDuplicate(){
+        if(!worldWritable() || worldLocked())return;
+        guard(()->{
+            var copy=clip().at(clip().cue().start(),clip().cue().duration(),true);
+            var tracks=new ArrayList<>(doc.tracks());
+            tracks.add(lane+1,new Track(track(tracks.size()+1).name(),false,false,List.of(copy)));
+            var prior=doc;
+            change(doc.edit(tracks,doc.anchors()));
+            if(doc!=prior)worldSelect(copy.cue().id());
+        });
+    }
+    boolean worldCanUndo(boolean forward){return !(forward?redo:undo).isEmpty();}
+    void worldHistory(boolean forward){if(worldWritable())history(forward);}
+    void worldReturn(){
+        worldSeek(head);
+        minecraft.setScreen(this);
+        if(dirty && due==Long.MAX_VALUE)recoveryMenu();
+        else if(dirty)flush(()->{});
+    }
+    List<StudioBrowser.Item> worldLibrary(){return browser.worldItems();}
+    void worldInsert(StudioBrowser.Item item){
+        if(!worldWritable())return;
+        worldSeek(head);
+        guard(()->chooseItem(item,true));
+    }
     private void walk(){
         clock=-1;pausedAt=-1;
         flush(()->request("play","walk"));

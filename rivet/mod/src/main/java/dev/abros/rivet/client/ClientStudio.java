@@ -38,6 +38,7 @@ final class ClientStudio {
             || ServerMenuClient.may("rivet.studio.preview");
     }
     static void open(Screen parent) {
+        StudioWorldEdit.reset();
         if(ServerMenuClient.supports("studio-sequence")){
             if(bench==null)bench=new StudioWorkbench();
             bench.returnTo(parent);
@@ -56,7 +57,7 @@ final class ClientStudio {
         for(int i=0;i<32 && screen instanceof UiParentScreen child;i++)screen=child.parentScreen();
         return screen instanceof StudioWorkbench workbench?workbench:null;
     }
-    static void reset() { if(bench!=null)bench.updateMonitor(false);StudioReadiness.reset();StudioReport.clear();RivetHud.QUEUE.pin(null,0);readiness=loading="";StudioAudio.stop();StudioTextures.reset();epoch=-1; commands=stage=nextStage=outside="";action=null; director=false; audience=0; state=null; editor=null;bench=null; }
+    static void reset() { StudioWorldEdit.reset(); if(bench!=null)bench.updateMonitor(false);StudioReadiness.reset();StudioReport.clear();RivetHud.QUEUE.pin(null,0);readiness=loading="";StudioAudio.stop();StudioTextures.reset();epoch=-1; commands=stage=nextStage=outside="";action=null; director=false; audience=0; state=null; editor=null;bench=null; }
     static long now() { return System.nanoTime()/1_000_000; }
     static boolean controlsBody(){return active()!=null && controlsBody;}
     static StudioRun.Snapshot active() {
@@ -64,6 +65,7 @@ final class ClientStudio {
         return switch(state.phase()) { case RESET,FINISHED,HOLD -> null; default -> state; };
     }
     static boolean receive(JsonObject packet) {
+        if(StudioWorldEdit.receiveFlight(packet))return true;
         if(Minecraft.getInstance().screen instanceof StudioFlight flight && flight.receive(packet))return true;
         switch(Json.opt(packet,"kind","")) {
             case "studioImage" -> StudioTextures.receive(packet);
@@ -138,10 +140,18 @@ final class ClientStudio {
     static void install() {
         NeoForge.EVENT_BUS.addListener(StudioWorldEffects::draw);
         NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.client.event.ClientTickEvent.Pre e)->{
+            StudioWorldEdit.update();
             if(bench!=null)bench.updateMonitor(visibleWorkbench()==bench);
         });
         NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.client.event.ClientTickEvent.Post e)->{StudioTextures.tick();StudioAudio.tick();});
         NeoForge.EVENT_BUS.addListener((RenderGuiEvent.Pre event)->{
+            if(StudioWorldEdit.local()){
+                if(Minecraft.getInstance().screen instanceof StudioWorldEdit || StudioWorldEdit.clean()){
+                    event.setCanceled(true);
+                    UiCanvas.scoped(event.getGuiGraphics(),()->StudioWorldEdit.overlay(event.getGuiGraphics()));
+                }
+                return;
+            }
             if(visibleWorkbench()!=null || Minecraft.getInstance().screen instanceof StudioScreen screen && screen.editingWorld()){event.setCanceled(true);return;}
             if(!imageOnScreen() && StudioCamera.current(Minecraft.getInstance().gameRenderer.getMainCamera())==null)return;
             event.setCanceled(true);
@@ -149,6 +159,10 @@ final class ClientStudio {
             if(snapshot!=null)UiCanvas.scoped(event.getGuiGraphics(),()->render(event.getGuiGraphics(),snapshot));
         });
         NeoForge.EVENT_BUS.addListener(net.neoforged.bus.api.EventPriority.LOWEST,(RenderGuiEvent.Post event)->{
+            if(StudioWorldEdit.local()){
+                UiCanvas.scoped(event.getGuiGraphics(),()->StudioWorldEdit.overlay(event.getGuiGraphics()));
+                return;
+            }
             var snapshot=active();
             if(snapshot!=null && Minecraft.getInstance().player!=null && Minecraft.getInstance().player.isAlive())
                 UiCanvas.scoped(event.getGuiGraphics(),()->render(event.getGuiGraphics(),snapshot));

@@ -119,6 +119,13 @@ def stage(work, env, mode):
             materials.mkdir(exist_ok=True, parents=True)
             (materials / "OverlayPulse.json").write_text(
                 '{"name":"OverlayPulse","layers":[{"kind":"EFFECT","duration":4000,"effect":{"type":"PULSE","size":50}}]}')
+        if mode == "space":
+            settings = work / "client/rivet/accessibility.json"
+            settings.parent.mkdir(exist_ok=True, parents=True)
+            settings.write_text('{"contrast":true}')
+            media = work / "server/rivet/studio/media"
+            media.mkdir(exist_ok=True, parents=True)
+            shutil.copy(Path(__file__).resolve().parents[1] / "core/src/test/resources/Crystal.glb", media)
         if mode == "sequence":
             env["RIVET_TEST_MONTAGE"] = "Edit-" + uuid.uuid4().hex[:8]
             directory = work / "server/rivet/studio/materials"
@@ -298,6 +305,7 @@ def main():
     parser.add_argument("--game-port", required=True, type=int)
     suites = parser.add_mutually_exclusive_group()
     suites.add_argument("--audience-load", action="store_true", help="Server-side camera load with 100 simulated viewers")
+    suites.add_argument("--world-edit", action="store_true", help="Private Studio editing in the world and timeline handoff")
     suites.add_argument("--camera-only", action="store_true", help="Remote camera clips with director and viewer")
     suites.add_argument("--sequence-only", action="store_true", help="Two players, timeline actions and server restart")
     suites.add_argument("--packages-only", action="store_true", help="Run package, offline director, late join and restart scenarios")
@@ -324,6 +332,9 @@ def main():
         "core/classes/java/main", "core/resources/main", "api/classes/java/main"))
     if args.audience_load:
         stage(work, env, "audienceLoad")
+        return
+    if args.world_edit:
+        stage(work, env, "space")
         return
     if args.camera_only:
         stage(work, env, "flyby")

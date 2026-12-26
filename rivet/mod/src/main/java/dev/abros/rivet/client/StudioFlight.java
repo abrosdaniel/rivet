@@ -37,6 +37,9 @@ final class StudioFlight extends Screen implements RivetUiScreen {
         }
         expires=ClientStudio.now()+2400;
     }
+    StudioFlight(StudioWorldEdit edit){this((Screen)edit);locate=true;}
+    void releaseMovement(){held.clear();velocity=Vec3.ZERO;}
+    String hint(){return message;}
     private boolean locate;
     StudioFlight(StudioWorkbench bench,StudioPoint point){
         this(bench);
@@ -127,7 +130,7 @@ final class StudioFlight extends Screen implements RivetUiScreen {
         }
         held.clear();authorized=false;pending="";
     }
-    @Override public void onClose(){minecraft.setScreen(minecraft.level==level && minecraft.player==player?owner:null);}
+    @Override public void onClose(){if(owner instanceof StudioWorldEdit edit){edit.endFlight();return;}minecraft.setScreen(minecraft.level==level && minecraft.player==player?owner:null);}
     @Override public void renderBackground(GuiGraphics g,int mx,int my,float delta){}
     @Override public void render(GuiGraphics g,int mx,int my,float delta) {
         UiKit.plate(g,8,height-48,width-16,40,UiKit.surface());

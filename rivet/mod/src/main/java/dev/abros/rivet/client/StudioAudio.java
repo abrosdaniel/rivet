@@ -27,6 +27,13 @@ final class StudioAudio {
         voices.clear();owner=null;
     }
     static void tick(){
+        var local=StudioWorldEdit.editor();
+        if(local!=null){
+            var scene=local.worldScene();
+            if(local.running() || local.localPause())update(scene.id(),scene,local.position(),0,0,0,local.pausedTime(),local.localPause());
+            else stop();
+            return;
+        }
         var run=ClientStudio.active();
         if(run!=null){
             long position=ClientStudio.position(run);
@@ -58,6 +65,7 @@ final class StudioAudio {
             var samples=StudioTextures.samples(clip.sound());
             if(samples==null || keep.size()>=32)continue;
             keep.add(clip.id());
+            var point=mix.origin()==null?null:StudioSpatial.center(clip,(int)time);
             var voice=voices.get(clip.id());
             if(voice!=null && (!voice.mix.equals(mix) || clip.pad()!=null && stamp!=trigger || Math.abs(time-voice.time)>350)){
                 voice.close();voice=null;
@@ -65,17 +73,17 @@ final class StudioAudio {
             float gain=clip.opacity(time)*mix.gain()/100f;
             if(voice==null){
                 voice=new Voice(clip.id(),samples,mix.sampleTime(clip.sourceTime(time)),gain,mix);
+                if(point!=null)voice.position(point);
                 voices.put(clip.id(),voice);
                 Minecraft.getInstance().getSoundManager().play(voice);
-            }
+            }else if(point!=null)voice.position(point);
             voice.time=time;voice.gain(gain);
             if(!mix.speech())music.add(voice);
             else if(mix.settings().duck()>0){
                 float weight=1;
-                if(mix.origin()!=null){
-                    var p=mix.origin();
+                if(point!=null){
                     var camera=Minecraft.getInstance().gameRenderer.getMainCamera().getPosition();
-                    weight=(float)Math.max(0,1-camera.distanceTo(new net.minecraft.world.phys.Vec3(p.x(),p.y(),p.z()))/mix.settings().radius());
+                    weight=(float)Math.max(0,1-camera.distanceTo(point)/mix.settings().radius());
                 }
                 duck=Math.max(duck,weight*gain*mix.settings().duck()/100f);
             }
@@ -104,6 +112,7 @@ final class StudioAudio {
             if(point==null){relative=true;attenuation=SoundInstance.Attenuation.NONE;}
             else {x=point.x();y=point.y();z=point.z();}
         }
+        void position(net.minecraft.world.phys.Vec3 point){x=point.x;y=point.y;z=point.z;}
         void attenuate(float factor){volume*=factor;}
         void gain(float value){volume=value;}
         void close(){stop();Minecraft.getInstance().getSoundManager().stop(this);}

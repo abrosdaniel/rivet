@@ -28,6 +28,7 @@ final class StudioWorldEffects {
     private record Plane(StudioEffect.Sample sample,Vec3 relative) {}
 
     private static StudioProject.Frame current(Minecraft mc){
+        if(StudioWorldEdit.local())return StudioWorldEdit.frame();
         var run=ClientStudio.active();
         if(run!=null){
             return run.scene().frame(ClientStudio.position(run),run.pad(),ClientStudio.padTime(run),ClientStudio.paused(run));
@@ -43,6 +44,7 @@ final class StudioWorldEffects {
         if(event.getStage()!=RenderLevelStageEvent.Stage.AFTER_PARTICLES)return;
         var mc=Minecraft.getInstance();
         if(mc.level==null || mc.player==null || !mc.player.isAlive())return;
+        if(mc.screen instanceof StudioWorldEdit edit)edit.projection(event.getCamera());
         var frame=current(mc);
         if(frame==null || frame.effects().isEmpty())return;
         var visible=new ArrayList<Plane>();
