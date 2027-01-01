@@ -1,13 +1,45 @@
 """Release scheduling must not bypass a platform or a UI scenario."""
 from pathlib import Path
 import json
+import os
 import re
+import subprocess
+import sys
+import textwrap
 import unittest
 
 ROOT = Path(__file__).resolve().parents[3]
 
 
 class Workflow(unittest.TestCase):
+    def test_release_does_not_cancel_push_and_cancelled_runs_skip_aggregates(self):
+        text = (ROOT / '.github/workflows/ci.yml').read_text()
+        group = re.search(r'^  group: (.+)$', text, re.M).group(1)
+        self.assertIn('${{ github.event_name }}', group)
+        self.assertIn('${{ github.ref }}', group)
+        for job in ('java', 'verified'):
+            section = text.split(f'\n  {job}:\n', 1)[1].split('    runs-on:', 1)[0]
+            self.assertIn('if: ${{ !cancelled()', section)
+            self.assertNotIn('always()', section)
+
+    def test_active_run_rejects_missing_or_unsuccessful_required_checks(self):
+        text = (ROOT / '.github/workflows/ci.yml').read_text()
+        gate = textwrap.dedent(text.split("<<'PYVERIFY'\n", 1)[1].split('\n          PYVERIFY', 1)[0])
+        jobs = {'plan': {'result': 'success', 'outputs': {'checks': '["java"]'}},
+                'contracts': {'result': 'success'}, 'java': {'result': 'success'},
+                'ui': {'result': 'skipped'}}
+        for result in ('success', 'failure', 'cancelled', 'skipped', None):
+            with self.subTest(result=result):
+                if result is None:
+                    del jobs['java']
+                else:
+                    jobs['java']['result'] = result
+                check = subprocess.run([sys.executable, '-c', gate], capture_output=True, text=True,
+                                       env={**os.environ, 'RESULTS': json.dumps(jobs)})
+                self.assertEqual(result == 'success', check.returncode == 0, check.stderr)
+                if result != 'success':
+                    self.assertIn('Required checks did not pass: java', check.stderr)
+
     def test_historical_upgrade_uses_pinned_release_bounded_download_and_safe_artifacts(self):
         text = (ROOT / '.github/workflows/ci.yml').read_text()
         job = text.split('  permissions:\n', 1)[1].split('  trade:\n', 1)[0]

@@ -10,8 +10,9 @@ on:
         type: boolean
         default: false
 concurrency:
-  group: rivet-checks-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # A release and the push that triggered its ordinary checks may overlap.
+  group: rivet-checks-${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
 permissions:
   contents: read
   actions: read
@@ -153,7 +154,7 @@ jobs:
             rivet/bootstrap/build/reports/tests/
   java:
     needs: [plan, java-linux, java-platforms]
-    if: always() && contains(fromJSON(needs.plan.outputs.checks), 'java')
+    if: ${{ !cancelled() && needs.plan.result == 'success' && contains(fromJSON(needs.plan.outputs.checks), 'java') }}
     runs-on: ubuntu-latest
     steps:
       - name: Require every selected Java platform
@@ -1043,7 +1044,8 @@ jobs:
 
   verified:
     needs: [plan, java, contracts, postgres, ui, modules, map-network, builder, envelope, adapters, permissions, trade, trade-durability, api-proxy]
-    if: always()
+    # Still evaluate failed or skipped dependencies, but never turn a cancelled run into a failure.
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     steps:
       - name: Require every selected check
@@ -1054,7 +1056,7 @@ jobs:
           import json, os
           jobs = json.loads(os.environ['RESULTS'])
           required = ['plan', 'contracts'] + json.loads(jobs['plan']['outputs'].get('checks', '[]'))
-          failed = [name for name in required if jobs[name]['result'] != 'success']
+          failed = [name for name in required if jobs.get(name, {}).get('result') != 'success']
           if failed:
               raise SystemExit('Required checks did not pass: ' + ', '.join(failed))
           PYVERIFY
