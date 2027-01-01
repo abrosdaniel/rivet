@@ -111,7 +111,10 @@ public record StudioMaterial(String name,List<Cue> layers) {
             }
             if(layer.has("file")){
                 var asset=StudioAsset.load(root,layer.remove("file").getAsString()).asset();
-                layer.add(asset.audio()?"sound":"image",Json.GSON.toJsonTree(asset));
+                if(asset.video() || asset.model()){
+                    if(layer.has("effect"))throw new IOException("Unexpected media effect");
+                    layer.add("effect",Json.GSON.toJsonTree(new StudioEffect(StudioEffect.Type.PACKAGE,100,null,null,null,null,new StudioBinding(asset))));
+                }else layer.add(asset.audio()?"sound":"image",Json.GSON.toJsonTree(asset));
             }
             if(!layer.has("text"))layer.addProperty("text","");
             if(!layer.has("start"))layer.addProperty("start",0);

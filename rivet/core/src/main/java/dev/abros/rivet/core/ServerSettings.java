@@ -266,7 +266,7 @@ public final class ServerSettings {
         if(values.containsKey("studio.mediaFiles"))range("studio.mediaFiles",1,4096);
         range("studio.storageMiB",1,32768);
         range("studio.maxImagePixels",1,16777216);
-        range("studio.modelFileMiB",1,64);
+        range("studio.modelFileMiB",1,64);range("studio.videoFileMiB",1,16384);range("studio.videoLibraryMiB",1,262144);
         range("studio.modelTriangles",1,2000000);
         range("studio.modelTextureSide",1,8192);
         range("studio.modelBones",0,4096);

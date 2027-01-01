@@ -127,6 +127,12 @@ final class StudioFrame {
                 float scale=cue.effect().size()/100f;
                 return StudioOverlayBox.fit(area,width,height,Math.round(width*scale),Math.round(height*scale),pose);
             }
+            var def=StudioSkyShader.definition(cue.effect());
+            if(def!=null && dev.abros.rivet.core.StudioPackage.atlas(def)){
+                float ratio=(float)(def.width()/def.height());
+                int w=Math.round(Math.min(width,height*ratio)*cue.effect().size()/100f);
+                return StudioOverlayBox.fit(area,width,height,w,Math.round(w/ratio),pose);
+            }
             int diameter=Math.round(Math.min(width,height)*cue.effect().size()/100f);
             return StudioOverlayBox.fit(area,width,height,diameter,diameter,pose);
         }

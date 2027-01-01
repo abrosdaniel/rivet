@@ -61,7 +61,7 @@ def stage(work, env, mode):
     clients = []
 
     def launch(role):
-        guest = role in ("flyactor", "flyviewer", "guest", "spectator", "operator", "viewer", "performer", "observer", "watcher", "listener")
+        guest = role in ("filmviewer", "flyactor", "flyviewer", "guest", "spectator", "operator", "viewer", "performer", "observer", "watcher", "listener")
         profile = work / (role if guest else "client")
         if role == "listener" and mode in ("packages", "late"):
             profile = work / (mode + "-listener")
@@ -103,6 +103,10 @@ def stage(work, env, mode):
             server.stdin.write(f"lp user {actor} permission set rivet.studio.{node} true\n")
             server.stdin.flush()
             time.sleep(.4)
+        if mode == "film":
+            launch("filmviewer")
+            server.stdin.write("time set 13450\nweather clear\nforceload add -4 -2 5 3\ngamemode creative StudioGuest\ntp StudioGuest 2.5 180 0.5 5 -16\n")
+            server.stdin.flush()
         if mode == "flyby":
             launch("flyactor")
             server.stdin.write("gamemode creative StudioActor\ntp StudioActor 397 120 8\n")
@@ -196,6 +200,10 @@ def stage(work, env, mode):
         templates = work / "client/rivet/studio/templates"
         previous = set(templates.glob("*.rivetstudio"))
         launch(mode)
+        if mode == "film":
+            wait(clients[-1][0], clients[-1][1], "STUDIO_STEP film 1")
+            server.stdin.write("fill -4 179 -2 5 179 3 stone\ngamemode creative StudioAuthor\ntp StudioAuthor 0.5 180 0.5 0 -16\ntp StudioGuest 2.5 180 0.5 5 -16\nforceload remove -4 -2 5 3\n")
+            server.stdin.flush()
         if mode == "flyby":
             for client, log, role in clients:
                 if role != "flyactor":
@@ -259,6 +267,10 @@ def stage(work, env, mode):
             if client.wait(timeout=20):
                 raise RuntimeError(f"Client exited abnormally, see {log}")
             verify(log, marker)
+        if mode == "film":
+            pauses = [next(line for line in log.read_text().splitlines() if line.startswith("STUDIO_MOVIE_PAUSE ")) for _, log, _ in clients]
+            if pauses[0] != pauses[1] or pauses[0].endswith(" -1"):
+                raise RuntimeError(f"Different paused movie frames {pauses}")
         if mode == "packages":
             server.stdin.write("execute if score StudioGuest studio_auto matches 1 if score StudioAuthor studio_auto matches 0 run say STUDIO_OFFLINE_OK\n")
             server.stdin.flush()
@@ -308,7 +320,10 @@ def main():
     suites.add_argument("--world-edit", action="store_true", help="Private Studio editing in the world and timeline handoff")
     suites.add_argument("--camera-only", action="store_true", help="Remote camera clips with director and viewer")
     suites.add_argument("--sequence-only", action="store_true", help="Two players, timeline actions and server restart")
+    suites.add_argument("--portable", action="store_true", help="Drop the example pack and edit a camera move")
+    suites.add_argument("--film", type=Path, help="Two players, pause and reconnect using an original video with sound (12 s or longer)")
     suites.add_argument("--packages-only", action="store_true", help="Run package, offline director, late join and restart scenarios")
+    parser.add_argument("--screen-video", action="store_true", help="Place the film on the HUD")
     args = parser.parse_args()
     if not args.database.startswith("rivet_studio_") or not args.database.replace("_", "").isalnum():
         parser.error("Use a separate rivet_studio_* fixture database")
@@ -330,6 +345,21 @@ def main():
     env["MOD_CLASSES"] = os.pathsep.join("rivet%%" + str(work / "build" / part) for part in (
         "mod/classes/java/main", "mod/resources/main", "mod/classes/java/uiHarness",
         "core/classes/java/main", "core/resources/main", "api/classes/java/main"))
+    if args.portable:
+        env["RIVET_TEST_MATERIAL"] = str(root / "docs/server/examples/Atmosphere.rivetpack")
+        env["RIVET_TEST_ITEM"] = "Embers"
+        stage(work, env, "portable")
+        return
+    if args.film:
+        media = work / "server/rivet/studio/media"
+        media.mkdir(exist_ok=True, parents=True)
+        name = "Movie" + args.film.suffix.lower()
+        shutil.copy(args.film, media / name)
+        env["RIVET_TEST_ITEM"] = name
+        if args.screen_video:
+            env["RIVET_TEST_VIDEO_PLACEMENT"] = "screen"
+        stage(work, env, "film")
+        return
     if args.audience_load:
         stage(work, env, "audienceLoad")
         return

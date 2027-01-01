@@ -65,12 +65,13 @@ public record StudioPackage(Definition definition,String program,StudioAsset.Dat
         var code=read(source,"effect.rfx",8192);
         var def=parse(UTF_8.newDecoder().decode(ByteBuffer.wrap(meta)).toString());
         if(!id.equals(def.id))throw new IOException("Folder and id differ");
-        byte[] png=def.texture==null?new byte[0]:PngPixels.pixelsOnly(read(source,def.texture,256*1024));
+        byte[] png=def.texture==null?new byte[0]:PngPixels.pixelsOnly(read(source,def.texture,atlas(def)?8*1024*1024:256*1024));
         var bytes=ByteBuffer.allocate(8+meta.length+code.length+png.length).putInt(meta.length).putInt(code.length)
             .put(meta).put(code).put(png).array();
         var asset=new StudioAsset(new Entry(id,def.name).file(),Hashes.sha256(bytes),bytes.length,0,0);
         return decode(asset,bytes);
     }
+    public static boolean atlas(Definition def){return def.id.startsWith("clip_") && "textures/frames.png".equals(def.texture);}
     public static StudioPackage decode(StudioAsset asset,byte[] bytes)throws IOException{
         if(!asset.program() || asset.size()!=bytes.length || !asset.hash().equals(Hashes.sha256(bytes)))throw new IOException("Invalid package");
         var input=ByteBuffer.wrap(bytes);
@@ -85,7 +86,7 @@ public record StudioPackage(Definition definition,String program,StudioAsset.Dat
             if(png.length<33)throw new IOException("Missing texture");
             var header=ByteBuffer.wrap(png);
             int w=header.getInt(16),h=header.getInt(20);
-            if(w!=h || w<1 || w>512)throw new IOException("Expected square texture up to 512");
+            if(w!=h || w<1 || w>(atlas(def)?1440:512) || png.length>(atlas(def)?8*1024*1024:256*1024))throw new IOException("Invalid texture");
             pixels=new StudioAsset("fx.png",Hashes.sha256(png),png.length,w,h).decode(png);
         }else if(bytes.length!=8+a+b)throw new IOException("Trailing data");
         return new StudioPackage(def,program,new StudioAsset.Data(asset,bytes),pixels);

@@ -8,9 +8,9 @@ public final class ConnectionCompatibility {
     // The original handshake accepts at most 64 items. Keep extensions outside that array.
     public static Set<String> negotiated(JsonObject packet){
         var features=common(packet.get("features"));
-        if(!packet.has("studioModels") || !packet.get("studioModels").getAsBoolean())return features;
         var extended=new HashSet<>(features);
-        extended.add("studio-models");
+        if(packet.has("studioModels") && packet.get("studioModels").getAsBoolean())extended.add("studio-models");
+        if(packet.has("studioPack") && packet.get("studioPack").getAsBoolean())extended.add("studio-pack");
         return Set.copyOf(extended);
     }
     public static JsonArray features(){var array=new JsonArray();FEATURES.stream().sorted().forEach(array::add);return array;}

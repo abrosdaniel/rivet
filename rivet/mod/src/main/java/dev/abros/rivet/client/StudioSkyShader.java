@@ -32,14 +32,19 @@ final class StudioSkyShader {
             .setWriteMaskState(RenderStateShard.COLOR_WRITE)
             .createCompositeState(false));
 
-    private record Loaded(StudioPackage pack,ShaderInstance instance,DynamicTexture texture){
+    record Video(StudioMovie movie,StudioPackage pack){}
+    private record Loaded(StudioPackage pack,ShaderInstance instance,DynamicTexture texture,StudioMovieFrames frames){
         void close(){
+            if(frames!=null)frames.close();
             instance.close();
             if(texture!=null)texture.close();
         }
     }
     private static final Map<StudioEffect.Type,Loaded> defaults=new EnumMap<>(StudioEffect.Type.class);
     private static final Map<StudioAsset,Loaded> external=new LinkedHashMap<>();
+    static void sweep(){
+        for(var item:external.values())if(item.frames!=null)item.frames.sweep();
+    }
     static void reset(){
         StudioFilm.reset();
         external.values().forEach(Loaded::close);
@@ -47,20 +52,20 @@ final class StudioSkyShader {
     }
     static void register(RegisterShadersEvent event){
         StudioFilm.register(event);
-        var restore=external.values().stream().map(Loaded::pack).toList();
+        var restore=List.copyOf(external.values());
         reset();defaults.clear();
         for(var type:List.of(StudioEffect.Type.RIFT,StudioEffect.Type.PULSE,StudioEffect.Type.AURORA)){
             try{
                 var pack=StudioPackage.bundled(type.name().toLowerCase(Locale.ROOT));
-                var loaded=compile(pack,event.getResourceProvider(),"default_");
+                var loaded=compile(pack,event.getResourceProvider(),"default_",null);
                 event.registerShader(loaded.instance(),instance->defaults.put(type,loaded));
             }catch(Exception error){
                 com.mojang.logging.LogUtils.getLogger().warn("Studio default unavailable "+type,error);
             }
         }
-        for(var pack:restore)install(pack,Set.of());
+        for(var old:restore)install(old.pack,Set.of(),old.frames==null?null:old.frames.movie);
     }
-    private static Loaded compile(StudioPackage pack,ResourceProvider provider,String prefix)throws IOException{
+    private static Loaded compile(StudioPackage pack,ResourceProvider provider,String prefix,StudioMovie movie)throws IOException{
         var id=ResourceLocation.fromNamespaceAndPath("rivet","studio_"+prefix+pack.data().asset().hash());
         ResourceProvider generated=location->{
             String path=location.getPath();
@@ -87,7 +92,7 @@ final class StudioSkyShader {
         };
         var instance=new ShaderInstance(generated,id,DefaultVertexFormat.POSITION_COLOR_TEX_LIGHTMAP);
         DynamicTexture texture=null;
-        if(pack.pixels()!=null){
+        if(movie==null && pack.pixels()!=null){
             int w=(int)Math.sqrt(pack.pixels().length);
             var image=new NativeImage(w,w,false);
             for(int i=0;i<pack.pixels().length;i++){
@@ -98,18 +103,26 @@ final class StudioSkyShader {
             texture.setFilter(true,false);
             instance.setSampler("MaterialTexture",texture.getId());
         }
-        return new Loaded(pack,instance,texture);
+        return new Loaded(pack,instance,texture,movie==null?null:new StudioMovieFrames(movie));
     }
     static boolean ready(StudioAsset file){return external.containsKey(file);}
-    static void install(StudioPackage pack,Set<StudioAsset> pinned){
+    static int frame(StudioAsset file){return external.get(file).frames.frame();}
+    static StudioMovie audio(StudioAsset file){
+        var loaded=external.get(file);
+        return loaded==null || loaded.frames==null?null:!loaded.frames.movie.audio?null:loaded.frames.movie;
+    }
+    static void install(StudioPackage pack,Set<StudioAsset> pinned){install(pack,pinned,null);}
+    static void install(StudioPackage pack,Set<StudioAsset> pinned,StudioMovie movie){
         var file=pack.data().asset();
         if(ready(file))return;
-        if(external.size()>=StudioAsset.MAX_FILES){
+        long bytes=external.values().stream().mapToLong(l->l.pack.data().asset().memoryBytes()).sum()+file.memoryBytes();
+        while(external.size()>=StudioAsset.MAX_FILES || bytes>StudioAsset.TOTAL_BYTES){
+
             var old=external.keySet().stream().filter(key->!pinned.contains(key)).findFirst().orElseThrow();
-            external.remove(old).close();
+            bytes-=old.memoryBytes();external.remove(old).close();
         }
         try{
-            external.put(file,compile(pack,Minecraft.getInstance().getResourceManager(),"server_"));
+            external.put(file,compile(pack,Minecraft.getInstance().getResourceManager(),"server_",movie));
         }catch(IOException error){throw new IllegalArgumentException(error);}
     }
     private static Loaded resolve(StudioEffect fx){
@@ -131,6 +144,7 @@ final class StudioSkyShader {
         // UV2 is two signed shorts. Carry milliseconds and whole seconds without float precision loss.
         int elapsed=sample.elapsed();
         var loaded=resolve(sample.effect());
+        if(loaded.frames!=null && !loaded.frames.select(loaded.instance,sample))return;
         shader=loaded.instance();
         int i=0;
         for(var p:loaded.pack.definition().parameters()){

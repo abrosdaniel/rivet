@@ -29,13 +29,17 @@ public final class StudioCache {
         return dir;
     }
     private Path file(Path dir,StudioAsset asset){return dir.resolve(scope+"-"+asset.hash()+".bin");}
+    public Path movie(StudioAsset asset)throws IOException{
+        if(!asset.video())throw new IOException();
+        return directory(true).resolve(scope+"-"+asset.hash()+".movie");
+    }
     public byte[] read(StudioAsset asset){
         if(asset.size()>limit)return null;
         try{
             var path=file(directory(false),asset);
             if(!Files.isRegularFile(path,NOFOLLOW_LINKS))return null;
             try(var in=Files.newInputStream(path,NOFOLLOW_LINKS)){
-                var bytes=in.readNBytes(asset.size()+1);
+                var bytes=in.readNBytes(Math.toIntExact(asset.size()+1));
                 if(bytes.length==asset.size() && asset.hash().equals(Hashes.sha256(bytes))){
                     try{Files.setAttribute(path,"basic:lastModifiedTime",java.nio.file.attribute.FileTime.fromMillis(System.currentTimeMillis()),NOFOLLOW_LINKS);}
                     catch(IOException | SecurityException ignored){}

@@ -8,7 +8,7 @@ import java.util.*;
 import net.minecraft.server.level.ServerPlayer;
 
 /** Prepared on the read lane. Only selected, validated pixels leave the server. */
-record StudioImages(Map<StudioAsset,List<String>> chunks) {
+record StudioImages(Map<StudioAsset,Source> chunks) {
     static StudioModel.Limits limits(ServerSettings s){
         return new StudioModel.Limits(s.number("studio.modelTriangles"),s.number("studio.modelTextureSide"),
             s.number("studio.modelBones"),s.number("studio.modelAnimations"),s.number("studio.modelTexturePixels"),
@@ -21,7 +21,7 @@ record StudioImages(Map<StudioAsset,List<String>> chunks) {
             s.number("studio.modelDrawCalls"));
     }
     static StudioImages prepare(Path root,List<StudioAsset> manifest)throws IOException{
-        var result=new LinkedHashMap<StudioAsset,List<String>>();
+        var result=new LinkedHashMap<StudioAsset,Source>();
         long modelBytes=0;
         for(var expected:manifest){
             var data=StudioAsset.load(root,expected.name());
@@ -31,7 +31,7 @@ record StudioImages(Map<StudioAsset,List<String>> chunks) {
                 modelBytes+=StudioModel.decode(data.bytes(),limits(settings)).gpuBytes;
                 if(modelBytes>settings.number("studio.projectModelMiB")*1048576L)throw new IOException("Model budget");
             }
-            result.put(expected,encoded(expected,data.bytes()));
+            result.put(expected,source(data));
         }
         return new StudioImages(Map.copyOf(result));
     }
@@ -94,34 +94,78 @@ record StudioImages(Map<StudioAsset,List<String>> chunks) {
         long total=0,pixels=0;
         for(var f:files){
             if((long)f.width()*f.height()>settings.number("studio.maxImagePixels"))return "largePixels";
-            if(f.size()>(f.model()?settings.number("studio.modelFileMiB")*1048576:settings.studioFileKiB()*1024))return "largeFile";
-            total+=f.size();pixels+=(long)f.width()*f.height();
+            if(f.size()>(f.video()?settings.number("studio.videoFileMiB")*1048576L:f.model()?settings.number("studio.modelFileMiB")*1048576:settings.studioFileKiB()*1024))return "largeFile";
+            total+=f.memoryBytes();pixels+=(long)f.width()*f.height();
         }
         if(total>settings.number("studio.maxProjectMediaMiB")*1048576L)return "largeMedia";
         if(pixels>settings.number("studio.maxProjectPixels"))return "largePixels";
         return "";
     }
-    Iterator<Block> blocks(Set<String> requested){
-        var files=chunks.entrySet().stream().filter(e->requested.contains(e.getKey().hash())).iterator();
-        return new Iterator<>(){
-            Map.Entry<StudioAsset,List<String>> entry;
-            int index;
-            public boolean hasNext(){return entry!=null && index<entry.getValue().size() || files.hasNext();}
-            public Block next(){
-                if(entry==null || index==entry.getValue().size()){entry=files.next();index=0;}
-                return new Block(entry.getKey().hash(),index,entry.getValue().get(index++));
+    record Source(StudioAsset asset,Path video,List<String> parts){
+        int size(){return (int)((asset.size()+StudioAsset.PART-1)/StudioAsset.PART);}
+    }
+    private static Source source(StudioAsset.Data data){
+        return new Source(data.asset(),data.path(),data.path()==null?encoded(data.asset(),data.bytes()):List.of());
+    }
+    Cursor blocks(Set<String> requested,JsonObject q){
+        return new Cursor(chunks.values().stream().filter(e->requested.contains(e.asset.hash())).toList(),q);
+    }
+    // A single read-ahead window per recipient. Only this cursor touches the server thread.
+    static final class Cursor {
+        private final ArrayDeque<Source> files;
+        private final JsonObject offsets;
+        private Source file;
+        private int index,first;
+        private java.util.concurrent.CompletableFuture<List<String>> window;
+        Cursor(List<Source> sources,JsonObject q){
+            files=new ArrayDeque<>(sources);
+            offsets=q.has("offsets")?q.getAsJsonObject("offsets"):new JsonObject();
+            advance();
+        }
+        private void advance(){
+            file=files.pollFirst();index=0;window=null;
+            if(file!=null && file.video!=null && offsets.has(file.asset.hash()))
+                index=Math.clamp(offsets.get(file.asset.hash()).getAsLong(),0,file.size()-1);
+        }
+        boolean hasNext(){return file!=null;}
+        int remaining(){return (file==null?0:file.size()-index)+files.stream().mapToInt(Source::size).sum();}
+        boolean ready(){
+            if(file==null)return false;
+            if(file.video==null)return true;
+            if(window==null){
+                first=index;
+                var source=file;
+                long offset=(long)index*StudioAsset.PART;
+                var future=new java.util.concurrent.CompletableFuture<List<String>>();
+                window=future;
+                try{
+                    ServerDataRuntime.workers().execute(ServerWorkQueues.Lane.READ,()->{
+                        try{future.complete(encode(StudioFileWindow.read(source.video,offset,source.asset.size(),StudioFileWindow.WINDOW)));}
+                        catch(Exception e){future.completeExceptionally(e);}
+                    });
+                }catch(RuntimeException busy){window=null;}
+                return false;
             }
-        };
+            return window.isDone() && !window.isCompletedExceptionally();
+        }
+        Block next(){
+            String data=file.video==null?file.parts.get(index):window.join().get(index-first);
+            var result=new Block(file.asset.hash(),index++,data);
+            if(index==file.size())advance();
+            else if(window!=null && index-first==window.join().size())window=null;
+            return result;
+        }
     }
     static void policy(JsonObject packet){
         var settings=ServerDatabase.settings();
-        for(String key:List.of("modelCacheMiB","modelIdleSeconds","modelDistance","modelFileMiB","projectModelMiB","maxImagePixels","maxProjectMediaMiB","maxProjectFiles","maxProjectPixels","mediaIdleSeconds","mediaCacheMiB","mediaCacheFiles"))
+        for(String key:List.of("videoFileMiB","uploadBufferMiB","modelCacheMiB","modelIdleSeconds","modelDistance","modelFileMiB","projectModelMiB","maxImagePixels","maxProjectMediaMiB","maxProjectFiles","maxProjectPixels","mediaIdleSeconds","mediaCacheMiB","mediaCacheFiles"))
             packet.addProperty(key,settings.number("studio."+key));
     }
     static void browse(ServerPlayer p,JsonObject q,JsonObject reply,boolean select){
         var root=p.server.getServerDirectory();
         var ticket=Json.str(q,"request");
         boolean modern=ServerIntegration.supports(p,"studio-stream");
+        boolean video=ServerIntegration.supports(p,"studio-pack");
         boolean models=ServerIntegration.supports(p,"studio-models") && q.has("sequence");
         int max=ServerDatabase.settings().studioFileKiB()*1024;
         if(!select){
@@ -131,12 +175,14 @@ record StudioImages(Map<StudioAsset,List<String>> chunks) {
         }
         ServerDataRuntime.workers().execute(ServerWorkQueues.Lane.READ,()->{
             StudioAsset image=null;
-            List<String> chunks=List.of();
+            Source chunks=null;
             try{
                 if(select){
                     var data=StudioAsset.load(root,Json.str(q,"name"));
                     image=data.asset();
-                    if(image.model()){
+                    if(image.video()){
+                        if(!video || image.size()>ServerDatabase.settings().number("studio.videoFileMiB")*1048576L)throw new IOException("Video limit");
+                    }else if(image.model()){
                         var settings=ServerDatabase.settings();
                         if(!models || image.size()>settings.number("studio.modelFileMiB")*1048576)throw new IOException("Model limit");
                         StudioModel.decode(data.bytes(),limits(settings));
@@ -144,10 +190,10 @@ record StudioImages(Map<StudioAsset,List<String>> chunks) {
                     if(image.size()>256*1024 && !q.has("largeMedia"))throw new IOException("Client update required");
                     if(q.has("hash") && !image.hash().equals(Json.str(q,"hash")))throw new IOException("Image changed");
                     if(modern && q.has("describe"))reply.addProperty("describe",true);
-                    else chunks=encoded(image,data.bytes());
+                    else chunks=source(data);
                     reply.add("image",Json.GSON.toJsonTree(image));
                 }else{
-                    var names=StudioAsset.catalog(root).stream().filter(n->models || !n.endsWith(".glb")).toList();
+                    var names=StudioAsset.catalog(root).stream().filter(n->(video || !StudioAsset.video(n)) && (models || !n.endsWith(".glb"))).toList();
                     int start=modern && q.has("offset")?q.get("offset").getAsInt():0;
                     if(start<0 || start>names.size())throw new IOException("Catalog changed");
                     if(start>0)reply.addProperty("offset",start);
@@ -165,16 +211,15 @@ record StudioImages(Map<StudioAsset,List<String>> chunks) {
             p.server.execute(()->{
                 if(!ServerStudio.assets(p))return;
                 ServerFeatures.send(p,reply);
-                if(selected!=null && !parts.isEmpty()){
+                if(selected!=null && parts!=null){
                     var key=new StudioDelivery.Key(p.getUUID(),true);
-                    int[] index={0};
+                    var blocks=new Cursor(List.of(parts),q);
                     long[] last={now()};
                     delivery.offer(key,()->StudioPreparation.available(p) && ServerStudio.assets(p) && now()-last[0]<ServerDatabase.settings().number("studio.mediaIdleSeconds")*1000L,
-                        ()->p.connection.getConnection().channel().isWritable(),()->{
-                            int i=index[0]++;
-                            new Block(selected.hash(),i,parts.get(i)).send(p,ticket);
+                        ()->p.connection.getConnection().channel().isWritable() && blocks.ready(),()->{
+                            blocks.next().send(p,ticket);
                             last[0]=now();
-                            return index[0]<parts.size();
+                            return blocks.hasNext();
                         });
                 }
             });

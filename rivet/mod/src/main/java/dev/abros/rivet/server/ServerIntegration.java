@@ -50,7 +50,7 @@ public final class ServerIntegration {
         event.register(new ICustomConfigurationTask(){
             public ConfigurationTask.Type type(){return TYPE;}
             public void run(Consumer<CustomPacketPayload> sender){
-                NONCES.put(listener,pending);JsonObject hello=new JsonObject();hello.addProperty("coreVersion",dev.abros.rivet.Rivet.VERSION);hello.add("protocols",WireProtocols.current());hello.add("features",ConnectionCompatibility.features());hello.addProperty("studioModels",true);hello.addProperty("protocolVersion",WireProtocols.version("pack"));hello.addProperty("nonce",pending.nonce());hello.addProperty("requiredHash",current);sender.accept(new Protocol.Hello(Json.GSON.toJson(hello)));
+                NONCES.put(listener,pending);JsonObject hello=new JsonObject();hello.addProperty("coreVersion",dev.abros.rivet.Rivet.VERSION);hello.add("protocols",WireProtocols.current());hello.add("features",ConnectionCompatibility.features());hello.addProperty("studioModels",true);hello.addProperty("studioPack",true);hello.addProperty("protocolVersion",WireProtocols.version("pack"));hello.addProperty("nonce",pending.nonce());hello.addProperty("requiredHash",current);sender.accept(new Protocol.Hello(Json.GSON.toJson(hello)));
                 CompletableFuture.delayedExecutor(ServerDatabase.settings().number("connection.handshakeTimeout"),TimeUnit.SECONDS).execute(()->{if(server!=null)server.execute(dev.abros.rivet.core.Messages.capture(()->{if(NONCES.remove(listener,pending))listener.disconnect(Component.translatable("rivet.message.error_128401eb179e"));}));});
             }
         });

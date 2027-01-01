@@ -24,6 +24,7 @@ final class ClientStudio {
     static int audience;
     static String readiness="",loading="";
     static String audienceLabel(){return readiness.isEmpty()?Integer.toString(audience):readiness;}
+    static boolean muteMovies;
     static String commands="",stage="",nextStage="",outside="";
     static boolean hasDraft(StudioRun.Snapshot run){return bench!=null && bench.changedSince(run);}
     record ActorAction(java.util.UUID run,int pass,java.util.UUID actor,StudioPoint target,StudioRun.MoveStatus status){}
@@ -94,6 +95,7 @@ final class ClientStudio {
                 }
                 if(generation>epoch || generation==epoch && state!=null && update.sequence()>state.sequence()) {
                     timeline=packet.has("timeline");
+                    muteMovies=packet.has("muteMovies");
                     director=packet.has("director") && packet.get("director").getAsBoolean();
                     nextStage=director?Json.opt(packet,"nextStage",""):"";
                     outside=director?Json.opt(packet,"outside",""):"";
@@ -139,6 +141,7 @@ final class ClientStudio {
     }
     static void install() {
         NeoForge.EVENT_BUS.addListener(StudioWorldEffects::draw);
+        NeoForge.EVENT_BUS.addListener(StudioWorldEffects::horizon);
         NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.client.event.ClientTickEvent.Pre e)->{
             StudioWorldEdit.update();
             if(bench!=null)bench.updateMonitor(visibleWorkbench()==bench);

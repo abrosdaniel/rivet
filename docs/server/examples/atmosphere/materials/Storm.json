@@ -1,0 +1,46 @@
+{
+  "name": "Storm",
+  "layers": [
+    {
+      "kind": "EFFECT",
+      "duration": 8000,
+      "effect": {
+        "package": "emitter_rain",
+        "values": {
+          "wind": 0.17
+        }
+      }
+    },
+    {
+      "kind": "EFFECT",
+      "duration": 8000,
+      "effect": {
+        "type": "FOG",
+        "size": 100,
+        "binding": {
+          "values": {
+            "horizon": 80,
+            "density": 28,
+            "color": 7901359
+          },
+          "keys": []
+        }
+      }
+    },
+    {
+      "kind": "EFFECT",
+      "duration": 8000,
+      "effect": {
+        "type": "GRADE",
+        "size": 100,
+        "binding": {
+          "values": {
+            "temperature": -35,
+            "brightness": -12
+          },
+          "keys": []
+        }
+      }
+    }
+  ]
+}

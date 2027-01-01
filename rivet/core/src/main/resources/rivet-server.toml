@@ -395,6 +395,9 @@ sameDimension = false
 enabled = false
 # Импорт файлов авторами с правами Studio.
 mediaUpload = true
+# Размер одного исходного видео и всех видео библиотеки в МиБ.
+videoFileMiB = 16384
+videoLibraryMiB = 65536
 # Место для проектов одного автора и общей библиотеки сервера в МиБ.
 storageMiB = 256
 maxLibraryMiB = 1024

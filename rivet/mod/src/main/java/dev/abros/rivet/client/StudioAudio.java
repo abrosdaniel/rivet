@@ -54,30 +54,35 @@ final class StudioAudio {
         float duck=0;
         var music=new ArrayList<Voice>();
         for(var clip:scene.cues().reversed()){
-            if(clip.sound()==null || Boolean.TRUE.equals(clip.disabled()) || clip.pad()!=null && clip.pad()!=pad)continue;
+            boolean video=clip.resource()!=null && clip.resource().video();
+            if(video && (ClientStudio.active()!=null?ClientStudio.muteMovies:
+                Minecraft.getInstance().screen instanceof StudioWorkbench bench && bench.muteMovies()))continue;
+            if(!video && clip.sound()==null || Boolean.TRUE.equals(clip.disabled()) || clip.pad()!=null && clip.pad()!=pad)continue;
             if(frozen && clip.pad()==null && (clip.motion()==null || clip.motion().pause()==StudioMotion.Pause.FREEZE))continue;
             long time=clip.clock(position,padTime,paused);
             if(time<clip.start() || time>=clip.start()+clip.duration())continue;
-            var mix=clip.mixer();
-            if(!mix.audible(clip.sound(),clip.sourceTime(time)))continue;
+            var mix=video?new StudioMix(100,false,false,"",null):clip.mixer();
+            if(!video && !mix.audible(clip.sound(),clip.sourceTime(time)))continue;
             var level=Minecraft.getInstance().level;
             if(level==null || mix.origin()!=null && !level.dimension().location().toString().equals(mix.origin().dimension()))continue;
-            var samples=StudioTextures.samples(clip.sound());
-            if(samples==null || keep.size()>=32)continue;
+            var movie=video?StudioSkyShader.audio(clip.resource()):null;
+            var samples=video?null:StudioTextures.samples(clip.sound());
+            if(video && (movie==null || clip.sourceTime(time)>=movie.duration))continue;
+            if(!video && samples==null || keep.size()>=32)continue;
             keep.add(clip.id());
             var point=mix.origin()==null?null:StudioSpatial.center(clip,(int)time);
             var voice=voices.get(clip.id());
-            if(voice!=null && (!voice.mix.equals(mix) || clip.pad()!=null && stamp!=trigger || Math.abs(time-voice.time)>350)){
+            if(voice!=null && (voice.pcm!=samples || voice.movie!=movie || video && Math.abs(clip.sourceTime(time)-voice.offset-(ClientStudio.now()-voice.started))>180 || Math.abs(clip.sourceTime(time)-voice.lastSource)>350 || !voice.mix.equals(mix) || clip.pad()!=null && stamp!=trigger || Math.abs(time-voice.time)>350)){
                 voice.close();voice=null;
             }
             float gain=clip.opacity(time)*mix.gain()/100f;
             if(voice==null){
-                voice=new Voice(clip.id(),samples,mix.sampleTime(clip.sourceTime(time)),gain,mix);
+                voice=new Voice(clip.id(),movie,samples,mix.sampleTime(clip.sourceTime(time)),gain,mix);
                 if(point!=null)voice.position(point);
                 voices.put(clip.id(),voice);
                 Minecraft.getInstance().getSoundManager().play(voice);
             }else if(point!=null)voice.position(point);
-            voice.time=time;voice.gain(gain);
+            voice.lastSource=clip.sourceTime(time);voice.time=time;voice.gain(gain);
             if(!mix.speech())music.add(voice);
             else if(mix.settings().duck()>0){
                 float weight=1;
@@ -98,15 +103,19 @@ final class StudioAudio {
     static int playing(){return voices.size();}
     private static final class Voice extends AbstractTickableSoundInstance {
         private final StudioPcm pcm;
+        private final StudioMovie movie;
+        private volatile boolean closed;
+        private volatile Process decoder;
         private final StudioMix mix;
         private final long offset;
+        private final long started=ClientStudio.now();
         private final boolean repeat;
-        private long time;
-        Voice(UUID id,StudioPcm pcm,long offset,float volume,StudioMix mix){
+        private long time,lastSource;
+        Voice(UUID id,StudioMovie movie,StudioPcm pcm,long offset,float volume,StudioMix mix){
             super(SoundEvent.createVariableRangeEvent(ResourceLocation.fromNamespaceAndPath("rivet","studio/"+id)),
                 source(mix),SoundInstance.createUnseededRandom());
             this.mix=mix;this.pitch=mix.settings().speed()/100f;
-            this.pcm=pcm;this.offset=offset;this.volume=volume;
+            this.movie=movie;this.pcm=pcm;this.offset=offset;this.volume=volume;
             repeat=mix.repeat();
             var point=mix.origin();
             if(point==null){relative=true;attenuation=SoundInstance.Attenuation.NONE;}
@@ -115,7 +124,7 @@ final class StudioAudio {
         void position(net.minecraft.world.phys.Vec3 point){x=point.x;y=point.y;z=point.z;}
         void attenuate(float factor){volume*=factor;}
         void gain(float value){volume=value;}
-        void close(){stop();Minecraft.getInstance().getSoundManager().stop(this);}
+        void close(){closed=true;var p=decoder;if(p!=null)p.destroyForcibly();stop();Minecraft.getInstance().getSoundManager().stop(this);}
         @Override public void tick(){}
         @Override public boolean canStartSilent(){return true;}
         @Override public WeighedSoundEvents resolve(SoundManager manager){
@@ -123,6 +132,45 @@ final class StudioAudio {
             return new WeighedSoundEvents(location,null);
         }
         @Override public CompletableFuture<AudioStream> getStream(SoundBufferLibrary library,Sound sound,boolean loop){
+            if(movie!=null){
+                var result=new CompletableFuture<AudioStream>();
+                Thread.ofVirtual().name("Rivet movie audio").start(()->{
+                    try{
+                        var process=movie.sound(offset+Math.max(0,ClientStudio.now()-started));
+                        decoder=process;
+                        if(closed){process.destroyForcibly();result.cancel(false);return;}
+                        var input=process.getInputStream();
+                        var queue=new java.util.concurrent.ArrayBlockingQueue<byte[]>(24);
+                        var end=new byte[0];
+                        var stream=new AudioStream(){
+                            public AudioFormat getFormat(){return new AudioFormat(48000,16,2,true,false);}
+                            byte[] chunk;
+                            int at;
+                            public ByteBuffer read(int size){
+                                var out=ByteBuffer.allocateDirect(size);
+                                while(out.hasRemaining()){
+                                    if(chunk==end)break;
+                                    if(chunk==null || at==chunk.length){chunk=queue.poll();at=0;}
+                                    if(chunk==null){out.position(size);break;}
+                                    int n=Math.min(out.remaining(),chunk.length-at);
+                                    out.put(chunk,at,n);at+=n;
+                                }
+                                return out.position()==0?null:out.flip();
+                            }
+                            public void close(){closed=true;process.destroyForcibly();}
+                        };
+                        try(input){
+                            while(!closed){
+                                byte[] part=input.readNBytes(48000);
+                                while(!closed && !queue.offer(part.length==0?end:part,100,java.util.concurrent.TimeUnit.MILLISECONDS)){}
+                                if(queue.size()>=16 || part.length==0)result.complete(stream);
+                                if(part.length==0)break;
+                            }
+                        }finally{process.destroyForcibly();if(closed)result.cancel(false);}
+                    }catch(Exception e){result.completeExceptionally(e);}
+                });
+                return result;
+            }
             return CompletableFuture.completedFuture(new AudioStream(){
                 private final AudioFormat format=new AudioFormat(pcm.rate(),16,1,true,false);
                 private int cursor=pcm.position(offset);

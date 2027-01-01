@@ -11,9 +11,12 @@ import javax.sound.sampled.*;
 import net.minecraft.client.sounds.JOrbisAudioStream;
 
 /** Convert local files on a worker. Validate GLB or convert images and audio before transfer. */
-record StudioImport(String name,byte[] bytes,String details) {
+record StudioImport(String name,byte[] bytes,String details,Path source,long size,String hash) {
+    StudioImport(String name,byte[] bytes,String details){this(name,bytes,details,null,bytes.length,name.endsWith(".rivetpack")?Hashes.sha256(bytes):null);}
     private static final int LIMIT=StudioAsset.MAX_BYTES;
-    private static final List<String> formats=List.of("png","jpg","jpeg","webp","wav","ogg","glb");
+    private static final List<String> formats=java.util.stream.Stream.concat(
+        java.util.stream.Stream.of("png","jpg","jpeg","webp","wav","ogg","glb","rivetpack"),StudioVideo.formats().stream()).toList();
+    static boolean video(String name){return StudioVideo.formats().contains(extension(name));}
     static boolean accepts(String name){return formats.contains(extension(name));}
     private static String extension(String name){return name.substring(name.lastIndexOf('.')+1).toLowerCase(Locale.ROOT);}
     static Path choose(String label){
@@ -25,12 +28,34 @@ record StudioImport(String name,byte[] bytes,String details) {
             return file==null?null:Path.of(file);
         }
     }
+    static StudioImport pack(String base,byte[] raw,int max)throws IOException{
+        if(raw.length>max)throw new IOException("Pack too large");
+        var info=StudioPack.inspect(raw);
+        return new StudioImport(base.substring(0,Math.min(50,base.length()))+".rivetpack",raw,
+            info.name()+" · "+info.files()+" · "+((info.bytes()+1023)/1024)+" KiB");
+    }
     static StudioImport read(Path path,int kib)throws Exception{return read(path,kib,2097152);}
     static StudioImport read(Path path,int kib,int pixels)throws Exception{
-        if(!Files.isRegularFile(path,LinkOption.NOFOLLOW_LINKS) || Files.size(path)>LIMIT)throw new IOException();
+        return read(path,kib,pixels,null);
+    }
+    static StudioImport read(Path path,int kib,int pixels,Path root)throws Exception{
+        if(!Files.isRegularFile(path,LinkOption.NOFOLLOW_LINKS))throw new IOException();
         String file=path.getFileName().toString(),ext=extension(file);
         String base=file.substring(0,file.lastIndexOf('.')).strip().replaceAll("[^\\p{L}0-9 _-]","_");
         if(base.isEmpty() || base.length()>60 || !accepts(file))throw new IOException();
+        if(StudioVideo.formats().contains(ext) || ext.equals("rivetpack")){
+            long size=Files.size(path);
+            if(size<33 || size>kib*1024L)throw new IOException();
+            String details;
+            if(ext.equals("rivetpack")){
+                var summary=StudioPack.inspect(path);
+                details=summary.name()+" · "+summary.files();
+            }else{
+                var movie=new StudioMovie(StudioCodec.find(root),path,base+"."+ext);
+                details=StudioDesk.time(movie.duration)+" · "+movie.width+"×"+movie.height;
+            }
+            return new StudioImport(base+"."+ext,null,details,path,size,Hashes.sha256(path));
+        }
         byte[] raw;
         try(var in=Files.newInputStream(path,LinkOption.NOFOLLOW_LINKS)){raw=in.readNBytes(LIMIT+1);}
         if(raw.length>LIMIT)throw new IOException();

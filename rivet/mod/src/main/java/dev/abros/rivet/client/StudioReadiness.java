@@ -83,6 +83,7 @@ final class StudioReadiness {
         reply.addProperty("ticket",ticket);
         reply.addProperty("reason",reason);
         if(!hashes.isEmpty())reply.add("hashes",Json.GSON.toJsonTree(java.util.List.copyOf(hashes)));
+        if(reason.equals("need"))StudioTextures.offsets(reply,hashes);
         ServerMenuClient.request(reply);
     }
 

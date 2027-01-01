@@ -211,8 +211,8 @@ final class ServerStudio {
             }
             return;
         }
-        if(!pending.ready.containsAll(pending.participants.keySet()))return;
-        // The initial cast must be ready before arming commands. Later joins use the current timestamp.
+        // A slow video download must not hold back the entire audience.
+        if(!pending.canStart())return;
         show=pending.timeline==null?new StudioRun(pending.project,pending.index,pending.position,now()):
             new StudioRun(pending.timeline,pending.position,now());
         actions=pending.actions;
@@ -301,6 +301,7 @@ final class ServerStudio {
                 frame.getAsJsonObject("state").add("scene",sceneData.deepCopy());
             }else frame.addProperty("sameScene",true);
             frame.addProperty("director",p==director);
+            if(cast.options().getOrDefault(p.getUUID(),Set.of()).contains(StudioCast.Option.SILENT))frame.addProperty("muteMovies",true);
             if(p==director)stage(frame,state);
             if(liveMedia!=null && ServerIntegration.supports(p,"studio-models"))frame.addProperty("syncTicket",liveMedia.ticket.toString());
             if(liveMedia!=null && cameras){
@@ -402,6 +403,7 @@ final class ServerStudio {
         if(op.equals("uploadMedia")){
             if(!sequence || !assets(p) || !can(p,"create") || !ServerIntegration.supports(p,"studio-upload"))
                 throw new SecurityException();
+            if((Json.str(q,"name").endsWith(".rivetpack") || StudioAsset.video(Json.str(q,"name"))) && !ServerIntegration.supports(p,"studio-pack"))throw new SecurityException();
             StudioUploads.accept(p,q,reply,()->store==runtime && assets(p) && can(p,"create") && !p.hasDisconnected());
             return;
         }

@@ -1570,6 +1570,137 @@ public final class StudioHarness {
             if(t>deadline)throw new AssertionError("timeout "+step+" screen="+mc.screen);
             if(rejoin){rejoin=false;connect(mc);after=t+800;return;}
             if(mc.player==null || !ServerMenuClient.available())return;
+            if(mode.equals("film") || mode.equals("filmviewer")){
+                if(step==1 && mc.screen instanceof PauseScreen)mc.setScreen(null);
+                var state=ClientStudio.active();
+                if(mode.equals("filmviewer")){
+                    if(step==1 && mc.screen==null){System.out.println("STUDIO_GUEST_READY");next(100);}
+                    else if(step==2 && state!=null && state.phase()==StudioRun.Phase.PAUSED){
+                        if(ClientStudio.director || mc.screen!=null)throw new AssertionError("Viewer controls");
+                        frozen=state.position();run=state.run();next(750);
+                    }else if(step==3){
+                        if(state==null || state.position()!=frozen || StudioAudio.playing()!=0)throw new AssertionError("Pause drift");
+                        var cue=state.scene().cues().getFirst();
+                        var movie=cue.resource();
+                        if(!movie.video() || !StudioTextures.ready(movie) || StudioSkyShader.audio(movie)==null)throw new AssertionError("Missing video");
+                        System.out.println("STUDIO_MOVIE_PAUSE "+run+" "+frozen+" "+StudioSkyShader.frame(movie));
+                        shot("movie-paused-viewer");
+                        mc.level.disconnect();mc.disconnect();rejoin=true;next(750);
+                    }else if(step==4 && state!=null){
+                        if(!run.equals(state.run()) || frozen!=state.position() || state.phase()!=StudioRun.Phase.PAUSED ||
+                            StudioTextures.parts()!=0 || !StudioTextures.ready(state.scene().cues().getFirst().resource()))
+                            throw new AssertionError("Wrong video after reconnect");
+                        System.out.println("STUDIO_MOVIE_CACHE "+state.position());next(500);
+                    }else if(step==5 && state!=null && state.phase()==StudioRun.Phase.PLAYING && state.position()>frozen+500){
+                        if(!run.equals(state.run()) || StudioAudio.playing()==0)throw new AssertionError("Missing resumed sound");
+                        shot("movie-resumed");next(100);
+                    }else if(step==6 && state==null)finish();
+                }else switch(step){
+                    case 1 -> {
+                        if(mc.screen!=null || !ServerMenuClient.supports("studio-pack"))return;
+                        mc.options.guiScale().set(2);mc.resizeDisplay();mc.getConnection().sendCommand("rivet studio");next(1900);
+                    }
+                    case 2 -> {
+                        var name=System.getenv("RIVET_TEST_ITEM");
+                        edit(0,name);if(find(name)==null)return;
+                        requireClick(name);next(900);
+                    }
+                    case 3 -> {
+                        var bench=(StudioWorkbench)mc.screen;
+                        if(bench.preview().cues().isEmpty())return;
+                        if(bench.preview().cues().getFirst().duration()<12000)throw new AssertionError("Short film");
+                        shot("movie-editor");
+                        if("screen".equals(System.getenv("RIVET_TEST_VIDEO_PLACEMENT"))){
+                            requireClick(text("transformTime"));requireClick(text("toScreen"));
+                            if(bench.preview().cues().getFirst().effect().anchor()!=null)throw new AssertionError("Expected screen video");
+                            requireClick("×");step=31;after=t+750;return;
+                        }
+                        step=31;after=t+100;
+                    }
+                    case 31 -> {
+                        step=3;requireClick(text("showTo"));requireClick(text("fxAll"));next(400);
+                    }
+                    case 4 -> {requireClick(text("prepare"));next(1000);}
+                    case 5 -> {if(prepared("startShow")){requireClick(text("startShow"));confirm();next(500);}}
+                    case 6 -> {if(state!=null && state.position()>1750){requireClick(text("pause"));next(1400);}}
+                    case 7 -> {
+                        if(state==null || state.phase()!=StudioRun.Phase.PAUSED)throw new AssertionError("Not paused");
+                        var movie=state.scene().cues().getFirst().resource();
+                        System.out.println("STUDIO_MOVIE_PAUSE "+state.run()+" "+state.position()+" "+StudioSkyShader.frame(movie));
+                        shot("movie-paused");next(8200);
+                    }
+                    case 8 -> {requireClick(text("transport"));next(2700);}
+                    case 9 -> {requireClick(text("shortStop"));confirm();next(1000);}
+                    case 10 -> {if(state==null)finish();}
+                }
+                return;
+            }
+            if(mode.equals("portable")){
+                switch(step){
+                    case 1 -> {
+                        if(mc.screen instanceof PauseScreen)mc.setScreen(null);
+                        if(mc.screen!=null || !ServerMenuClient.supports("studio-pack"))return;
+                        mc.getConnection().sendCommand("rivet studio");next(1600);
+                    }
+                    case 2 -> {
+                        if(find(text("fx.RIFT"))==null)return;
+                        mc.screen.onFilesDrop(java.util.List.of(java.nio.file.Path.of(System.getenv("RIVET_TEST_MATERIAL"))));
+                        next(400);
+                    }
+                    case 3 -> {
+                        if(!(mc.screen instanceof UiConfirmDialog))return;
+                        shot("portable-import");confirm();next(1500);
+                    }
+                    case 4 -> {
+                        String name=System.getenv("RIVET_TEST_ITEM");
+                        edit(0,name);
+                        if(find(name)==null)return;
+                        requireClick(name);next(1200);
+                    }
+                    case 5 -> {
+                        var bench=(StudioWorkbench)mc.screen;
+                        if(bench.preview().cues().isEmpty())return;
+                        var fx=bench.preview().cues().getFirst().effect();
+                        if(fx==null || fx.binding()==null || fx.binding().file()==null || !StudioTextures.ready(fx.binding().file()))
+                            throw new AssertionError("Package missing in player");
+                        if(fx.binding().file().video()){
+                            if(StudioSkyShader.definition(fx).duration()<1000)throw new AssertionError("Movie duration");
+                            bench.worldSeek(900);
+                        }
+                        shot("portable-layer");edit(0,text("move.orbit"));requireClick(text("move.orbit"));next(800);
+                    }
+                    case 6 -> {
+                        if(((StudioWorkbench)mc.screen).preview().camera()==null)throw new AssertionError("Missing orbit");
+                        shot("portable-orbit");
+                        mc.options.guiScale().set(1);mc.resizeDisplay();step=61;after=t+500;
+                    }
+                    case 61 -> {
+                        shot("portable-camera-1");mc.options.guiScale().set(2);mc.resizeDisplay();next(500);
+                    }
+                    case 62 -> {
+                        shot("portable-camera-2");mc.options.guiScale().set(3);mc.resizeDisplay();next(500);
+                    }
+                    case 63 -> {
+                        shot("portable-camera-3");
+                        for(int i=0;i<UiPalette.names().size();i++){UiPalette.preview(i);if(UiPalette.light())break;}
+                        mc.resizeDisplay();next(500);
+                    }
+                    case 64 -> {
+                        shot("portable-camera-light");UiPalette.reload();mc.resizeDisplay();step=65;after=t+500;
+                    }
+                    case 65 -> {
+                        step=6;
+                        requireClick(text("travel.THROUGH"));requireClick(text("acceptEdit"));next(600);
+                    }
+                    case 7 -> {
+                        var bench=(StudioWorkbench)mc.screen;
+                        if(bench.preview().camera().shots().getFirst().mode()!=StudioPath.Travel.LINEAR)
+                            throw new AssertionError("Travel edit did not persist");
+                        finish();
+                    }
+                }
+                return;
+            }
             if(mode.equals("inspectCamera")){
                 if(step==1 && mc.screen==null && ServerMenuClient.supports("studio-sequence")){
                     mc.options.guiScale().set(2);mc.resizeDisplay();

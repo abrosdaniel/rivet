@@ -12,7 +12,7 @@ public final class StudioPcm {
     private final int maximum;
     private final int[] peaks=new int[96];
 
-    private StudioPcm(int rate,byte[] samples){
+    StudioPcm(int rate,byte[] samples){
         this.rate=rate;
         this.samples=samples;
         var data=ByteBuffer.wrap(samples).order(ByteOrder.LITTLE_ENDIAN);

@@ -55,7 +55,7 @@ public final class StudioOptics {
         add(DISTORTION,21,"motionBin",num("amplitude",0,10,2),num("frequency",1,24,6),num("speed",0,3,1));
         add(CHROMATIC,22,"motionBin",num("split",0,40,9),num("direction",0,360,0));
         add(DAZZLE,23,"motionBin",num("gain",0,5,3),num("radius",0,32,18),color(0xfff9e0));
-        add(FOG,24,"weatherBin",num("density",0,100,60),num("wind",-100,100,30),num("speed",0,3,1),color(0xdce4ed));
+        add(FOG,24,"weatherBin",num("density",0,100,60),num("wind",-100,100,30),num("speed",0,3,1),color(0xdce4ed),num("horizon",0,100,0));
         add(MOTES,25,"weatherBin",num("density",0,100,54),num("wind",-100,100,18),num("speed",0,3,1),color(0xfff2bd));
         add(SNOW,26,"weatherBin",num("density",0,100,68),num("wind",-100,100,-20),num("speed",0,3,1),color(0xf3faff));
         add(RAINDROPS,27,"weatherBin",num("density",0,100,65),num("refraction",0,5,1),num("speed",0,3,1));

@@ -28,6 +28,11 @@ final class StudioPreparation {
     final JsonObject reply;
     String problem="";
     boolean warm;
+    private final boolean film;
+    boolean joiningLive(){return film && timeline!=null && cast.group() && !warm;}
+    boolean canStart(){
+        return joiningLive()?ready.contains(author.getUUID()):ready.containsAll(participants.keySet());
+    }
     int reported=-1;
     long lastReport;
     private final Map<UUID,Long> rendered=new HashMap<>();
@@ -39,13 +44,14 @@ final class StudioPreparation {
     }
     private void fail(ServerPlayer player,String reason){
 
-        if(!problem.isEmpty())return;
+        if(!problem.isEmpty() || joiningLive() && player!=author)return;
         problem=reason;
         reply.addProperty("participant",player.getGameProfile().getName());
     }
 
     StudioPreparation(ServerPlayer author,StudioProject project,StudioCast cast,JsonObject q,JsonObject reply,long now,StudioImages media) {
         this.media=media;
+        film=media.chunks().keySet().stream().anyMatch(StudioAsset::video);
         var settings=ServerDatabase.settings();
         // One full round of 22 KiB chunks plus room for disk reads and network jitter.
         int ceiling=settings.number("studio.mediaBandwidthKiBps");
@@ -55,7 +61,7 @@ final class StudioPreparation {
         // Nine initial chunks per viewer share the same packet budget.
         terrainWait=Math.clamp(settings.number("studio.readyWorldSeconds")+
             (int)Math.ceil(cast.assignments().size()*9d/(20*settings.number("studio.cameraPackets"))),1,3600);
-        idle=(int)Math.max(Math.max(settings.number("studio.mediaIdleSeconds"),Math.min(600,round+15)),project.hasCamera()?terrainWait+3:0)*1000;
+        idle=(int)Math.max(Math.max(Math.max(film?300:0,settings.number("studio.mediaIdleSeconds")),Math.min(600,round+15)),project.hasCamera()?terrainWait+3:0)*1000;
         manifest=Json.GSON.toJsonTree(media.manifest());
         hashes=media.chunks().keySet().stream().map(StudioAsset::hash).collect(java.util.stream.Collectors.toUnmodifiableSet());
         large=hashes.size()>8 || media.chunks().keySet().stream().mapToLong(StudioAsset::size).sum()>1048576 ||
@@ -82,7 +88,9 @@ final class StudioPreparation {
         actions=q.has("live") && q.get("live").getAsBoolean()?new StudioActions(this):null;
     }
     static boolean supportsProject(ServerPlayer p,StudioProject project){
-        return (ServerIntegration.supports(p,"studio-models") || project.scenes().stream().flatMap(scene->scene.cues().stream())
+        return (ServerIntegration.supports(p,"studio-pack") || project.scenes().stream().flatMap(scene->scene.cues().stream())
+            .noneMatch(c->c.resource()!=null && (c.resource().video() || c.resource().name().startsWith("@fx-clip_"))))
+            && (ServerIntegration.supports(p,"studio-models") || project.scenes().stream().flatMap(scene->scene.cues().stream())
             .noneMatch(q->q.effect()!=null && q.effect().model()))
             && (ServerIntegration.supports(p,"studio-stream") || project.scenes().stream().flatMap(scene->scene.cues().stream())
             .noneMatch(c->c.resource()!=null && c.resource().size()>1024*1024))
@@ -184,16 +192,16 @@ final class StudioPreparation {
             if(!sent.add(id))return;
             var missing=new HashSet<String>();
             for(var hash:packet.getAsJsonArray("hashes"))missing.add(hash.getAsString());
-            var blocks=media.blocks(missing);
+            var blocks=media.blocks(missing,packet);
             if(blocks.hasNext()){
                 expires.put(id,now+idle);
-                totals.put(id,media.chunks().entrySet().stream().filter(e->missing.contains(e.getKey().hash())).mapToInt(e->e.getValue().size()).sum());
+                totals.put(id,blocks.remaining());
                 delivered.remove(id);
                 String token=ticket.toString();
                 StudioImages.delivery.offer(key(id),
                     ()->ServerStudio.serving(this) && participants.get(id)==p && available(p) &&
                         StudioImages.now()<=expires.getOrDefault(id,deadline),
-                    ()->p.connection.getConnection().channel().isWritable(),()->{
+                    ()->p.connection.getConnection().channel().isWritable() && blocks.ready(),()->{
                         blocks.next().send(p,token);delivered.merge(id,1,Integer::sum);
                         expires.put(id,StudioImages.now()+idle);
                         return blocks.hasNext();
@@ -252,7 +260,7 @@ final class StudioPreparation {
             String state=!done?(mediaReady.contains(id)?"loadingWorld":"loadingFiles"):
                 !live?"readyAudience":!heard.containsKey(id) || now-heard.get(id)>3500?"syncUnknown":
                 rendered(p,now)?"sync":"loadingWorld";
-            int percent=done?100:Math.min(99,100*delivered.getOrDefault(id,0)/Math.max(1,totals.getOrDefault(id,1)));
+            int percent=done?100:(int)Math.min(99,100L*delivered.getOrDefault(id,0)/Math.max(1,totals.getOrDefault(id,1)));
             if(!done && ServerIntegration.supports(p,"studio-models")){
                 String value=state+percent;
                 if(!value.equals(notices.put(id,value))){

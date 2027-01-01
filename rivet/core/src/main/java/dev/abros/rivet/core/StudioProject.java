@@ -135,7 +135,7 @@ public record StudioProject(UUID id, int format, long revision, UUID owner, Stri
                 }
             }
             check(start >= 0 && duration >= 1 && duration <= StudioSequence.MAX_TIME);
-            check((kind==Kind.IMAGE)==(image!=null) && (image==null || !image.audio() && !image.program() && !image.model()));
+            check((kind==Kind.IMAGE)==(image!=null) && (image==null || !image.audio() && !image.program() && !image.model() && !image.video()));
             check((kind==Kind.COMMAND)==(command!=null));
             check(command==null || keys==null && pad==null);
             check((kind==Kind.EFFECT)==(effect!=null));
@@ -247,7 +247,7 @@ public record StudioProject(UUID id, int format, long revision, UUID owner, Stri
                     boolean screen=cue.effect.type().screenOnly();
                     effects.add(new StudioEffect.Sample(cue.effect,(int)cue.sourceTime(time),value,rgb,pose,period,
                         screen?cue.edgeStart():0,screen?cue.edgeLength():period,
-                        cue.effect.type()==StudioEffect.Type.DISSOLVE?cue.id():null));
+                        cue.effect.type()==StudioEffect.Type.DISSOLVE || cue.resource()!=null && cue.resource().video()?cue.id():null));
                 }
                 else if (cue.kind == Kind.FADE) {fade = value; background=rgb;}
                 else if(cue.kind==Kind.IMAGE){image=cue.image;imageOpacity=value;}
@@ -293,7 +293,7 @@ public record StudioProject(UUID id, int format, long revision, UUID owner, Stri
     public boolean hasActorTarget(){return scenes.stream().anyMatch(s->s.actorTarget()!=null);}
     public boolean hasEffects(){return scenes.stream().flatMap(scene->scene.cues().stream()).anyMatch(c->c.effect()!=null);}
     public boolean hasMedia(){return scenes.stream().flatMap(scene->scene.cues().stream()).anyMatch(c->c.resource()!=null);}
-    public boolean hasSound(){return scenes.stream().flatMap(scene->scene.cues().stream()).anyMatch(c->c.sound()!=null);}
+    public boolean hasSound(){return scenes.stream().flatMap(scene->scene.cues().stream()).anyMatch(c->c.sound()!=null || c.resource()!=null && c.resource().video());}
     public boolean hasCamera() {return scenes.stream().anyMatch(s->s.camera!=null);}
     public StudioProject version(long value) { return new StudioProject(id,format,value,owner,name,scenes); }
     // Parsed decimals use the written value of a float, not its widened double.

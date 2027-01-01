@@ -1,0 +1,57 @@
+{
+  "format": 1,
+  "id": "emitter_fire",
+  "name": "Fire",
+  "author": "Rivet",
+  "width": 12,
+  "height": 8,
+  "duration": 8000,
+  "parameters": [
+    {
+      "id": "speed",
+      "label": "Скорость",
+      "type": "number",
+      "min": -3,
+      "max": 3,
+      "value": -0.55
+    },
+    {
+      "id": "wind",
+      "label": "Ветер",
+      "type": "number",
+      "min": -2,
+      "max": 2,
+      "value": 0.07
+    },
+    {
+      "id": "density",
+      "label": "Плотность",
+      "type": "number",
+      "min": 0,
+      "max": 1,
+      "value": 0.62
+    },
+    {
+      "id": "size",
+      "label": "Радиус",
+      "type": "number",
+      "min": 0.005,
+      "max": 0.35,
+      "value": 0.14
+    },
+    {
+      "id": "stretch",
+      "label": "Длина",
+      "type": "number",
+      "min": 1,
+      "max": 12,
+      "value": 3
+    },
+    {
+      "id": "ink",
+      "label": "Цвет",
+      "type": "color",
+      "value": 16737044
+    }
+  ]
+}

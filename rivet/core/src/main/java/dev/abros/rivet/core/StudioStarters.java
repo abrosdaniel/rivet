@@ -21,7 +21,14 @@ public final class StudioStarters {
             new StudioEffect(type,100,null)).animate(new StudioMotion(enter,leave,Pause.FREEZE,List.of()));
     }
 
-    public static final List<String> PRESETS=List.of("quake","wake","warp","end");
+    public static final List<String> PRESETS=List.of("quake","wake","warp","end","dawn","frost","cinders");
+
+    private static Cue atmosphere(StudioEffect.Type type,Map<String,Double> values){
+        var fx=new StudioEffect(type,100,null).bind(new StudioBinding(null,values,List.of()));
+        var fade=new Edge(Style.FADE,500,Curve.of(Ease.BOTH));
+        return new Cue(UUID.randomUUID(),Kind.EFFECT,0,10000,"",null,null,null,null,null,null,null,null,fx)
+            .animate(new StudioMotion(fade,fade,Pause.FREEZE,List.of()));
+    }
 
     // Presets expand into regular editable layers. Each insertion receives fresh identifiers.
     private static Cue layer(StudioEffect.Type type,int start,int duration,String parameter,int... points){
@@ -36,6 +43,18 @@ public final class StudioStarters {
     }
     public static List<Cue> preset(String id){
         return switch(id){
+            case "dawn" -> List.of(
+                atmosphere(FOG,Map.of("horizon",80d,"color",(double)0xffac78,"density",21d)),
+                atmosphere(GRADE,Map.of("brightness",10d,"temperature",46d)),
+                atmosphere(BLOOM,Map.of("gain",.85)));
+            case "frost" -> List.of(
+                atmosphere(FOG,Map.of("horizon",95d,"color",(double)0x91bde1,"density",45d)),
+                atmosphere(GRADE,Map.of("temperature",-55d,"saturation",65d)),
+                atmosphere(SNOW,Map.of("density",54d,"speed",.7)));
+            case "cinders" -> List.of(
+                atmosphere(FOG,Map.of("horizon",95d,"color",(double)0x963c26,"density",58d)),
+                atmosphere(GRADE,Map.of("brightness",-18d,"temperature",72d)),
+                atmosphere(ASHES,Map.of("density",62d)),atmosphere(SPARKS,Map.of("density",28d)));
             case "quake" -> List.of(
                 layer(SHAKE,0,5000,"amplitude",0,0,650,4,1850,1,2300,5,5000,0),
                 layer(MOTES,350,5650,"density",0,5,2200,95,5650,18),

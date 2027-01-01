@@ -30,7 +30,10 @@ public record StudioPath(String dimension,List<Shot> shots,int returnMs,List<Cli
                 fov+(to.fov-fov)*t);
         }
     }
-    public record Shot(UUID id,int ms,Pose pose) {
+    public enum Travel { THROUGH, LINEAR, IN, OUT, SMOOTH }
+    public record Shot(UUID id,int ms,Pose pose,Travel travel) {
+        public Shot(UUID id,int ms,Pose pose){this(id,ms,pose,Travel.THROUGH);}
+        public Travel mode(){return travel==null?Travel.SMOOTH:travel;}
         public Shot { Objects.requireNonNull(id);Objects.requireNonNull(pose);if(ms<0)throw new IllegalArgumentException(); }
     }
     public StudioPath {
@@ -111,7 +114,7 @@ public record StudioPath(String dimension,List<Shot> shots,int returnMs,List<Cli
         var moving=new ArrayList<>(keys(c));
         if(clips==null && moving.getLast().ms<c.end-c.back)
             moving.add(new Shot(UUID.randomUUID(),c.end-c.back,moving.getLast().pose));
-        return replace(c,moving.stream().map(k->new Shot(k.id,Math.addExact(k.ms,delta),k.pose)).toList(),c.back,length);
+        return replace(c,moving.stream().map(k->new Shot(k.id,Math.addExact(k.ms,delta),k.pose,k.travel)).toList(),c.back,length);
     }
     public StudioPath insert(int start,int end,Pose pose,int length){
         var spans=new ArrayList<>(intervals(length));
@@ -124,6 +127,58 @@ public record StudioPath(String dimension,List<Shot> shots,int returnMs,List<Cli
         spans.sort(Comparator.comparingInt(Clip::start));
         next.sort(Comparator.comparingInt(Shot::ms));
         return new StudioPath(dimension,next,0,spans);
+    }
+    /** Editable keys in the horizontal plane relative to the author's look direction. */
+    public static List<Shot> preset(String name,int start,int end,Pose body){
+        int steps=switch(name){case "orbit"->16;case "push"->1;case "shake"->24;default->throw new IllegalArgumentException();};
+        if(start<0 || end-start<steps)throw new IllegalArgumentException();
+        var result=new ArrayList<Shot>();
+        double yaw=Math.toRadians(body.yaw),pitch=Math.toRadians(body.pitch);
+        for(int i=0;i<=steps;i++){
+            double t=i/(double)steps;
+            double x=body.x,y=body.y,z=body.z;
+            float a=body.yaw,b=body.pitch,r=body.roll,f=body.fov;
+            if(name.equals("orbit")){
+                double angle=yaw+t*2*Math.PI,radius=6*Math.cos(pitch);
+                x+=radius*(Math.sin(angle)-Math.sin(yaw));
+                z+=radius*(Math.cos(yaw)-Math.cos(angle));
+                a+=360*t;
+            }else if(name.equals("push")){
+                x-=Math.sin(yaw)*Math.cos(pitch)*4*t;
+                y-=Math.sin(pitch)*4*t;
+                z+=Math.cos(yaw)*Math.cos(pitch)*4*t;
+                f=(float)Math.max(10,f*(1-.3*t));
+            }else if(i>0 && i<steps){
+                double falloff=1-t;
+                a+=Math.sin(i*2.7)*falloff*2;
+                b=(float)Math.clamp(b+Math.sin(i*4.4)*falloff*1.6,-90,90);
+                r=(float)Math.clamp(r+Math.sin(i*1.9)*falloff*2,-180,180);
+            }
+            result.add(new Shot(UUID.randomUUID(),start+(int)((long)(end-start)*i/steps),new Pose(x,y,z,a,b,r,f),name.equals("push")?Travel.SMOOTH:Travel.THROUGH));
+        }
+        return List.copyOf(result);
+    }
+    /** Assign time proportional to distance. Stationary keys may encode holds or pans; never erase them. */
+    public StudioPath pace(Clip clip,int length){
+        var old=keys(clip);
+        if(old.size()<3)throw new IllegalArgumentException("Need intermediate keys");
+        double[] distance=new double[old.size()];
+        for(int i=1;i<old.size();i++){
+            var a=old.get(i-1).pose;
+            var b=old.get(i).pose;
+            double step=Math.hypot(Math.hypot(a.x-b.x,a.z-b.z),a.y-b.y);
+            if(step<.000001)throw new IllegalArgumentException("Stationary camera");
+            distance[i]=distance[i-1]+step;
+        }
+        var result=new ArrayList<Shot>();
+        int last=old.size()-1,span=old.getLast().ms-clip.start;
+        for(int i=0;i<old.size();i++){
+            var shot=old.get(i);
+            int ms=i==0?clip.start:Math.clamp(clip.start+Math.round(span*distance[i]/distance[last]),
+                result.getLast().ms+1,old.getLast().ms-(last-i));
+            result.add(new Shot(shot.id,ms,shot.pose,Travel.THROUGH));
+        }
+        return replace(clip,result,clip.end-old.getLast().ms,length);
     }
     public static StudioPath start(String dimension,int start,int end,Pose pose){
         if(start>=end)throw new IllegalArgumentException("Empty camera interval");
@@ -158,6 +213,43 @@ public record StudioPath(String dimension,List<Shot> shots,int returnMs,List<Cli
         for(int i=1;i<list.size();i++)if(list.get(i-1).ms>=list.get(i).ms)throw new IllegalArgumentException();
         return replace(c,list,back,length);
     }
+    // Monotone cubic Hermite interpolation in real time. No overshoot on a stop or reversal.
+    private static double tangent(double a,double b){
+        return a*b<=0?0:2*a*b/(a+b);
+    }
+    private static double span(Shot prev,Shot a,Shot b,Shot next,double t,java.util.function.ToDoubleFunction<Pose> axis,boolean angle){
+        double x=axis.applyAsDouble(a.pose),delta=axis.applyAsDouble(b.pose)-x;
+        if(angle)delta=Math.IEEEremainder(delta,360);
+        if(a.mode()!=Travel.THROUGH)return x+delta*t;
+        double dt=b.ms-a.ms,v=delta/dt,left=v,right=v;
+        if(prev!=null){
+            double d=x-axis.applyAsDouble(prev.pose);
+            left=tangent((angle?Math.IEEEremainder(d,360):d)/(a.ms-prev.ms),v);
+        }
+        if(next!=null){
+            double d=axis.applyAsDouble(next.pose)-axis.applyAsDouble(b.pose);
+            right=tangent(v,(angle?Math.IEEEremainder(d,360):d)/(next.ms-b.ms));
+        }
+        // With only one neighbouring slope, mirror it at the endpoint. This keeps
+        // a turn back to the starting pose centred in time, including across ±180°.
+        if(prev==null)left=right;
+        if(next==null)right=left;
+        return x+delta*t*t*(3-2*t)+dt*t*(1-t)*((1-t)*left-t*right);
+    }
+    private Pose segment(Clip c,int i,double time){
+        var a=shots.get(i-1);var b=shots.get(i);
+        var p=i>1 && shots.get(i-2).ms>=c.start?shots.get(i-2):null;
+        var q=i+1<shots.size() && shots.get(i+1).ms<=c.end-c.back?shots.get(i+1):null;
+        double t=switch(a.mode()){
+            case IN -> time*time;
+            case OUT -> time*(2-time);
+            case SMOOTH -> time*time*(3-2*time);
+            default -> time;
+        };
+        return new Pose(span(p,a,b,q,t,Pose::x,false),span(p,a,b,q,t,Pose::y,false),span(p,a,b,q,t,Pose::z,false),
+            (float)span(p,a,b,q,t,Pose::yaw,true),(float)span(p,a,b,q,t,Pose::pitch,false),
+            (float)Math.IEEEremainder(span(p,a,b,q,t,Pose::roll,true),360),(float)span(p,a,b,q,t,Pose::fov,false));
+    }
     public Pose sample(long position,int length,Pose body) {
         var c=at(position,length);
         if(c==null)return body;
@@ -165,7 +257,7 @@ public record StudioPath(String dimension,List<Shot> shots,int returnMs,List<Cli
         var before=shots.get(next-1);
         if(next<shots.size() && shots.get(next).ms<=c.end-c.back){
             var after=shots.get(next);
-            return before.pose.interpolate(after.pose,(float)(position-before.ms)/(after.ms-before.ms));
+            return segment(c,next,(double)(position-before.ms)/(after.ms-before.ms));
         }
         if(c.back>0 && position>=c.end-c.back)
             return before.pose.interpolate(body,(float)(position-c.end+c.back)/c.back);

@@ -1,0 +1,19 @@
+float light=0;
+repeat 3 {
+    float depth=.56+.22*k;
+    vec2 grid=vec2(12,12/stretch)*depth;
+    vec2 q=(p-vec2(wind,speed)*time*depth)*grid;
+    vec2 cell=floor(q);
+    float seed=hash(cell+vec2(k*55,17));
+    vec2 offset=vec2(seed,hash(cell+vec2(70,k)))*.36+.32;
+    vec2 delta=fract(q)-offset;
+    float r=length(delta)/max(.001,size*depth);
+    float spark=exp(-r*r*1.6)+.22*exp(-r*1.4);
+    light+=spark*step(seed,density)*depth;
+}
+float edge=1-smoothstep(.72,1,max(abs(p.x),abs(p.y)));
+vec2 drift=p-vec2(wind,speed)*time;
+float plume=cloud(drift*3+vec2(light));
+float base=(1-smoothstep(.08,.82,abs(p.x)))*smoothstep(-.86,.8,p.y);
+light=(light+plume*plume*3)*base*density*2;
+return vec4(mix(ink,vec3(1),clamp(light*.32,0,1)),clamp(light,0,1)*edge);

@@ -49,7 +49,7 @@ final class StudioShots {
         } else {
             var pose=new StudioPath.Pose(Double.parseDouble(values[1]),Double.parseDouble(values[2]),Double.parseDouble(values[3]),
                 Float.parseFloat(values[4]),Float.parseFloat(values[5]),Float.parseFloat(values[6]),Float.parseFloat(values[7]));
-            copy.put(time,new StudioPath.Shot(old==null?UUID.randomUUID():old.id(),time,pose));
+            copy.put(time,new StudioPath.Shot(old==null?UUID.randomUUID():old.id(),time,pose,old==null?StudioPath.Travel.THROUGH:old.travel()));
         }
         var path=copy.isEmpty()?null:new StudioPath(dimension,List.copyOf(copy.values()),Integer.parseInt(values[8]));
         if(path!=null && path.shots().getLast().ms()>length-path.returnMs())throw new IllegalArgumentException();

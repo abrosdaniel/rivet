@@ -49,7 +49,12 @@ public record StudioPart(int index,boolean last,byte[] data) implements CustomPa
                 if(request)Protocol.featureRequest.accept(json,context);
                 else if(Protocol.acceptsFeatureState.test(context.connection()))Protocol.featureState.accept(json);
             };
-            if(request)Ingress.dispatch(Math.min(text.length(),1024*1024),context,deliver);
+            // Full compressed input is metered above. File windows have a separate, bounded cadence.
+            if(request){
+                boolean file=kind.equals("studio") && Json.opt(json,"op","").equals("uploadMedia") && json.has("sha")
+                    && text.length()<=704*1024 && Json.opt(json,"bytes","").length()>=text.length()-2048;
+                Ingress.dispatch(file?text.length()/4:Math.min(text.length(),1024*1024),context,deliver);
+            }
             else context.enqueueWork(deliver);
         }catch(Exception invalid){
             slot.set(null);

@@ -40,6 +40,30 @@ final class StudioWorldEffects {
         return null;
     }
 
+    static void horizon(net.neoforged.neoforge.client.event.ViewportEvent.ComputeFogColor event){
+        var mc=Minecraft.getInstance();
+        if(mc.level==null || mc.player==null || event.getCamera()!=mc.gameRenderer.getMainCamera() ||
+            event.getCamera().getFluidInCamera()!=net.minecraft.world.level.material.FogType.NONE)return;
+        var frame=current(mc);
+        if(frame==null)return;
+        for(var sample:frame.effects()){
+            var fx=sample.effect();
+            if(fx.type()!=StudioEffect.Type.FOG || fx.binding()==null)continue;
+            double blend=sample.strength();
+            int rgb=0;
+            for(var p:dev.abros.rivet.core.StudioOptics.spec(fx.type()).definition().parameters()){
+                double value=fx.binding().value(p,sample.elapsed());
+                switch(p.id()){
+                    case "horizon","intensity" -> blend*=value/100;
+                    case "color" -> rgb=(int)value;
+                }
+            }
+            float a=(float)blend;
+            event.setRed(event.getRed()*(1-a)+a*((rgb>>16)&255)/255f);
+            event.setGreen(event.getGreen()*(1-a)+a*((rgb>>8)&255)/255f);
+            event.setBlue(event.getBlue()*(1-a)+a*(rgb&255)/255f);
+        }
+    }
     static void draw(RenderLevelStageEvent event){
         if(event.getStage()!=RenderLevelStageEvent.Stage.AFTER_PARTICLES)return;
         var mc=Minecraft.getInstance();
@@ -80,6 +104,10 @@ final class StudioWorldEffects {
                 matrix.scale(1,-1,(float)(pose.width()*a.width()*a.scale()/2));
                 StudioMeshes.submit(plane.sample(),matrix,v.lengthSqr()>StudioMeshes.lodRangeSquared());
             }else if(StudioSkyShader.supports(plane.sample())){
+                var file=plane.sample().effect().binding();
+                // Minecraft looks along +Z at yaw zero. Read the film from either side.
+                if(file!=null && file.file()!=null && file.file().video() &&
+                    v.x*matrix.m20()+v.y*matrix.m21()+v.z*matrix.m22()>0)matrix.scale(-1,1,1);
                 StudioSkyShader.draw(matrix,buffers.getBuffer(StudioSkyShader.LAYER),plane.sample(),0,0,1);
                 buffers.endBatch(StudioSkyShader.LAYER);
             }else StudioEffects.world(matrix,buffers.getBuffer(LAYER),plane.sample(),mc.options.particles().get());
