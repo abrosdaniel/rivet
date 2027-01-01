@@ -12,7 +12,7 @@ import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 @EventBusSubscriber(modid="rivet",value=Dist.CLIENT)
 public final class TradeHarness {
- private static int step=-1;private static long deadline,next,dropSyncDeadline,dragSyncDeadline;private static boolean done;private static String id;
+ private static int step=-1;private static long deadline,next,dropSyncDeadline,dragSyncDeadline,offerSyncDeadline;private static boolean done;private static String id;
  @SubscribeEvent public static void tick(net.neoforged.neoforge.client.event.ClientTickEvent.Post e){String address=System.getenv("RIVET_TRADE_ADDRESS"),scenario=System.getenv("RIVET_TRADE_SCENARIO");if(address==null||done)return;var mc=Minecraft.getInstance();long now=System.currentTimeMillis();try{
   if(step<0){if(!(mc.screen instanceof TitleScreen))return;deadline=now+(scenario.equals("latency")?300000:120000);ConnectScreen.startConnecting(mc.screen,mc,ServerAddress.parseString(address),new ServerData("Trades",address,ServerData.Type.OTHER),false,null);step=0;return;}
   if(!scenario.equals("review")&&now>deadline)throw new IllegalStateException("Timeout "+scenario+" step="+step+" screen="+(mc.screen==null?"none":mc.screen.getClass().getName()));
@@ -132,12 +132,34 @@ public final class TradeHarness {
   if(scenario.equals("offer")){
    if(step==0){command("tradeFixture seed");step++;}
    else if(step==1){command("rivet trade RivetTradeB");step++;}
-   else if(menu!=null&&step>=2&&step<=5){click(menu,TradeMenu.HOTBAR+step-2,0,ClickType.QUICK_MOVE);step++;}
-   else if(menu!=null&&step==6){check(menu.getSlot(0).getItem().getCount()==256,"aggregate > stack");id=menu.dealId;click(menu,0,1,ClickType.PICKUP);step++;}
-   else if(menu!=null&&step==7){check(menu.getCarried().getCount()==64,"bounded cursor");mc.player.closeContainer();step++;}
+   else if(menu!=null&&step>=2&&step<=6){
+    // Transfers are durable and server-authoritative. Do not send the next click while one is pending.
+    int expected=(step-2)*64;
+    var offered=menu.getSlot(0).getItem();
+    if(step>2 && offered.getCount()==expected-64 && now<offerSyncDeadline){next=now+50;return;}
+    check(offered.getCount()==expected && (expected==0 || offered.is(Items.DIAMOND)),
+        "offer expected="+expected+" actual="+offered.getCount()+" revision="+menu.revision);
+    if(step<6){
+     int slot=TradeMenu.HOTBAR+step-2;
+     var source=menu.getSlot(slot).getItem();
+     check(source.is(Items.DIAMOND)&&source.getCount()==64,"expected full diamond stack in slot "+slot);
+     click(menu,slot,0,ClickType.QUICK_MOVE);
+    }else{
+     check(offered.getCount()==256,"aggregate > stack");
+     id=menu.dealId;click(menu,0,1,ClickType.PICKUP);
+    }
+    offerSyncDeadline=now+5000;step++;
+   }
+   else if(menu!=null&&step==7){
+    if(menu.getCarried().isEmpty()&&now<offerSyncDeadline){next=now+50;return;}
+    check(menu.getCarried().getCount()==64,"bounded cursor");mc.player.closeContainer();step++;
+   }
    else if(step==8){command("rivet tradeopen "+id);step++;}
-   else if(menu!=null&&step==9){check(menu.getCarried().getCount()==64,"cursor survives close");click(menu,0,0,ClickType.PICKUP);step++;}
-   else if(menu!=null&&step==10){check(menu.getSlot(0).getItem().getCount()==256,"cursor returned");action(menu,0);step++;}
+   else if(menu!=null&&step==9){check(menu.getCarried().getCount()==64,"cursor survives close");click(menu,0,0,ClickType.PICKUP);offerSyncDeadline=now+5000;step++;}
+   else if(menu!=null&&step==10){
+    if(menu.getSlot(0).getItem().getCount()==192&&now<offerSyncDeadline){next=now+50;return;}
+    check(menu.getCarried().isEmpty()&&menu.getSlot(0).getItem().getCount()==256,"cursor returned");action(menu,0);step++;
+   }
    else if(menu!=null&&step==11&&menu.status.equals("open")){capture("offer");finish(scenario);}
   }else if(scenario.equals("counter")){
    if(step==0){command("tradeFixture open");step++;}
