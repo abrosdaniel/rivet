@@ -54,9 +54,16 @@ public record StudioSequence(int format,UUID id,UUID owner,long revision,String 
         }
         public Gate target(Integer next){return new Gate(condition,value,source,point,next);}
     }
-    public record Anchor(int ms,String name,Stop stop,Gate gate) {
+    public enum Part { CLIP, START, END, KEY }
+    public record Link(UUID id,Part part,int sourceMs){
+        public Link{check(id!=null && part!=null && sourceMs>=0 && (part==Part.KEY || sourceMs==0));}
+    }
+    public record Anchor(int ms,String name,Stop stop,Gate gate,List<Link> links) {
+        public Anchor(int ms,String name,Stop stop,Gate gate){this(ms,name,stop,gate,null);}
+        public List<Link> attached(){return links==null?List.of():links;}
+        public Anchor linked(List<Link> value){return new Anchor(ms,name,stop,gate,value.isEmpty()?null:value);}
         public Anchor(int ms,String name,Stop stop){this(ms,name,stop,null);}
-        public Anchor { check(ms>0 && label(name) && stop!=null); }
+        public Anchor { if(links!=null)links=List.copyOf(links);check(ms>0 && label(name) && stop!=null); }
     }
     public record Clip(Cue cue,String audience) {
         public Clip { check(cue!=null && (cue.command()==null || audience==null)); }
@@ -81,9 +88,11 @@ public record StudioSequence(int format,UUID id,UUID owner,long revision,String 
                 cue.locked(),cue.disabled(),cue.keys(),cue.pad(),cue.image(),cue.sound(),cue.mix(),cue.effect(),cue.command(),cue.source(),cue.motion(),cue.styles()),audience);
         }
     }
-    public record Track(String name,boolean locked,boolean muted,List<Clip> clips) {
+    public record Track(String name,boolean locked,boolean muted,List<Clip> clips,Integer color,String folder) {
+        public Track(String name,boolean locked,boolean muted,List<Clip> clips){this(name,locked,muted,clips,null,null);}
+        public Track items(List<Clip> value){return new Track(name,locked,muted,value,color,folder);}
         public Track {
-            check(label(name));
+            check(label(name) && (folder==null || label(folder)));
             clips=clips.stream().sorted(Comparator.comparingInt(c->c.cue.start())).toList();
             int edge=0;
             for(var clip:clips){
@@ -128,6 +137,8 @@ public record StudioSequence(int format,UUID id,UUID owner,long revision,String 
             check(ids.add(c.cue.id()) && c.cue.start()<=length-c.cue.duration());
         }
 
+        var linked=new HashSet<UUID>();
+        for(var a:anchors)for(var link:a.attached())check(ids.contains(link.id) && linked.add(link.id));
         if(camera!=null)check(camera.minimumLength()<=length);
     }
     /** Return the same document for an invalid drop. Adjacent anchors never overwrite one another. */
@@ -135,11 +146,59 @@ public record StudioSequence(int format,UUID id,UUID owner,long revision,String 
         var old=anchors.get(index);
         if(ms<=0 || ms>=length || anchors.stream().anyMatch(a->a.ms==ms))return this;
         var list=new ArrayList<>(anchors);
-        list.set(index,new Anchor(ms,old.name,old.stop,old.gate));
+        var next=new ArrayList<Link>();
+        var lanes=new ArrayList<>(tracks);
+        try{
+            int delta=ms-old.ms;
+            var links=new HashMap<UUID,Link>();
+            for(var link:old.attached())links.put(link.id,link);
+            for(int i=0;i<lanes.size() && !links.isEmpty();i++){
+                var track=tracks.get(i);
+                var items=new ArrayList<Clip>();
+                for(var clip:track.clips){
+                    var q=clip.cue;var link=links.remove(q.id());
+                    if(link==null){items.add(clip);continue;}
+                    check(!track.locked && !Boolean.TRUE.equals(q.locked()));
+                    items.add(switch(link.part){
+                        case CLIP -> clip.at(q.start()+delta,q.duration(),false);
+                        case START -> clip.resize(q.start()+delta,q.duration()-delta,true);
+                        case END -> clip.resize(q.start(),q.duration()+delta,false);
+                        case KEY -> new Clip(moveKeys(q,link.sourceMs,link.sourceMs+delta),clip.audience);
+                    });
+                    next.add(link.part==Part.KEY?new Link(link.id,link.part,link.sourceMs+delta):link);
+                }
+                lanes.set(i,track.items(items));
+            }
+        }catch(IllegalArgumentException ex){return this;}
+        list.set(index,new Anchor(ms,old.name,old.stop,old.gate).linked(next));
         list.replaceAll(a->a.gate!=null && Objects.equals(a.gate.target,old.ms)
-            ?new Anchor(a.ms,a.name,a.stop,a.gate.target(ms)):a);
+            ?new Anchor(a.ms,a.name,a.stop,a.gate.target(ms),a.links):a);
         list.sort(Comparator.comparingInt(Anchor::ms));
-        return edit(tracks,list);
+        try{return edit(lanes,list);}catch(IllegalArgumentException ex){return this;}
+    }
+    private static Cue moveKeys(Cue q,int from,int to){
+        check(to>=q.sourceOffset() && to<=q.sourceOffset()+q.duration());
+        var m=q.animation();
+        boolean motion=m.keys().stream().anyMatch(k->k.ms()==from);
+        if(motion)q=q.animate(new StudioMotion(m.in(),m.out(),m.pause(),m.keys().stream()
+            .map(k->k.ms()==from?new StudioMotion.Key(k.channel(),to,k.value(),k.curve()):k)
+            .sorted(Comparator.comparingInt(StudioMotion.Key::ms)).toList(),m.blend()));
+        var binding=q.effect()==null?null:q.effect().binding();
+        if(binding==null || binding.keys().stream().noneMatch(k->k.ms()==from)){check(motion);return q;}
+        var updated=new StudioBinding(binding.file(),binding.values(),binding.keys().stream()
+            .map(k->k.ms()==from?new StudioBinding.Key(k.id(),to,k.value(),k.curve()):k).toList());
+        return new Cue(q.id(),q.kind(),q.start(),q.duration(),q.text(),q.group(),q.locked(),q.disabled(),q.keys(),q.pad(),
+            q.image(),q.sound(),q.mix(),q.effect().bind(updated),q.command(),q.source(),q.motion(),q.styles());
+    }
+    public StudioSequence link(Set<UUID> ids,int index,Part part,int sourceMs){
+        var marks=new ArrayList<Anchor>();
+        for(var a:anchors){
+            var links=new ArrayList<>(a.attached());
+            links.removeIf(l->ids.contains(l.id));
+            if(marks.size()==index)for(var id:ids)links.add(new Link(id,part,sourceMs));
+            marks.add(a.linked(links));
+        }
+        return edit(tracks,marks);
     }
     private int firstAfter(long time){
         int lo=0,hi=anchors.size();
@@ -171,6 +230,11 @@ public record StudioSequence(int format,UUID id,UUID owner,long revision,String 
         return false;
     }
     public StudioSequence edit(List<Track> lanes,List<Anchor> marks){
+        if(marks.stream().anyMatch(a->a.links!=null)){
+            var ids=new HashSet<UUID>();
+            for(var t:lanes)for(var c:t.clips)ids.add(c.cue.id());
+            marks=marks.stream().map(a->a.linked(a.attached().stream().filter(l->ids.contains(l.id)).toList())).toList();
+        }
         return new StudioSequence(format,id,owner,revision,name,length,anchored,marks,lanes,camera,organization);
     }
     public StudioSequence split(int track,UUID clip,int ms){
@@ -185,7 +249,7 @@ public record StudioSequence(int format,UUID id,UUID owner,long revision,String 
         list.add(slice(original,q.id(),q.start(),left));
         list.add(slice(original,UUID.randomUUID(),ms,right));
         var lanes=new ArrayList<>(tracks);
-        lanes.set(track,new Track(lane.name,false,lane.muted,list));
+        lanes.set(track,lane.items(list));
         return edit(lanes,anchors);
     }
     private static Clip slice(Clip clip,UUID id,int start,int duration){
@@ -196,25 +260,15 @@ public record StudioSequence(int format,UUID id,UUID owner,long revision,String 
     }
     public record Snap(int delta,int guide){}
     public Snap snap(Cue cue,StudioTimeline.Grip grip,int delta,int cursor,int tolerance){
-        var stops=new TreeSet<>(List.of(0,length,cursor));
-        for(var a:anchors)stops.add(a.ms);
-        for(var track:tracks)for(var other:track.clips){
-            var q=other.cue;
-            if(q.id().equals(cue.id()))continue;
-            stops.add(q.start());stops.add(q.start()+q.duration());
-        }
-        var result=new Snap(delta,-1);
-        int distance=tolerance+1;
-        for(int edge:stops){
-            for(var side:List.of(StudioTimeline.Grip.START,StudioTimeline.Grip.END)){
-                if(grip!=StudioTimeline.Grip.BODY && side!=grip)continue;
-                int shift=edge-cue.start()-(side==StudioTimeline.Grip.END?cue.duration():0);
-                if(grip==StudioTimeline.Grip.START && cue.duration()-shift<1 ||
-                   grip==StudioTimeline.Grip.END && cue.duration()+shift<1)continue;
-                int gap=Math.abs(shift-delta);
-                if(gap<distance){distance=gap;result=new Snap(shift,edge);}
-            }
-        }
+        var points=new StudioSnap(this,Set.of(cue.id()),cursor,-1,0);
+        int start=cue.start(),end=start+cue.duration();
+        var result=switch(grip){
+            case BODY -> points.resolve(delta,tolerance,start,end);
+            case START -> points.resolve(delta,tolerance,start);
+            case END -> points.resolve(delta,tolerance,end);
+        };
+        if(grip==StudioTimeline.Grip.START && result.delta()>=cue.duration() ||
+            grip==StudioTimeline.Grip.END && result.delta()<=-cue.duration())return new Snap(delta,-1);
         return result;
     }
     public StudioSequence move(UUID clip,int destination,int start,int duration,boolean copy){
@@ -223,12 +277,12 @@ public record StudioSequence(int format,UUID id,UUID owner,long revision,String 
             var source=tracks.get(i);
             for(var c:source.clips)if(c.cue.id().equals(clip)){
                 check(!source.locked && !Boolean.TRUE.equals(c.cue.locked()));
-                if(!copy)lanes.set(i,new Track(source.name,false,source.muted,source.clips.stream().filter(k->k!=c).toList()));
+                if(!copy)lanes.set(i,source.items(source.clips.stream().filter(k->k!=c).toList()));
                 var target=lanes.get(destination);
                 check(!target.locked);
                 var items=new ArrayList<>(target.clips);
                 items.add(copy?c.at(start,duration,true):c.resize(start,duration,start!=c.cue.start()));
-                lanes.set(destination,new Track(target.name,false,target.muted,items));
+                lanes.set(destination,target.items(items));
                 return edit(lanes,anchors);
             }
         }
@@ -250,7 +304,7 @@ public record StudioSequence(int format,UUID id,UUID owner,long revision,String 
                 }
                 kept.add(clip);
             }
-            result.add(new Track(t.name,t.locked,t.muted,kept));
+            result.add(t.items(kept));
         }
         check(source.size()==ids.size());
         if(!remove)for(int n=0;n<source.size();n++){
@@ -261,9 +315,89 @@ public record StudioSequence(int format,UUID id,UUID owner,long revision,String 
             var list=new ArrayList<>(target.clips);
             var c=source.get(n);
             list.add(c.at(c.cue.start()+delta,c.cue.duration(),copy));
-            result.set(i,new Track(target.name,false,target.muted,list));
+            result.set(i,target.items(list));
         }
         return edit(result,anchors);
+    }
+    public enum EditMode { NORMAL, INSERT, OVERWRITE }
+    /** Insert or replace in a single lane, retaining source offsets of surviving fragments. */
+    public StudioSequence place(int destination,Clip value,EditMode mode,boolean copy){
+        var q=value.cue;
+        int start=q.start(),end=start+q.duration(),size=Math.max(length,end);
+        var lanes=new ArrayList<Track>();
+        for(int i=0;i<tracks.size();i++){
+            var t=tracks.get(i);
+            var items=new ArrayList<Clip>();
+            if(i==destination)check(!t.locked);
+            for(var c:t.clips){
+                var old=c.cue;
+                if(!copy && old.id().equals(q.id())){check(!t.locked && !Boolean.TRUE.equals(old.locked()));continue;}
+                int left=old.start(),right=left+old.duration();
+                if(i!=destination || mode==EditMode.NORMAL || right<=start || mode==EditMode.OVERWRITE && left>=end){
+                    items.add(c);continue;
+                }
+                check(!Boolean.TRUE.equals(old.locked()));
+                if(mode==EditMode.INSERT && left>=start){
+                    items.add(c.at(left+q.duration(),old.duration(),false));size=Math.max(size,right+q.duration());continue;
+                }
+                check(old.command()==null);
+                if(left<start)items.add(slice(c,old.id(),left,start-left));
+                int cut=mode==EditMode.INSERT?start:end;
+                if(right>cut){
+                    var tail=slice(c,left<start?UUID.randomUUID():old.id(),cut,right-cut);
+                    items.add(tail.at(end,right-cut,false));size=Math.max(size,end+right-cut);
+                }
+            }
+            if(i==destination)items.add(value.at(start,q.duration(),copy));
+            lanes.add(t.items(items));
+        }
+        check(destination>=0 && destination<tracks.size());
+        return new StudioSequence(format,id,owner,revision,name,size,anchored,anchors,tracks,camera,organization).edit(lanes,anchors);
+    }
+    public StudioSequence group(Set<UUID> ids,UUID group){
+        var lanes=new ArrayList<Track>();
+        for(var t:tracks){
+            var clips=new ArrayList<Clip>();
+            for(var c:t.clips){
+                var q=c.cue;
+                if(!ids.contains(q.id())){clips.add(c);continue;}
+                check(!t.locked && !Boolean.TRUE.equals(q.locked()));
+                clips.add(new Clip(new Cue(q.id(),q.kind(),q.start(),q.duration(),q.text(),group,q.locked(),q.disabled(),q.keys(),
+                    q.pad(),q.image(),q.sound(),q.mix(),q.effect(),q.command(),q.source(),q.motion(),q.styles()),c.audience));
+            }
+            lanes.add(t.items(clips));
+        }
+        return edit(lanes,anchors);
+    }
+    public StudioSequence transition(Set<UUID> ids){
+        check(ids.size()==2);
+        var pair=tracks.stream().flatMap(t->t.clips.stream()).map(Clip::cue).filter(q->ids.contains(q.id()))
+            .sorted(Comparator.comparingInt(Cue::start)).toList();
+        check(pair.size()==2);
+        var a=pair.getFirst();var b=pair.getLast();
+        int overlap=a.start()+a.duration()-b.start();
+        check(overlap>0 && overlap<a.duration() && overlap<b.duration());
+        var lanes=new ArrayList<Track>();
+        var edge=new StudioMotion.Edge(StudioMotion.Style.FADE,overlap,StudioMotion.Curve.of(StudioMotion.Ease.LINEAR));
+        for(var t:tracks){
+            var clips=new ArrayList<Clip>();
+            for(var c:t.clips){
+                var q=c.cue;
+                if(ids.contains(q.id())){
+                    check(!t.locked && !Boolean.TRUE.equals(q.locked()) && q.command()==null);
+                    clips.add(new Clip(q.withTransition(q==a,edge),c.audience));
+                }else clips.add(c);
+            }
+            lanes.add(t.items(clips));
+        }
+        return edit(lanes,anchors);
+    }
+    public StudioSequence duplicateTrack(int index,String name){
+        var lanes=new ArrayList<>(tracks);
+        var t=tracks.get(index);
+        var clips=t.clips.stream().map(c->c.at(c.cue.start(),c.cue.duration(),true)).toList();
+        lanes.add(index+1,new Track(name,false,t.muted,clips,t.color,t.folder));
+        return edit(lanes,anchors);
     }
     public StudioSequence moveTrack(int from,int to){
         var next=new ArrayList<>(tracks);

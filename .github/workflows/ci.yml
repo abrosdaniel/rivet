@@ -523,6 +523,7 @@ jobs:
           name: map-network-${{ matrix.suite }}-logs
           path: |
             studio-live/*.log
+            studio-live/*/failure-captures/*.png
             map-network/*.log
             map-network/server/logs/
             map-network/server/crash-reports/
@@ -949,6 +950,7 @@ jobs:
             trade-network/server/crash-reports/
             trade-network/client/logs/
             trade-network/client/crash-reports/
+            trade-network/client/failure-captures/*.png
 
   trade-durability:
     needs: [plan, java-linux]

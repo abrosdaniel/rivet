@@ -58,4 +58,67 @@ class StudioKeyframeTest {
         assertEquals(Set.of(100,230,510),StudioKeyframe.times(frame.paste(q,100)));
         assertEquals(Set.of(230,510),StudioKeyframe.times(q));
     }
+
+    @Test void independentPropertyMayShareATimeWithAnotherChannel(){
+        var q=effect();
+        var selected=StudioKeyframe.at(q,230).only(":X");
+        var moved=selected.move(q,510);
+        assertEquals(2,StudioKeyframe.at(moved,230).motion().size());
+        assertEquals(2,StudioKeyframe.at(moved,230).parameters().size());
+        assertEquals(33,StudioKeyframe.at(moved,510).motion().getFirst().value());
+        var density=StudioKeyframe.at(moved,230).only("density");
+        assertEquals(2,StudioKeyframe.at(density.move(moved,510),510).parameters().size());
+        assertThrows(IllegalArgumentException.class,()->StudioKeyframe.at(q,230).only("speed").move(q,510));
+    }
+
+    @Test void moveSeveralTimesAsOneTransaction(){
+        var q=effect();
+        var keys=List.of(StudioKeyframe.at(q,230).only("speed"),StudioKeyframe.at(q,510).only("speed"));
+        var moved=StudioKeyframe.transfer(q,keys,100,false);
+        assertEquals(Set.of(230,330,610),StudioKeyframe.times(moved));
+        assertEquals(Set.of(230,330,510,610),StudioKeyframe.times(StudioKeyframe.transfer(q,keys,100,true)));
+        assertThrows(IllegalArgumentException.class,()->StudioKeyframe.transfer(q,keys,200,false));
+        assertEquals(Set.of(230,510),StudioKeyframe.times(q));
+    }
+    @Test void newAxisKeepsPreviousPoseAndUsesTrimmedTime(){
+        var q=effect();
+        assertFalse(StudioKeyframe.recording(q,699,true));
+        assertTrue(StudioKeyframe.recording(q,830,false));
+        assertTrue(StudioKeyframe.recording(q,900,false));
+        int ms=(int)q.sourceTime(900);
+        var motion=StudioKeyframe.preserve(q,ms,StudioPlacement.adjustKey(q.animation(),StudioMotion.Channel.Z,ms,14),false);
+        assertEquals(0,motion.value(StudioMotion.Channel.Z,230));
+        assertEquals(14,motion.value(StudioMotion.Channel.Z,300));
+        assertEquals(q.animation().value(StudioMotion.Channel.X,300),motion.value(StudioMotion.Channel.X,300));
+        assertEquals(2,motion.keys().stream().filter(k->k.channel()==StudioMotion.Channel.Z).count());
+    }
+    @Test void addingMaterialAtMotionKeyKeepsEarlierValue(){
+        var q=effect();
+        var gain=new StudioPackage.Parameter("gain","Gain","number",0,10,1);
+        var binding=StudioKeyframe.write(q,gain,510,8,STEP,false,false);
+        assertEquals(2,binding.value(gain,230));
+        assertEquals(8,binding.value(gain,510));
+        assertEquals(5,binding.keys().size());
+        var plain=StudioStarters.cinema(StudioEffect.Type.FOG);
+        assertFalse(StudioKeyframe.recording(plain,plain.start(),false));
+        var still=StudioKeyframe.write(plain,gain,500,4,STEP,false,false);
+        assertEquals(4,still.value(gain,0));
+        assertTrue(still.keys().isEmpty());
+        var auto=StudioKeyframe.write(plain,gain,500,4,STEP,false,true);
+        assertEquals(1,auto.value(gain,0));
+        assertEquals(4,auto.value(gain,500));
+    }
+    @Test void absoluteWorldEditKeepsAnchorAndEarlierPose(){
+        var q=effect();
+        var origin=new StudioPoint("minecraft:overworld",100,80,40);
+        var world=StudioSpatial.place(q,origin);
+        var before=StudioSpatial.values(world,830);
+        var target=StudioSpatial.values(world,1110);
+        target[0]=142;target[1]=81;target[2]=55;target[4]=20;target[6]=11;
+        var edited=StudioSpatial.set(world,1110,target,true);
+        edited=edited.animate(StudioKeyframe.preserve(world,510,edited.animation(),false));
+        assertEquals(origin,edited.effect().anchor());
+        assertArrayEquals(before,StudioSpatial.values(edited,830),.0001);
+        assertArrayEquals(target,StudioSpatial.values(edited,1110),.0001);
+    }
 }

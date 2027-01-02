@@ -45,7 +45,8 @@ public final class UiTheme {
    String shown=UiKit.fit(font,value,valueWidth);Ui.text(g,font,shown,x+w-24-font.width(shown),ty,b.active?UiKit.accent():UiKit.muted(),false);
   }else{
    String icon=dropdown?"":style.icon();int trailing=dropdown?18:0;if(font.width(text)+30+trailing>w)icon="";int reserve=icon.isEmpty()?0:18;
-   String shown=UiKit.fit(font,text,w-16-reserve-trailing);int tx=dropdown||UiActions.isLeading(b)?x+UiKit.INSET:x+(w-font.width(shown)-reserve)/2;
+   int padding=UiActions.isCompact(b)?4:UiKit.INSET;
+   String shown=UiKit.fit(font,text,w-2*padding-reserve-trailing);int tx=dropdown||UiActions.isLeading(b)?x+padding:x+(w-font.width(shown)-reserve)/2;
    if(!icon.isEmpty())UiIcons.draw(g,icon,tx,y+(h-12)/2,b.active?(style.tone()==UiActions.Tone.PRIMARY?foreground:accent):UiKit.muted());
    if(style.tone()==UiActions.Tone.PRIMARY&&b.active)UiCanvas.text(g,font,shown,tx+reserve,ty,foreground,false);else Ui.text(g,font,shown,tx+reserve,ty,foreground,false);
   }

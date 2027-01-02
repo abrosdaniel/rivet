@@ -20,7 +20,7 @@ final class StudioWorldEdit extends Screen implements RivetUiScreen {
     private final StudioWorkbench bench;
     private final UUID run;
     private final Object level,player;
-    private boolean local,clean,auto,inspector=true,library,looking,scrub,linked=true;
+    private boolean local,clean,inspector=true,library,looking,scrub,linked=true;
     private int page,grid;
     private Tool tool=Tool.MOVE;
     private Constraint axis=Constraint.FREE,dragAxis;
@@ -118,14 +118,18 @@ final class StudioWorldEdit extends Screen implements RivetUiScreen {
         return StudioSpatial.active(q,head(),dimension()) && !bench.worldMuted()?q:null;
     }
     private Cue current(){return draft==null?cue():draft;}
-    private boolean keyed(){return auto || times.contains(head());}
+    private boolean keyed(){return StudioKeyframe.recording(cue(),head(),bench.autoKey);}
     private static String tr(String id){return Client.text("studio."+id);}
     private void note(String id){message=tr(id);messageUntil=ClientStudio.now()+2600;}
     private void pause(){bench.worldSeek(head());}
     private void cancel(){grab=null;original=draft=null;draftScene=null;scrub=false;}
     private void refresh(){cancel();edited=false;setFocused(null);rebuildWidgets();}
     private void commit(Cue before,Cue after){
-        if(before!=null && !before.equals(after))bench.worldCommit(before,after);
+        if(before!=null && !before.equals(after)){
+            if(after!=null && after.motion()!=null && !after.animation().equals(before.animation()))
+                after=after.animate(StudioKeyframe.preserve(before,(int)before.sourceTime(head()),after.animation(),bench.autoKey));
+            bench.worldCommit(before,after);
+        }
         refresh();
     }
     private void attempt(Runnable action){
@@ -227,7 +231,7 @@ final class StudioWorldEdit extends Screen implements RivetUiScreen {
         int left=stripX+(stripWidth-5*unit-8)/2;
         transport=action(left,y,unit,"transport",()->{bench.worldPlay();refresh();});
         action(left+2+unit,y,unit,"spaceKey",this::key).active=displayed!=null && !bench.worldLocked();
-        UiActions.quiet(action(left+4+2*unit,y,unit,"spaceAuto",()->{auto=!auto;refresh();}),auto);
+        UiActions.quiet(action(left+4+2*unit,y,unit,"spaceAuto",()->{bench.autoKey=!bench.autoKey;refresh();}),bench.autoKey);
         button(left+6+3*unit,y,unit,tr("spaceHide"),tr("spaceClose"),()->{clean=true;refresh();});
         action(left+8+4*unit,y,unit,"editor",this::back);
         if(library)library();

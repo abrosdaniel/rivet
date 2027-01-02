@@ -130,6 +130,9 @@ class Workflow(unittest.TestCase):
         self.assertIn('--sequence-only --database rivet_studio_ci', run)
         self.assertNotIn('continue-on-error', run)
         self.assertIn('studio-live/*.log', job)
+        self.assertIn('studio-live/*/failure-captures/*.png', job)
+        runner = (ROOT / 'rivet/tooling/studio_network.py').read_text()
+        self.assertIn('("sequence", "reopen", "library", "layers")', runner)
 
     def test_real_shutdown_timeout_probe_is_required_in_data_shard(self):
         text = (ROOT / '.github/workflows/ci.yml').read_text()
@@ -170,6 +173,7 @@ class Workflow(unittest.TestCase):
         self.assertIn('trade-${{ matrix.suite }}-regression-logs', trade)
         self.assertIn('if: always()', trade)
         self.assertIn('trade-network/scenario-metrics.json', trade)
+        self.assertIn('trade-network/client/failure-captures/*.png', trade)
 
     def test_real_adapter_matrix_is_pinned_and_required(self):
         text = (ROOT / '.github/workflows/ci.yml').read_text()

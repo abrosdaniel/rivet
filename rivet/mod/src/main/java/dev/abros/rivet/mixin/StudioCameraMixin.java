@@ -20,7 +20,9 @@ abstract class StudioCameraMixin implements StudioCamera.View {
         var pose=StudioCamera.current((Camera)(Object)this);
         rivet$active=pose!=null;
         if(pose==null)return;
-        detached=true;
+        // A new flight starts at eye height. Hide the camera entity until the lens clears its model.
+        var entity=((Camera)(Object)this).getEntity();
+        detached=entity==null || !entity.getBoundingBox().inflate(0.18).contains(pose.x(),pose.y(),pose.z());
         setPosition(pose.x(),pose.y(),pose.z());
         setRotation(pose.yaw(),pose.pitch(),pose.roll());
     }

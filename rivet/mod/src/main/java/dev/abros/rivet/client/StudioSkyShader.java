@@ -43,6 +43,7 @@ final class StudioSkyShader {
     private static final Map<StudioEffect.Type,Loaded> defaults=new EnumMap<>(StudioEffect.Type.class);
     private static final Map<StudioAsset,Loaded> external=new LinkedHashMap<>();
     static void sweep(){
+        StudioFilm.sweep();
         for(var item:external.values())if(item.frames!=null)item.frames.sweep();
     }
     static void reset(){
@@ -107,6 +108,10 @@ final class StudioSkyShader {
     }
     static boolean ready(StudioAsset file){return external.containsKey(file);}
     static int frame(StudioAsset file){return external.get(file).frames.frame();}
+    static StudioMovie movie(StudioAsset file){
+        var loaded=external.get(file);
+        return loaded==null || loaded.frames==null?null:loaded.frames.movie;
+    }
     static StudioMovie audio(StudioAsset file){
         var loaded=external.get(file);
         return loaded==null || loaded.frames==null?null:!loaded.frames.movie.audio?null:loaded.frames.movie;

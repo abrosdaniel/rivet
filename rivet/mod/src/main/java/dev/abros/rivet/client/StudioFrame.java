@@ -16,6 +16,8 @@ final class StudioFrame {
                 if(layer.effect()!=null && layer.effect().effect().anchor()!=null)continue;
                 var p=layer.pose();
                 if(p.scale()==0 || p.width()==0 || p.height()==0)continue;
+                if(layer.blend()!=null)UiCanvas.flush(g);
+                boolean blend=StudioBlend.begin(g,layer.blend());
                 g.pose().pushPose();
                 try{
                     if(p!=dev.abros.rivet.core.StudioMotion.Pose.STILL){
@@ -27,7 +29,7 @@ final class StudioFrame {
                     }
                     draw(g,layer,x,y,width,height);
                     UiCanvas.flush(g);g.flush();
-                }finally{g.pose().popPose();}
+                }finally{g.pose().popPose();if(blend)StudioBlend.finish(g,layer.blend());}
             }
         }finally{g.disableScissor();}
     }

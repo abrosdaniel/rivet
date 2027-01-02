@@ -115,4 +115,21 @@ class StudioMotionTest {
         assertEquals("a",s.scene().frame(s.position(),s.pad(),s.padTime()).title());
         assertEquals("",s.scene().frame(s.position()).title());
     }
+    @Test void mixerUsesSourceTimeAndIntegratesSpeedForSeek(){
+        var mix=new StudioMix(64,false,true,"",null,new StudioMix.Playback(80,30,40));
+        var m=StudioMotion.initial(5000,true)
+            .key(null,new StudioMotion.Key(Channel.SPEED,2000,200,Curve.of(Ease.STEP)))
+            .key(null,new StudioMotion.Key(Channel.SPEED,0,100,LINEAR))
+            .key(null,new StudioMotion.Key(Channel.SPEED,3000,50,LINEAR))
+            .key(null,new StudioMotion.Key(Channel.GAIN,500,40,LINEAR))
+            .key(null,new StudioMotion.Key(Channel.GAIN,1500,100,LINEAR));
+        assertEquals(64,mix.value(Channel.GAIN,null,1000));
+        assertEquals(70,mix.value(Channel.GAIN,m,1000));
+        assertEquals(30,mix.value(Channel.RADIUS,m,1000));
+        assertEquals(40,mix.value(Channel.DUCK,m,1000));
+        assertEquals(1250,mix.sampleTime(1000,m));
+        assertEquals(3000,mix.sampleTime(2000,m));
+        assertEquals(5500,mix.sampleTime(4000,m));
+        assertThrows(IllegalArgumentException.class,()->new StudioMotion.Key(Channel.SPEED,0,0,LINEAR));
+    }
 }

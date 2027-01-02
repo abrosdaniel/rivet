@@ -9,5 +9,14 @@ final class UiCaptureHarness {
    net.minecraft.client.Screenshot.grab(directory, name, target, callback);
   }
  }
+ static void failure(String suite,int step){
+  var mc=net.minecraft.client.Minecraft.getInstance();
+  if(mc.screen==null || !suite.matches("[A-Za-z0-9_-]+"))return;
+  try(var image=net.minecraft.client.Screenshot.takeScreenshot(mc.getMainRenderTarget())){
+   var dir=mc.gameDirectory.toPath().resolve("failure-captures");
+   java.nio.file.Files.createDirectories(dir);
+   image.writeToFile(dir.resolve(suite+"-"+step+".png"));
+  }catch(Exception error){error.printStackTrace();}
+ }
  private UiCaptureHarness() {}
 }

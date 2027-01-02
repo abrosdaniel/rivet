@@ -370,7 +370,7 @@ def main():
         stage(work, env, "flyby")
         return
     if args.sequence_only:
-        for mode in ("sequence", "reopen", "library"):
+        for mode in ("sequence", "reopen", "library", "layers"):
             stage(work, env, mode)
         return
     if args.packages_only:

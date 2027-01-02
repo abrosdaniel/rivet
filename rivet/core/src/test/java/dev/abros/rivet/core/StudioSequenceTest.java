@@ -333,4 +333,92 @@ class StudioSequenceTest {
         invalid.addProperty("unknown",1);
         assertThrows(IllegalArgumentException.class,()->StudioSequence.decode(invalid));
     }
+
+    @Test void linkedAnchorMovesAtomicallyAfterReload(){
+        var seq=sample();
+        var c=seq.tracks().getFirst().clips().getFirst();
+        var ids=Set.of(c.cue().id());
+        var linked=StudioSequence.decode(seq.link(ids,2,Part.CLIP,0).json());
+        assertSame(linked,linked.relocateAnchor(2,3100),"occupied lane");
+        var free=linked.move(c.cue().id(),1,2000,500,false);
+        var moved=free.relocateAnchor(2,3411);
+        assertEquals(2411,moved.tracks().get(1).clips().getFirst().cue().start());
+        assertEquals(free,moved.relocateAnchor(2,3000));
+        assertTrue(moved.removeTrack(1).anchors().getLast().attached().isEmpty());
+        for(var part:List.of(Part.START,Part.END)){
+            var edge=free.link(ids,2,part,0).relocateAnchor(2,3100).tracks().get(1).clips().getFirst().cue();
+            assertEquals(part==Part.START?2100:2000,edge.start());
+            assertEquals(part==Part.START?400:600,edge.duration());
+        }
+    }
+    @Test void snapUsesSourceOffsetsAndAnchorPriority(){
+        var seq=sample();
+        var q=new Cue(UUID.randomUUID(),Kind.TITLE,1200,1700,"Test");
+        q=q.animate(q.animation().position(650,3,7).position(1000,1,2));
+        var track=new Track("Title",false,false,List.of(new Clip(q,null)));
+        var cut=seq.edit(List.of(track),seq.anchors()).split(0,q.id(),1700);
+        var right=cut.tracks().getFirst().clips().getLast().cue();
+        var stops=new StudioSnap(cut,Set.of(),2996,-1,50);
+        assertEquals(new Snap(1850,1850),stops.resolve(1846,8,0));
+        assertEquals(new Snap(3000,3000),stops.resolve(2996,8,0));
+        assertEquals(new Snap(2996,-1),stops.resolve(2996,-1,0));
+        var linked=cut.link(Set.of(right.id()),2,Part.KEY,650);
+        var moved=linked.relocateAnchor(2,3100);
+        assertEquals(750,moved.tracks().getFirst().clips().getLast().cue().motion().keys().getFirst().ms());
+        assertEquals(linked,moved.relocateAnchor(2,3000));
+    }
+    @Test void insertAndOverwritePreserveSource(){
+        var seq=sample();
+        var item=new Clip(new Cue(UUID.randomUUID(),Kind.TITLE,120,100,"Title"),null);
+        for(var mode:List.of(EditMode.INSERT,EditMode.OVERWRITE)){
+            var updated=StudioSequence.decode(seq.place(0,item,mode,false).json());
+            var clips=updated.tracks().getFirst().clips();
+            assertEquals(4,clips.size());
+            assertEquals(120,clips.getFirst().cue().duration());
+            assertEquals(220,clips.get(2).cue().start());
+            assertEquals(mode==EditMode.INSERT?120:220,clips.get(2).cue().sourceOffset());
+            assertEquals(mode==EditMode.INSERT?600:500,clips.getLast().cue().start());
+        }
+        assertThrows(IllegalArgumentException.class,()->seq.place(0,item,EditMode.NORMAL,false));
+    }
+    @Test void twentyLayersKeepIndependentClocksAndBlend(){
+        var tracks=new ArrayList<Track>();
+        for(int i=0;i<20;i++){
+            var q=new Cue(UUID.randomUUID(),Kind.EFFECT,i*10,3200,"");
+            var mode=StudioMotion.Blend.values()[i%5];
+            q=q.animate(q.animation().blend(mode).position(0,i,i));
+            tracks.add(new Track("FX "+i,false,false,List.of(new Clip(q,null))));
+        }
+        var original=sample().edit(tracks,List.of());
+        var doc=StudioSequence.decode(original.json());
+        var scene=doc.playback().scenes().getFirst();
+        assertEquals(20,scene.frame(1000).effects().size());
+        var layers=scene.layers(1000,0,0);
+        assertEquals(20,layers.size());
+        for(int i=0;i<20;i++){
+            var layer=layers.get(19-i);
+            assertEquals(1000-10*i,layer.effect().elapsed());
+            assertEquals(i,layer.pose().x());
+            assertEquals(tracks.get(i).clips().getFirst().cue().motion().blend(),layer.blend());
+        }
+        assertEquals(21,doc.duplicateTrack(0,"Copy").playback().scenes().getFirst().layers(1000,0,0).size());
+        assertEquals(19,doc.moveTrack(19,0).playback().scenes().getFirst().layers(1000,0,0).getLast().pose().x());
+    }
+
+    @Test void crossfadeAndTrackMetadataSurviveEdits(){
+        var a=new Cue(UUID.randomUUID(),Kind.EFFECT,200,1000,"");
+        var b=new Cue(UUID.randomUUID(),Kind.EFFECT,800,1300,"");
+        var doc=sample().edit(List.of(new Track("A",false,false,List.of(new Clip(a,null)),0xffaa44bb,"FX"),
+            new Track("B",false,false,List.of(new Clip(b,null)))),List.of());
+        var ids=Set.of(a.id(),b.id());
+        var group=UUID.randomUUID();
+        var updated=StudioSequence.decode(doc.group(ids,group).transition(ids).json());
+        var layers=updated.playback().scenes().getFirst().layers(1000,0,0);
+        assertEquals(2,layers.size());
+        for(var layer:layers)assertEquals(.5,layer.effect().strength(),.001);
+        var moved=updated.batch(ids,400,0,false,false);
+        assertEquals("FX",moved.tracks().getFirst().folder());
+        assertEquals(0xffaa44bb,moved.tracks().getFirst().color());
+        assertTrue(moved.playback().scenes().getFirst().cues().stream().allMatch(q->group.equals(q.group())));
+    }
 }

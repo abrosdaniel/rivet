@@ -31,10 +31,33 @@ public record StudioPath(String dimension,List<Shot> shots,int returnMs,List<Cli
         }
     }
     public enum Travel { THROUGH, LINEAR, IN, OUT, SMOOTH }
-    public record Shot(UUID id,int ms,Pose pose,Travel travel) {
+    public enum Axis {
+        X(Pose::x),Y(Pose::y),Z(Pose::z),YAW(Pose::yaw),PITCH(Pose::pitch),ROLL(Pose::roll),FOV(Pose::fov);
+        private final java.util.function.ToDoubleFunction<Pose> getter;
+        Axis(java.util.function.ToDoubleFunction<Pose> getter){this.getter=getter;}
+        public double value(Pose pose){return getter.applyAsDouble(pose);}
+    }
+    // Null channels is the original full-pose key. A sparse marker only affects
+    // the listed properties. The first and last shot bound every channel.
+    public record Shot(UUID id,int ms,Pose pose,Travel travel,Map<Axis,Travel> channels) {
+        public Shot(UUID id,int ms,Pose pose,Travel travel){this(id,ms,pose,travel,null);}
+        public boolean has(Axis axis){return channels==null || channels.containsKey(axis);}
+        public Travel mode(Axis axis){return channels==null?mode():channels.getOrDefault(axis,mode());}
+        public Shot at(int time){return new Shot(id,time,pose,travel,channels);}
+        public Shot capture(Pose before,Pose after){
+            if(channels==null)return new Shot(id,ms,after,travel);
+            var active=new EnumMap<Axis,Travel>(Axis.class);active.putAll(channels);
+            for(var axis:Axis.values())if(axis.value(before)!=axis.value(after))active.putIfAbsent(axis,mode());
+            return new Shot(id,ms,after,travel,active);
+        }
         public Shot(UUID id,int ms,Pose pose){this(id,ms,pose,Travel.THROUGH);}
         public Travel mode(){return travel==null?Travel.SMOOTH:travel;}
-        public Shot { Objects.requireNonNull(id);Objects.requireNonNull(pose);if(ms<0)throw new IllegalArgumentException(); }
+        public Shot {
+            if(channels!=null){
+                channels=Map.copyOf(channels);
+                if(channels.isEmpty())throw new IllegalArgumentException("Empty camera key");
+            }
+            Objects.requireNonNull(id);Objects.requireNonNull(pose);if(ms<0)throw new IllegalArgumentException(); }
     }
     public StudioPath {
         if(dimension.length()>128 || !dimension.matches("[a-z0-9_.-]+:[a-z0-9_./-]+") || returnMs<0 || returnMs>60000)
@@ -114,7 +137,7 @@ public record StudioPath(String dimension,List<Shot> shots,int returnMs,List<Cli
         var moving=new ArrayList<>(keys(c));
         if(clips==null && moving.getLast().ms<c.end-c.back)
             moving.add(new Shot(UUID.randomUUID(),c.end-c.back,moving.getLast().pose));
-        return replace(c,moving.stream().map(k->new Shot(k.id,Math.addExact(k.ms,delta),k.pose,k.travel)).toList(),c.back,length);
+        return replace(c,moving.stream().map(k->k.at(Math.addExact(k.ms,delta))).toList(),c.back,length);
     }
     public StudioPath insert(int start,int end,Pose pose,int length){
         var spans=new ArrayList<>(intervals(length));
@@ -164,8 +187,8 @@ public record StudioPath(String dimension,List<Shot> shots,int returnMs,List<Cli
         if(old.size()<3)throw new IllegalArgumentException("Need intermediate keys");
         double[] distance=new double[old.size()];
         for(int i=1;i<old.size();i++){
-            var a=old.get(i-1).pose;
-            var b=old.get(i).pose;
+            var a=sample(old.get(i-1).ms,length,old.get(i-1).pose);
+            var b=sample(old.get(i).ms,length,old.get(i).pose);
             double step=Math.hypot(Math.hypot(a.x-b.x,a.z-b.z),a.y-b.y);
             if(step<.000001)throw new IllegalArgumentException("Stationary camera");
             distance[i]=distance[i-1]+step;
@@ -176,7 +199,9 @@ public record StudioPath(String dimension,List<Shot> shots,int returnMs,List<Cli
             var shot=old.get(i);
             int ms=i==0?clip.start:Math.clamp(clip.start+Math.round(span*distance[i]/distance[last]),
                 result.getLast().ms+1,old.getLast().ms-(last-i));
-            result.add(new Shot(shot.id,ms,shot.pose,Travel.THROUGH));
+            var modes=shot.channels==null?null:new EnumMap<Axis,Travel>(shot.channels);
+            if(modes!=null)for(var axis:List.of(Axis.X,Axis.Y,Axis.Z))modes.replace(axis,Travel.THROUGH);
+            result.add(new Shot(shot.id,ms,shot.pose,Travel.THROUGH,modes));
         }
         return replace(clip,result,clip.end-old.getLast().ms,length);
     }
@@ -217,10 +242,12 @@ public record StudioPath(String dimension,List<Shot> shots,int returnMs,List<Cli
     private static double tangent(double a,double b){
         return a*b<=0?0:2*a*b/(a+b);
     }
-    private static double span(Shot prev,Shot a,Shot b,Shot next,double t,java.util.function.ToDoubleFunction<Pose> axis,boolean angle){
+    private static double span(Shot prev,Shot a,Shot b,Shot next,double t,Axis property){
+        var axis=property.getter;
+        boolean angle=property==Axis.YAW || property==Axis.ROLL;
         double x=axis.applyAsDouble(a.pose),delta=axis.applyAsDouble(b.pose)-x;
         if(angle)delta=Math.IEEEremainder(delta,360);
-        if(a.mode()!=Travel.THROUGH)return x+delta*t;
+        if(a.mode(property)!=Travel.THROUGH)return x+delta*t;
         double dt=b.ms-a.ms,v=delta/dt,left=v,right=v;
         if(prev!=null){
             double d=x-axis.applyAsDouble(prev.pose);
@@ -236,19 +263,34 @@ public record StudioPath(String dimension,List<Shot> shots,int returnMs,List<Cli
         if(next==null)right=left;
         return x+delta*t*t*(3-2*t)+dt*t*(1-t)*((1-t)*left-t*right);
     }
-    private Pose segment(Clip c,int i,double time){
-        var a=shots.get(i-1);var b=shots.get(i);
-        var p=i>1 && shots.get(i-2).ms>=c.start?shots.get(i-2):null;
-        var q=i+1<shots.size() && shots.get(i+1).ms<=c.end-c.back?shots.get(i+1):null;
-        double t=switch(a.mode()){
+    private int neighbor(Clip c,int index,int step,Axis axis){
+        for(int i=index;i>=0 && i<shots.size();i+=step){
+            var shot=shots.get(i);
+            if(shot.ms<c.start || shot.ms>c.end-c.back)break;
+            if(shot.ms==c.start || shot.ms==c.end-c.back || shot.has(axis))return i;
+        }
+        return -1;
+    }
+    private double sampleAxis(Clip c,int next,long ms,Axis axis){
+        int l=neighbor(c,next-1,-1,axis),r=neighbor(c,next,1,axis);
+        if(l<0)return axis.value(shots.get(r<0?next-1:r).pose);
+        var a=shots.get(l);
+        if(r<0 || a.ms==ms)return axis.value(a.pose);
+        var b=shots.get(r);
+        int p=neighbor(c,l-1,-1,axis),q=neighbor(c,r+1,1,axis);
+        double time=(double)(ms-a.ms)/(b.ms-a.ms);
+        double t=switch(a.mode(axis)){
             case IN -> time*time;
             case OUT -> time*(2-time);
             case SMOOTH -> time*time*(3-2*time);
             default -> time;
         };
-        return new Pose(span(p,a,b,q,t,Pose::x,false),span(p,a,b,q,t,Pose::y,false),span(p,a,b,q,t,Pose::z,false),
-            (float)span(p,a,b,q,t,Pose::yaw,true),(float)span(p,a,b,q,t,Pose::pitch,false),
-            (float)Math.IEEEremainder(span(p,a,b,q,t,Pose::roll,true),360),(float)span(p,a,b,q,t,Pose::fov,false));
+        return span(p<0?null:shots.get(p),a,b,q<0?null:shots.get(q),t,axis);
+    }
+    private Pose segment(Clip c,int i,long ms){
+        return new Pose(sampleAxis(c,i,ms,Axis.X),sampleAxis(c,i,ms,Axis.Y),sampleAxis(c,i,ms,Axis.Z),
+            (float)sampleAxis(c,i,ms,Axis.YAW),(float)sampleAxis(c,i,ms,Axis.PITCH),
+            (float)Math.IEEEremainder(sampleAxis(c,i,ms,Axis.ROLL),360),(float)sampleAxis(c,i,ms,Axis.FOV));
     }
     public Pose sample(long position,int length,Pose body) {
         var c=at(position,length);
@@ -256,8 +298,7 @@ public record StudioPath(String dimension,List<Shot> shots,int returnMs,List<Cli
         int next=upper(position);
         var before=shots.get(next-1);
         if(next<shots.size() && shots.get(next).ms<=c.end-c.back){
-            var after=shots.get(next);
-            return segment(c,next,(double)(position-before.ms)/(after.ms-before.ms));
+            return segment(c,next,position);
         }
         if(c.back>0 && position>=c.end-c.back)
             return before.pose.interpolate(body,(float)(position-c.end+c.back)/c.back);

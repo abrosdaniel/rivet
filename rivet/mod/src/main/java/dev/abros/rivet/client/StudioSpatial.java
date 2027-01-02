@@ -18,14 +18,19 @@ final class StudioSpatial {
         return p!=null && p.dimension().equals(dimension) && q.pad()==null && !Boolean.TRUE.equals(q.disabled())
             && head>=q.start() && head<q.start()+q.duration();
     }
-    static Vec3 center(Cue q,int head){
+    private record Position(double x,double y,double z){}
+    private static Position position(Cue q,int head){
         var p=origin(q);
-        if(q.effect()==null && q.motion()!=null){
-            long ms=q.sourceTime(head);
-            return new Vec3(p.x()+q.motion().value(Channel.X,ms),p.y()+q.motion().value(Channel.Y,ms),p.z()+q.motion().value(Channel.Z,ms));
-        }
-        var pose=q.effect()==null || q.motion()==null?StudioMotion.Pose.STILL:q.poseAt(head);
-        return new Vec3(p.x()+pose.x(),p.y()+pose.y(),p.z()+pose.z());
+        var m=q.animation();
+        long ms=q.sourceTime(head);
+        return new Position(p.x()+m.value(Channel.X,ms),p.y()+m.value(Channel.Y,ms),p.z()+m.value(Channel.Z,ms));
+    }
+    static Vec3 center(Cue q,int head){
+        var p=position(q,head);
+        if(q.effect()==null || q.motion()==null)return new Vec3(p.x,p.y,p.z);
+        var anchor=origin(q);
+        var pose=q.poseAt(head);
+        return new Vec3(anchor.x()+pose.x(),anchor.y()+pose.y(),anchor.z()+pose.z());
     }
     static Cue copy(Cue q,StudioEffect effect,StudioMix mix){
         return new Cue(q.id(),q.kind(),q.start(),q.duration(),q.text(),q.group(),q.locked(),q.disabled(),q.keys(),q.pad(),
@@ -38,15 +43,18 @@ final class StudioSpatial {
         return copy(q,null,new StudioMix(m.gain(),m.repeat(),m.speech(),m.caption(),point,m.playback()));
     }
     static Cue move(Cue q,int head,Vec3 target,boolean key){
-        var p=origin(q);
         var delta=target.subtract(center(q,head));
-        var after=place(q,new StudioPoint(p.dimension(),p.x()+delta.x,p.y()+delta.y,p.z()+delta.z));
-        if(!key)return after;
-        if(q.effect()!=null)return transform(q,head,after.effect(),true);
+        return translate(q,head,delta.x,delta.y,delta.z,key);
+    }
+    private static Cue translate(Cue q,int head,double dx,double dy,double dz,boolean key){
+        if(!key){
+            var p=origin(q);
+            return place(q,new StudioPoint(p.dimension(),p.x()+dx,p.y()+dy,p.z()+dz));
+        }
         int ms=(int)q.sourceTime(head);
-        var m=StudioPlacement.adjustKey(q.animation(),Channel.X,ms,delta.x);
-        m=StudioPlacement.adjustKey(m,Channel.Y,ms,delta.y);
-        return q.animate(StudioPlacement.adjustKey(m,Channel.Z,ms,delta.z));
+        var m=StudioPlacement.adjustKey(q.animation(),Channel.X,ms,dx);
+        m=StudioPlacement.adjustKey(m,Channel.Y,ms,dy);
+        return q.animate(StudioPlacement.adjustKey(m,Channel.Z,ms,dz));
     }
     static Cue transform(Cue q,int head,StudioEffect fx,boolean key){
         if(!key)return copy(q,fx,q.mix());
@@ -60,7 +68,7 @@ final class StudioSpatial {
             if(keys.stream().noneMatch(k->k.channel()==channel && k.ms()==at))
                 keys.add(new StudioMotion.Key(channel,at,m.value(channel,at),StudioMotion.Curve.of(StudioMotion.Ease.BOTH)));
         keys.sort(Comparator.comparingInt(StudioMotion.Key::ms));
-        return q.animate(new StudioMotion(m.in(),m.out(),m.pause(),keys));
+        return q.animate(new StudioMotion(m.in(),m.out(),m.pause(),keys,m.blend()));
     }
     static NavigableSet<Integer> times(Cue q){
         var times=new TreeSet<Integer>();
@@ -80,8 +88,8 @@ final class StudioSpatial {
         int ms=(int)q.sourceTime(head);
         if(key){
             var old=keys.stream().filter(k->k.id().equals("depth") && k.ms()==ms).findFirst().orElse(null);
-            if(old!=null)keys.remove(old);
-            keys.add(new StudioBinding.Key("depth",ms,DEPTH.clamp(value),old==null?StudioMotion.Curve.of(StudioMotion.Ease.BOTH):old.curve()));
+            var curve=old==null?StudioMotion.Curve.of(StudioMotion.Ease.BOTH):old.curve();
+            return copy(q,fx.bind(StudioKeyframe.write(q,DEPTH,ms,DEPTH.clamp(value),curve,true,StudioKeyframe.times(q).isEmpty())),q.mix());
         }else if(keys.stream().anyMatch(k->k.id().equals("depth"))){
             double factor=value/depth(q,head);
             keys.replaceAll(k->k.id().equals("depth")?new StudioBinding.Key(k.id(),k.ms(),DEPTH.clamp(k.value()*factor),k.curve()):k);
@@ -93,7 +101,7 @@ final class StudioSpatial {
             new StudioEffect.Transform(w,h,yaw,pitch,roll),fx.shape(),fx.binding());
     }
     static double[] values(Cue q,int head){
-        var p=center(q,head);
+        var p=position(q,head);
         if(q.effect()==null)return new double[]{p.x,p.y,p.z};
         var a=q.effect().placement();
         var b=q.animation();long ms=q.sourceTime(head);
@@ -104,7 +112,7 @@ final class StudioSpatial {
     }
     static Cue set(Cue q,int head,double[] v,boolean key){
         var was=values(q,head);
-        var moved=move(q,head,new Vec3(v[0],v[1],v[2]),key);
+        var moved=translate(q,head,v[0]-was[0],v[1]-was[1],v[2]-was[2],key);
         if(q.effect()==null)return moved;
         var fx=moved.effect();var t=fx.placement();
         double w=v[6]==was[6]?t.width():t.width()*v[6]/was[6];

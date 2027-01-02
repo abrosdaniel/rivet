@@ -12,6 +12,7 @@ import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 @EventBusSubscriber(modid="rivet",value=Dist.CLIENT)
 public final class TradeHarness {
+ private static long counterRevision;
  private static int step=-1;private static long deadline,next,dropSyncDeadline,dragSyncDeadline,offerSyncDeadline;private static boolean done;private static String id;
  @SubscribeEvent public static void tick(net.neoforged.neoforge.client.event.ClientTickEvent.Post e){String address=System.getenv("RIVET_TRADE_ADDRESS"),scenario=System.getenv("RIVET_TRADE_SCENARIO");if(address==null||done)return;var mc=Minecraft.getInstance();long now=System.currentTimeMillis();try{
   if(step<0){if(!(mc.screen instanceof TitleScreen))return;deadline=now+(scenario.equals("latency")?300000:120000);ConnectScreen.startConnecting(mc.screen,mc,ServerAddress.parseString(address),new ServerData("Trades",address,ServerData.Type.OTHER),false,null);step=0;return;}
@@ -163,9 +164,28 @@ public final class TradeHarness {
    else if(menu!=null&&step==11&&menu.status.equals("open")){capture("offer");finish(scenario);}
   }else if(scenario.equals("counter")){
    if(step==0){command("tradeFixture open");step++;}
-   else if(menu!=null&&step==1){check(menu.getSlot(TradeMenu.STRIDE).getItem().getCount()==256,"offline sender offer");click(menu,TradeMenu.HOTBAR,0,ClickType.QUICK_MOVE);step++;}
-   else if(menu!=null&&step==2){action(menu,0);step++;}
-   else if(menu!=null&&step==3&&!menu.dirty){check(menu.accepted&&!menu.otherAccepted,"sending counter offer consents once");finish(scenario);}
+   else if(menu!=null&&step==1){
+    if(menu.getSlot(TradeMenu.STRIDE).getItem().isEmpty()){next=now+50;return;}
+    check(menu.getSlot(TradeMenu.STRIDE).getItem().getCount()==256,"offline sender offer");
+    var source=menu.getSlot(TradeMenu.HOTBAR).getItem();
+    check(source.is(Items.EMERALD)&&source.getCount()==64,"counter source");
+    counterRevision=menu.revision;
+    click(menu,TradeMenu.HOTBAR,0,ClickType.QUICK_MOVE);step++;next=now+50;
+   }
+   else if(menu!=null&&step==2){
+    // State and vanilla container contents arrive separately. Never confirm the old offer.
+    var stack=menu.getSlot(0).getItem();
+    if(!menu.dirty||menu.revision<=counterRevision||stack.isEmpty()||!menu.getSlot(TradeMenu.HOTBAR).getItem().isEmpty()){
+     next=now+50;return;
+    }
+    check(stack.is(Items.EMERALD)&&stack.getCount()==64,"counter draft");
+    counterRevision=menu.revision;
+    action(menu,0);step++;next=now+50;
+   }
+   else if(menu!=null&&step==3){
+    if(menu.dirty||menu.revision<=counterRevision){next=now+50;return;}
+    check(menu.accepted&&!menu.otherAccepted,"sending counter offer consents once");finish(scenario);
+   }
   }else if(scenario.equals("edit")){
    if(step==0){command("tradeFixture open");step++;}
    else if(menu!=null&&step==1){check(menu.otherAccepted,"recipient consent");net.neoforged.neoforge.network.PacketDistributor.sendToServer(new TradeWire.Action(menu.containerId,menu.revision-1,0));step++;}
@@ -354,7 +374,11 @@ public final class TradeHarness {
    else if(menu!=null&&step==4){check(menu.status.equals("cancelled"),"cancel state");check(!menu.getSlot(TradeMenu.STRIDE).isActive(),"cancel result hides other tray");capture("cancel-result");click(menu,0,0,ClickType.QUICK_MOVE);step++;}
    else if(menu!=null&&step==5){check(mc.player.getInventory().countItem(Items.DIAMOND)==256,"cancel conserves all items");finish(scenario);}
   }
- }catch(Throwable failure){System.out.println("RIVET_TRADE_FAILED step="+step);failure.printStackTrace();done=true;mc.stop();}}
+ }catch(Throwable failure){System.out.println("RIVET_TRADE_FAILED step="+step);failure.printStackTrace();
+  if(mc.player!=null&&mc.player.containerMenu instanceof TradeMenu m)
+   System.out.println("Trade state: revision="+m.revision+" dirty="+m.dirty+" accepted="+m.accepted+" own="+m.getSlot(0).getItem().getCount()+" source="+m.getSlot(TradeMenu.HOTBAR).getItem().getCount());
+  UiCaptureHarness.failure(scenario,step);
+  done=true;mc.stop();}}
  private static net.minecraft.client.gui.components.Button button(int index){return (net.minecraft.client.gui.components.Button)Minecraft.getInstance().screen.children().get(index);}
  private static void pressButton(int index){var b=button(index);check(b.active,"button enabled "+index);Minecraft.getInstance().screen.mouseClicked(b.getX()+3,b.getY()+3,0);}
  private static void command(String s){Minecraft.getInstance().getConnection().sendCommand(s);}

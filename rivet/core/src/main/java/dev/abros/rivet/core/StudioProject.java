@@ -98,6 +98,11 @@ public record StudioProject(UUID id, int format, long revision, UUID owner, Stri
         public static Cue action(int ms,int duration,StudioCommand command){
             return new Cue(UUID.randomUUID(),Kind.COMMAND,ms,duration,"",null,null,null,null,null,null,null,null,null,command);
         }
+        public double property(StudioMotion.Channel axis,long sourceMs){
+            if(axis==StudioMotion.Channel.COLOR && (motion==null || motion.keys().stream().noneMatch(k->k.channel()==axis)))
+                return sample((int)sourceMs).color;
+            return axis.audio()?mixer().value(axis,motion,sourceMs):animation().value(axis,sourceMs);
+        }
         public StudioMix mixer(){return mix==null?StudioMix.DEFAULT:mix;}
         public StudioAsset resource(){return effect!=null && effect.binding()!=null?effect.binding().file():asset();}
         public StudioAsset asset(){return image!=null?image:sound;}
@@ -119,7 +124,12 @@ public record StudioProject(UUID id, int format, long revision, UUID owner, Stri
         public Cue {
             Objects.requireNonNull(id);
             Objects.requireNonNull(kind);
-            if(motion!=null){check(command==null);motion.validate(source==null?duration:source.length);}
+            if(motion!=null){
+                check(command==null);motion.validate(source==null?duration:source.length);
+                if(sound==null)for(var k:motion.keys())if(k.channel().audio())
+                    check(k.channel()==StudioMotion.Channel.GAIN && effect!=null && effect.binding()!=null &&
+                        effect.binding().file()!=null && effect.binding().file().video());
+            }
             if(effect!=null && effect.type().screenOnly() && effect.binding()!=null)
                 for(var k:effect.binding().keys())check(k.ms()<=(source==null?duration:source.length));
             if(pad!=null)check(pad>=1 && pad<=9);
@@ -234,13 +244,13 @@ public record StudioProject(UUID id, int format, long revision, UUID owner, Stri
                 if (value <= 0) continue;
                 if(cue.sound!=null){
                     var mix=cue.mixer();
-                    if(!mix.caption().isBlank() && mix.audible(cue.sound,cue.sourceTime(time))){
+                    if(!mix.caption().isBlank() && mix.audible(cue.sound,cue.sourceTime(time),cue.motion)){
                         caption=mix.caption();
                         if(layers!=null)layers.add(new Frame(0,"",0,0,0,null,0,caption,List.of()));
                     }
                     continue;
                 }
-                int rgb=cue.sample((int)(cue.sourceTime(time))).color;
+                int rgb=(int)cue.property(StudioMotion.Channel.COLOR,cue.sourceTime(time));
                 var pose=cue.motion==null?StudioMotion.Pose.STILL:cue.poseAt(time);
                 if(cue.effect!=null){
                     int period=cue.motion!=null && cue.motion.pause()==StudioMotion.Pause.LOOP && cue.pad==null?cue.duration:0;
@@ -253,7 +263,7 @@ public record StudioProject(UUID id, int format, long revision, UUID owner, Stri
                 else if(cue.kind==Kind.IMAGE){image=cue.image;imageOpacity=value;}
                 else { title = cue.text; styles=cue.styles; opacity = value; ink=rgb; }
                 if(layers!=null){
-                    layers.add(new Frame(fade,title,opacity,background,ink,image,imageOpacity,"",List.copyOf(effects),pose,styles));
+                    layers.add(new Frame(fade,title,opacity,background,ink,image,imageOpacity,"",List.copyOf(effects),pose,styles,cue.motion==null?null:cue.motion.blend()));
                     effects.clear();
                     fade=opacity=imageOpacity=0;
                     title="";styles=null;image=null;
@@ -262,7 +272,10 @@ public record StudioProject(UUID id, int format, long revision, UUID owner, Stri
             return new Frame(fade, title, opacity,background,ink,image,imageOpacity,caption,List.copyOf(effects),StudioMotion.Pose.STILL,styles);
         }
     }
-    public record Frame(float fade, String title, float opacity, int background, int ink,StudioAsset image,float imageOpacity,String caption,List<StudioEffect.Sample> effects,StudioMotion.Pose pose,List<StudioText.Span> styles) {
+    public record Frame(float fade, String title, float opacity, int background, int ink,StudioAsset image,float imageOpacity,String caption,List<StudioEffect.Sample> effects,StudioMotion.Pose pose,List<StudioText.Span> styles,StudioMotion.Blend blend) {
+        public Frame(float fade, String title, float opacity, int background, int ink,StudioAsset image,float imageOpacity,String caption,List<StudioEffect.Sample> effects,StudioMotion.Pose pose,List<StudioText.Span> styles){
+            this(fade,title,opacity,background,ink,image,imageOpacity,caption,effects,pose,styles,null);
+        }
         public Frame(float fade,String title,float opacity,int background,int ink,StudioAsset image,float imageOpacity,String caption,List<StudioEffect.Sample> effects,StudioMotion.Pose pose){
             this(fade,title,opacity,background,ink,image,imageOpacity,caption,effects,pose,null);
         }

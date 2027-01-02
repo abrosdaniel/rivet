@@ -68,4 +68,25 @@ class StudioPathTest {
         assertEquals(200,extended.sample(9500,10000,b).x());
         assertNull(extended.at(2500,10000));
     }
+    @Test void sparseLensKeyNeverBendsFlightEvenAfterSaveOrMove(){
+        var body=new Pose(0,70,0,175,10,5,70);
+        var a=new Shot(UUID.randomUUID(),0,body);
+        var b=new Shot(UUID.randomUUID(),2000,new Pose(16,90,8,-175,0,0,80));
+        var end=new Shot(UUID.randomUUID(),4000,new Pose(20,90,8,-140,0,0,90));
+        var original=new StudioPath("minecraft:overworld",List.of(a,b,end),0,List.of(new Clip(0,4000,0)));
+        var lens=new Shot(UUID.randomUUID(),900,new Pose(999,75,600,0,0,0,120),Travel.LINEAR,Map.of(Axis.FOV,Travel.LINEAR));
+        var edit=original.edit(lens,lens,0,6000);
+        var saved=Json.GSON.fromJson(Json.GSON.toJson(edit),StudioPath.class);
+        assertEquals(edit,saved);
+        assertEquals(120,saved.sample(900,6000,body).fov());
+        assertEquals(100,saved.sample(1450,6000,body).fov());
+        var moved=saved.edit(lens.at(500),lens,0,6000);
+        for(int ms=0;ms<4000;ms+=25){
+            var expected=original.sample(ms,6000,body);
+            var actual=moved.sample(ms,6000,body);
+            for(var axis:Axis.values())if(axis!=Axis.FOV)assertEquals(axis.value(expected),axis.value(actual),1e-6);
+        }
+        assertEquals(120,moved.sample(500,6000,body).fov());
+        assertEquals(120,moved.move(moved.clips().getFirst(),500,6000).sample(1000,6000,body).fov());
+    }
 }

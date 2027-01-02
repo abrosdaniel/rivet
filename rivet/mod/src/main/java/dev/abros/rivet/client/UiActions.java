@@ -22,6 +22,9 @@ final class UiActions {
  private static final java.util.Set<Button> tools=java.util.Collections.newSetFromMap(new java.util.WeakHashMap<>());
  private static final java.util.Map<Button,Boolean> quiet=new java.util.WeakHashMap<>();
  private static final java.util.Set<Button> leading=java.util.Collections.newSetFromMap(new java.util.WeakHashMap<>());
+ private static final Set<Button> compact=Collections.newSetFromMap(new WeakHashMap<>());
+ static Button compact(Button button){compact.add(button);return button;}
+ static boolean isCompact(AbstractButton button){return compact.contains(button);}
  static Button leading(Button button){leading.add(button);return button;}
  static boolean isLeading(AbstractButton button){return leading.contains(button);}
  static Button quiet(Button button,boolean selected){quiet.put(button,selected);return button;}

@@ -106,8 +106,8 @@ final class StudioDesk {
                 var audio=StudioTextures.samples(item.sound());
                 if(audio!=null)for(int px=lo+font.width(item.sound().name())+14;px<hi-4;px+=3){
                     int sampleTime=start+(int)((long)(px-scaleX)*span/scaleW)-item.start();
-                    if(!item.mixer().audible(item.sound(),sampleTime))continue;
-                    int amplitude=audio.normalizedPeak(sampleTime);
+                    if(!item.mixer().audible(item.sound(),sampleTime,item.motion()))continue;
+                    int amplitude=audio.normalizedPeak((int)item.mixer().sampleTime(sampleTime,item.motion()));
                     UiKit.surface(g,px,yy+10-amplitude,1,1+2*amplitude,UiTheme.mix(fill,UiKit.accent(),.45f));
                 }
             }

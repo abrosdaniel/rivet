@@ -54,6 +54,16 @@ public final class StudioMovie {
         if(quiet)builder.redirectError(ProcessBuilder.Redirect.DISCARD);
         return builder.start();
     }
+    public byte[] thumbnail(int ms)throws IOException{
+        var process=process(Math.clamp(ms,0,duration-1),true,"-map","0:V:0","-frames:v","1","-threads","1",
+            "-vf","scale=64:36:force_original_aspect_ratio=decrease,pad=64:36:(ow-iw)/2:(oh-ih)/2","-pix_fmt","rgba","-f","rawvideo","pipe:1");
+        CompletableFuture.delayedExecutor(8,TimeUnit.SECONDS).execute(()->{if(process.isAlive())process.destroyForcibly();});
+        try(var stream=process.getInputStream()){
+            var pixels=stream.readNBytes(64*36*4);
+            if(pixels.length!=64*36*4)throw new IOException("Incomplete timeline frame");
+            return pixels;
+        }finally{if(process.isAlive())process.destroyForcibly();}
+    }
     public Process frames(int ms)throws IOException{
         return process(ms,false,"-map","0:V:0","-vf","scale="+width+":"+height+",showinfo=checksum=0","-fps_mode","passthrough",
             "-threads","1","-pix_fmt","rgba","-f","rawvideo","pipe:1");

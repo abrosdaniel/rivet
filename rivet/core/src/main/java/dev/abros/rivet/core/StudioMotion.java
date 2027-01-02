@@ -3,10 +3,16 @@ package dev.abros.rivet.core;
 import java.util.*;
 
 /** All keys use source time. Cutting a clip must never restart an envelope. */
-public record StudioMotion(Edge in,Edge out,Pause pause,List<Key> keys){
+public record StudioMotion(Edge in,Edge out,Pause pause,List<Key> keys,Blend blend){
+    public enum Blend { NORMAL, ADD, SCREEN, MULTIPLY, OVERLAY }
+    public StudioMotion(Edge in,Edge out,Pause pause,List<Key> keys){this(in,out,pause,keys,null);}
+    public Blend mode(){return blend==null?Blend.NORMAL:blend;}
+    public StudioMotion blend(Blend value){return new StudioMotion(in,out,pause,keys,value==Blend.NORMAL?null:value);}
     public enum Style { NONE, FADE, GROW, SPIN, LEFT, RIGHT, ABOVE, BELOW }
     public enum Pause { FREEZE, CONTINUE, LOOP }
-    public enum Channel { SCALE, OPACITY, ANGLE, X, Y, Z, WIDTH, HEIGHT, YAW, PITCH }
+    public enum Channel { SCALE, OPACITY, ANGLE, X, Y, Z, WIDTH, HEIGHT, YAW, PITCH, COLOR, GAIN, SPEED, RADIUS, DUCK;
+        public boolean audio(){return this==GAIN || this==SPEED || this==RADIUS || this==DUCK;}
+    }
     public enum Ease { LINEAR, OUT, IN, BOTH, STEP, SPRING, BOUNCE, CUSTOM }
     public record Curve(Ease ease,double x1,double y1,double x2,double y2){
         public Curve{
@@ -60,7 +66,10 @@ public record StudioMotion(Edge in,Edge out,Pause pause,List<Key> keys){
             if(channel==null || curve==null || ms<0 || ms>StudioSequence.MAX_TIME || !Double.isFinite(value)
                 || !switch(channel){
                     case SCALE,WIDTH,HEIGHT -> value>=0 && value<=1000;
-                    case OPACITY -> value>=0 && value<=100;
+                    case COLOR -> value>=0 && value<=0xffffff && value==Math.rint(value);
+                    case SPEED -> value>=50 && value<=200;
+                    case RADIUS -> value>=1 && value<=256;
+                    case OPACITY,GAIN,DUCK -> value>=0 && value<=100;
                     case X,Y,Z -> Math.abs(value)<=1024;
                     default -> Math.abs(value)<=3600;
                 })throw new IllegalArgumentException("Invalid motion key");
@@ -68,7 +77,7 @@ public record StudioMotion(Edge in,Edge out,Pause pause,List<Key> keys){
     }
     public StudioMotion{
         Objects.requireNonNull(in);Objects.requireNonNull(out);Objects.requireNonNull(pause);
-        keys=List.copyOf(keys);
+        keys=keys.size()<2?List.copyOf(keys):keys.stream().sorted(Comparator.comparingInt(Key::ms)).toList();
 
         var seen=new HashSet<String>();
         for(var k:keys)if(!seen.add(k.channel+":"+k.ms))throw new IllegalArgumentException("Duplicate key");
@@ -88,10 +97,10 @@ public record StudioMotion(Edge in,Edge out,Pause pause,List<Key> keys){
         if(duration<1)throw new IllegalArgumentException("Invalid visible duration");
         if((long)in.ms+out.ms<=duration)return this;
         var fit=times(duration);
-        return new StudioMotion(new Edge(in.style,fit.inMs(),in.curve),new Edge(out.style,fit.outMs(),out.curve),pause,keys);
+        return new StudioMotion(new Edge(in.style,fit.inMs(),in.curve),new Edge(out.style,fit.outMs(),out.curve),pause,keys,blend);
     }
     public StudioMotion edge(boolean exit,Edge value){
-        return new StudioMotion(exit?in:value,exit?value:out,pause,keys);
+        return new StudioMotion(exit?in:value,exit?value:out,pause,keys,blend);
     }
     /** A title position created in the monitor is one timeline handle, with two independent curves. */
     public boolean movesWith(Key selected,Key candidate,boolean pairPosition){
@@ -105,14 +114,14 @@ public record StudioMotion(Edge in,Edge out,Pause pause,List<Key> keys){
         var changed=new ArrayList<Key>();
         for(var k:keys)changed.add(movesWith(selected,k,pairPosition)?new Key(k.channel,destination,k.value,k.curve):k);
         changed.sort(Comparator.comparingInt(Key::ms));
-        return new StudioMotion(in,out,pause,changed);
+        return new StudioMotion(in,out,pause,changed,blend);
     }
     public StudioMotion key(Key prior,Key next){
         var changed=new ArrayList<>(keys);
         if(prior!=null)changed.remove(prior);
         if(next!=null)changed.add(next);
         changed.sort(Comparator.comparingInt(Key::ms));
-        return new StudioMotion(in,out,pause,changed);
+        return new StudioMotion(in,out,pause,changed,blend);
     }
     /** Replace the two position channels atomically at source time, keeping each easing curve. */
     public StudioMotion position(int ms,double x,double y){
@@ -130,10 +139,12 @@ public record StudioMotion(Edge in,Edge out,Pause pause,List<Key> keys){
             if(k.ms<=ms && (a==null || k.ms>a.ms))a=k;
             if(k.ms>ms && (b==null || k.ms<b.ms))b=k;
         }
-        if(a==null && b==null)return switch(channel){case SCALE,OPACITY,WIDTH,HEIGHT -> 100;default -> 0;};
+        if(a==null && b==null)return switch(channel){case SCALE,OPACITY,WIDTH,HEIGHT,SPEED,GAIN -> 100;case RADIUS -> 16;default -> 0;};
         if(a==null)return b.value;
         if(b==null)return a.value;
-        return a.value+(b.value-a.value)*a.curve.at((double)(ms-a.ms)/(b.ms-a.ms));
+        double t=a.curve.at((double)(ms-a.ms)/(b.ms-a.ms));
+        if(channel==Channel.COLOR)return StudioBinding.rgb((int)a.value,(int)b.value,t);
+        return a.value+(b.value-a.value)*t;
     }
     public float alpha(long ms,int length){
         return alpha(ms,ms,length);

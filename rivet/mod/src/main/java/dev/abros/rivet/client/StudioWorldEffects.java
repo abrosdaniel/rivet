@@ -103,6 +103,7 @@ final class StudioWorldEffects {
             if(plane.sample().effect().model()){
                 matrix.scale(1,-1,(float)(pose.width()*a.width()*a.scale()/2));
                 StudioMeshes.submit(plane.sample(),matrix,v.lengthSqr()>StudioMeshes.lodRangeSquared());
+                StudioMeshes.flush();
             }else if(StudioSkyShader.supports(plane.sample())){
                 var file=plane.sample().effect().binding();
                 // Minecraft looks along +Z at yaw zero. Read the film from either side.
@@ -110,7 +111,10 @@ final class StudioWorldEffects {
                     v.x*matrix.m20()+v.y*matrix.m21()+v.z*matrix.m22()>0)matrix.scale(-1,1,1);
                 StudioSkyShader.draw(matrix,buffers.getBuffer(StudioSkyShader.LAYER),plane.sample(),0,0,1);
                 buffers.endBatch(StudioSkyShader.LAYER);
-            }else StudioEffects.world(matrix,buffers.getBuffer(LAYER),plane.sample(),mc.options.particles().get());
+            }else{
+                StudioEffects.world(matrix,buffers.getBuffer(LAYER),plane.sample(),mc.options.particles().get());
+                buffers.endBatch(LAYER);
+            }
         }
         buffers.endBatch(LAYER);
         buffers.endBatch(StudioSkyShader.LAYER);

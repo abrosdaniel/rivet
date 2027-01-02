@@ -67,9 +67,12 @@ public record StudioBinding(StudioAsset file,Map<String,Double> values,List<Key>
         double b=p.clamp(right.value);
         double t=left.curve.at((ms-left.ms)/(double)(right.ms-left.ms));
         if(!p.type().equals("color"))return p.clamp(a+(b-a)*t);
+        return rgb((int)a,(int)b,t);
+    }
+    static int rgb(int a,int b,double t){
         int color=0;
         for(int shift=0;shift<=16;shift+=8){
-            int x=((int)a>>shift)&255,y=((int)b>>shift)&255;
+            int x=(a>>shift)&255,y=(b>>shift)&255;
             color|=Math.clamp(Math.round(x+(y-x)*t),0,255)<<shift;
         }
         return color;

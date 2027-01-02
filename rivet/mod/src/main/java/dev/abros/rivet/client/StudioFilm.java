@@ -19,9 +19,15 @@ import static org.lwjgl.opengl.GL30.*;
 /** One shared screen pass. Source frames stay on the GPU. */
 final class StudioFilm {
     private static ShaderInstance program;
-    private static final Snapshot frame=new Snapshot(),outgoing=new Snapshot();
-    private static UUID cut;
-    private static int last;
+    private static final Snapshot frame=new Snapshot();
+    private static final java.util.Map<UUID,Snapshot> cuts=new java.util.LinkedHashMap<>();
+    static void sweep(){
+        long now=System.nanoTime();
+        cuts.values().removeIf(value->{
+            if(now-value.used<2_000_000_000L)return false;
+            value.close();return true;
+        });
+    }
     private static final RenderType LAYER=RenderType.create("rivet_studio_film",DefaultVertexFormat.POSITION_COLOR_TEX_LIGHTMAP,
         VertexFormat.Mode.QUADS,4096,false,false,RenderType.CompositeState.builder()
             .setShaderState(new RenderStateShard.ShaderStateShard(()->program))
@@ -31,6 +37,7 @@ final class StudioFilm {
             .setWriteMaskState(RenderStateShard.COLOR_WRITE).createCompositeState(false));
 
     static void register(RegisterShadersEvent event){
+        StudioBlend.register(event);
         program=null;
         try{
             event.registerShader(new ShaderInstance(event.getResourceProvider(),
@@ -42,10 +49,13 @@ final class StudioFilm {
     }
 
     static void reset(){
-        frame.close();outgoing.close();cut=null;
+        frame.close();cuts.values().forEach(Snapshot::close);cuts.clear();
+        StudioBlend.reset();
     }
 
-    private static final class Snapshot {
+    static final class Snapshot {
+        long used;
+        int last;
         int snapshot,sw,sh;
         void close(){
             if(snapshot!=0)TextureUtil.releaseTextureId(snapshot);
@@ -81,13 +91,23 @@ final class StudioFilm {
         if(width<48)return 0;
         return switch(sample.effect().type()){
             case DISSOLVE -> {
-                // Hold the final outgoing frame, with only one additional texture regardless of show length.
                 if(sample.clip()==null)yield 0;
-                if(!sample.clip().equals(cut) || sample.elapsed()<last)cut=null;
-                last=sample.elapsed();
-                if(progress<.5f && outgoing.capture())cut=sample.clip();
+                var outgoing=cuts.get(sample.clip());
+                if(outgoing!=null && sample.elapsed()<outgoing.last){
+                    outgoing.close();cuts.remove(sample.clip());outgoing=null;
+                }
                 var target=Minecraft.getInstance().getMainRenderTarget();
-                yield cut!=null && outgoing.sw==target.viewWidth && outgoing.sh==target.viewHeight?outgoing.snapshot:0;
+                if(progress<.5f){
+                    if(outgoing==null){
+                        long bytes=4L*target.viewWidth*target.viewHeight;
+                        if(bytes*(cuts.size()+1)>128L*1024*1024)yield 0;
+                        outgoing=new Snapshot();cuts.put(sample.clip(),outgoing);
+                    }
+                    if(!outgoing.capture())yield 0;
+                }
+                if(outgoing==null)yield 0;
+                outgoing.used=System.nanoTime();outgoing.last=sample.elapsed();
+                yield outgoing.sw==target.viewWidth && outgoing.sh==target.viewHeight?outgoing.snapshot:0;
             }
             case TECHNOLOGICAL_GLITCH,DEFOCUS,GRADE,MONOCHROME,OLD_FILM,BLOOM,SHAKE,SHOCKWAVE,RADIAL_BLUR,
                 DISTORTION,CHROMATIC,DAZZLE,RAINDROPS,UNDERWATER,BLACKOUT,DIZZY,NOSTALGIA,VHS,HALLUCINATION,

@@ -66,7 +66,7 @@ final class StudioTextures {
         parts=0;resumes.clear();queue.clear();activity=0;idle=60000;cacheMiB=256;cacheFiles=512;StudioSkyShader.reset();StudioMeshes.reset();
         batches.clear();pinned=Set.of();
         textures.values().forEach(id->Minecraft.getInstance().getTextureManager().release(id));
-        textures.clear();audio.clear();
+        StudioThumbnails.clear();textures.clear();audio.clear();
     }
     private static long nextSweep;
     static void tick(){

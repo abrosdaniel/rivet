@@ -1,6 +1,7 @@
 package dev.abros.rivet.client;
 
 import dev.abros.rivet.core.*;
+import dev.abros.rivet.core.StudioMotion.Channel;
 import java.nio.*;
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
@@ -62,7 +63,7 @@ final class StudioAudio {
             long time=clip.clock(position,padTime,paused);
             if(time<clip.start() || time>=clip.start()+clip.duration())continue;
             var mix=video?new StudioMix(100,false,false,"",null):clip.mixer();
-            if(!video && !mix.audible(clip.sound(),clip.sourceTime(time)))continue;
+            if(!video && !mix.audible(clip.sound(),clip.sourceTime(time),clip.motion()))continue;
             var level=Minecraft.getInstance().level;
             if(level==null || mix.origin()!=null && !level.dimension().location().toString().equals(mix.origin().dimension()))continue;
             var movie=video?StudioSkyShader.audio(clip.resource()):null;
@@ -75,23 +76,23 @@ final class StudioAudio {
             if(voice!=null && (voice.pcm!=samples || voice.movie!=movie || video && Math.abs(clip.sourceTime(time)-voice.offset-(ClientStudio.now()-voice.started))>180 || Math.abs(clip.sourceTime(time)-voice.lastSource)>350 || !voice.mix.equals(mix) || clip.pad()!=null && stamp!=trigger || Math.abs(time-voice.time)>350)){
                 voice.close();voice=null;
             }
-            float gain=clip.opacity(time)*mix.gain()/100f;
+            long source=clip.sourceTime(time);
+            float gain=clip.opacity(time)*(float)clip.property(Channel.GAIN,source)/100f;
+            float radius=(float)clip.property(Channel.RADIUS,source);
+            boolean variableRadius=point!=null && clip.motion()!=null && clip.motion().keys().stream().anyMatch(k->k.channel()==Channel.RADIUS);
+            float weight=point==null?1:(float)Math.max(0,1-Minecraft.getInstance().gameRenderer.getMainCamera().getPosition().distanceTo(point)/radius);
+            if(variableRadius)gain*=weight;
             if(voice==null){
-                voice=new Voice(clip.id(),movie,samples,mix.sampleTime(clip.sourceTime(time)),gain,mix);
+                voice=new Voice(clip.id(),movie,samples,mix.sampleTime(source,clip.motion()),gain,mix);
+                if(variableRadius)voice.dynamicRadius();
                 if(point!=null)voice.position(point);
                 voices.put(clip.id(),voice);
                 Minecraft.getInstance().getSoundManager().play(voice);
             }else if(point!=null)voice.position(point);
-            voice.lastSource=clip.sourceTime(time);voice.time=time;voice.gain(gain);
+            voice.speed((float)clip.property(Channel.SPEED,source));
+            voice.lastSource=source;voice.time=time;voice.gain(gain);
             if(!mix.speech())music.add(voice);
-            else if(mix.settings().duck()>0){
-                float weight=1;
-                if(point!=null){
-                    var camera=Minecraft.getInstance().gameRenderer.getMainCamera().getPosition();
-                    weight=(float)Math.max(0,1-camera.distanceTo(point)/mix.settings().radius());
-                }
-                duck=Math.max(duck,weight*gain*mix.settings().duck()/100f);
-            }
+            else duck=Math.max(duck,(variableRadius?1:weight)*gain*(float)clip.property(Channel.DUCK,source)/100f);
         }
         if(duck>0)for(var voice:music)voice.attenuate(1-duck);
         trigger=stamp;
@@ -123,6 +124,8 @@ final class StudioAudio {
         }
         void position(net.minecraft.world.phys.Vec3 point){x=point.x;y=point.y;z=point.z;}
         void attenuate(float factor){volume*=factor;}
+        void speed(float percent){pitch=percent/100f;}
+        void dynamicRadius(){attenuation=SoundInstance.Attenuation.NONE;}
         void gain(float value){volume=value;}
         void close(){closed=true;var p=decoder;if(p!=null)p.destroyForcibly();stop();Minecraft.getInstance().getSoundManager().stop(this);}
         @Override public void tick(){}
