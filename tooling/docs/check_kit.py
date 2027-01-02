@@ -20,6 +20,7 @@ def main():
         "AGENTS.md": DOCS / "agents/AGENTS.txt",
         "LICENSE": ROOT / "LICENSE",
         "openapi.json": ROOT / "rivet/core/src/main/resources/rivet/api/openapi.json",
+        "rivet_mcp.py": ROOT / "rivet/tooling/rivet_mcp.py",
         "llms.txt": SITE / "llms.txt",
         "llms-full.txt": SITE / "llms-full.txt",
     }

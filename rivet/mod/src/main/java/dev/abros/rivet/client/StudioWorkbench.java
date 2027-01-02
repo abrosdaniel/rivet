@@ -4554,6 +4554,47 @@ final class StudioWorkbench extends Screen implements RivetUiScreen {
 
     // The HUD operates on the same document, revision and undo stacks as the timeline.
     Scene worldScene(){return output;}
+    private StudioSequence mcpSource;
+    private String inspection;
+    JsonObject mcpProject(){
+        if(doc==null)throw new IllegalStateException();
+        if(mcpSource!=doc){mcpSource=doc;inspection=UUID.randomUUID().toString();}
+        var result=new JsonObject();
+        result.addProperty("snapshot",inspection);result.addProperty("headMs",head);
+        result.addProperty("dirty",dirty);result.addProperty("pending",!pending.isEmpty());
+        result.addProperty("status",status);result.add("document",doc.json());
+        return result;
+    }
+    JsonObject mcpEdit(JsonObject request,StudioSequence next){
+        if(doc==null || doc!=mcpSource || !request.get("snapshot").getAsString().equals(inspection)
+            || live || reading || drag!=0 || popup() || drawer || !pending.isEmpty()
+            || minecraft.screen!=this || getFocused() instanceof EditBox)
+            throw new IllegalStateException();
+        inspection=null;mcpSource=null;
+        if(next==null){
+            seek(request.get("ms").getAsInt());
+        }else{
+            if(!worldWritable() || !next.id().equals(doc.id()) || !next.owner().equals(doc.owner())
+                || next.revision()!=doc.revision() || next.format()!=doc.format())throw new IllegalArgumentException();
+            var playback=next.playback();
+            if(playback.hasCamera() && !ServerMenuClient.may("rivet.studio.cameras")
+                || playback.hasMedia() && !ServerMenuClient.may("rivet.studio.assets")
+                || next.tracks().stream().flatMap(t->t.clips().stream()).anyMatch(c->c.cue().command()!=null)
+                    && !ServerMenuClient.may("rivet.studio.execute"))throw new IllegalStateException();
+            for(int i=0;i<doc.tracks().size();i++){
+                var track=doc.tracks().get(i);
+                var other=i<next.tracks().size()?next.tracks().get(i):null;
+                if(track.locked() && !track.equals(other))throw new IllegalStateException();
+                for(var clip:track.clips())if(Boolean.TRUE.equals(clip.cue().locked())
+                    && (other==null || !other.clips().contains(clip)))throw new IllegalStateException();
+            }
+            multi.clear();pickedKeys.clear();selected=null;mark=-1;tab="";solo=-1;
+            change(next);
+            if(!doc.equals(next))throw new IllegalArgumentException();
+        }
+        var result=new JsonObject();result.addProperty("headMs",head);result.addProperty("dirty",dirty);
+        return result;
+    }
     boolean worldWritable(){
         return doc!=null && doc.owner().equals(minecraft.player.getUUID()) && ServerMenuClient.may("rivet.studio.edit");
     }

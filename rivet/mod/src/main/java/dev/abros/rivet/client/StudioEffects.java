@@ -37,8 +37,8 @@ final class StudioEffects {
                     float ratio=(float)(def.width()/def.height());
                     radius=Math.min(width,height*ratio)*sample.effect().size()/200f;
                     var matrix=new Matrix4f(g.pose().last().pose()).translate(x,y,0).scale(1,1/ratio,1);
-                    StudioSkyShader.draw(matrix,g.bufferSource().getBuffer(StudioSkyShader.LAYER),sample,0,0,radius);
-                }else StudioSkyShader.draw(g.pose().last().pose(),g.bufferSource().getBuffer(StudioSkyShader.LAYER),sample,x,y,radius);
+                    StudioSkyShader.draw(matrix,g.bufferSource(),sample,0,0,radius);
+                }else StudioSkyShader.draw(g.pose().last().pose(),g.bufferSource(),sample,x,y,radius);
             }else new StudioEffects(g.pose().last().pose(),g.bufferSource().getBuffer(RenderType.gui()),sample,x,y,radius,mc.options.particles().get()).render(sample.effect().type());
             g.flush();
         }finally{g.disableScissor();}

@@ -30,9 +30,47 @@ public final class StudioHarness {
         ConnectScreen.startConnecting(new TitleScreen(),mc,ServerAddress.parseString(address),
             new ServerData("Studio",address,ServerData.Type.OTHER),false,null);
     }
+    private static boolean checkedShaders;
+    // A renderer may collect world geometry before drawing the library's material thumbnails.
+    // Completing that batch must still draw the original program, regardless of preview order.
+    private static int[] queuedPixels(net.minecraft.client.gui.GuiGraphics g,StudioEffect effect,StudioEffect.Type thumbnail){
+        var sample=new StudioEffect.Sample(effect,531,1,0x996aff);
+        g.fill(0,0,96,96,0xff808080);g.flush();
+        try(var storage=new com.mojang.blaze3d.vertex.ByteBufferBuilder(4096)){
+            var pending=net.minecraft.client.renderer.MultiBufferSource.immediate(storage);
+            var layer=StudioSkyShader.emit(g.pose().last().pose(),pending,sample,48,48,40);
+            if(layer==null)throw new AssertionError("Missing material "+effect.type());
+            if(thumbnail!=null){
+                var preview=new StudioEffect.Sample(new StudioEffect(thumbnail,85,null),900,1,0x996aff);
+                StudioEffects.draw(g,preview,104,0,27,18);
+            }
+            pending.endBatch(layer);
+        }
+        return readPixels();
+    }
+    private static void verifyShaders(net.minecraft.client.gui.GuiGraphics g,StudioEffect pack){
+        var aurora=new StudioEffect(StudioEffect.Type.AURORA,85,null);
+        var reference=queuedPixels(g,aurora,null);
+        for(var effect:java.util.List.of(pack,new StudioEffect(StudioEffect.Type.RIFT,85,null),new StudioEffect(StudioEffect.Type.PULSE,85,null),aurora)){
+            var before=queuedPixels(g,effect,null);
+            var after=queuedPixels(g,effect,effect==aurora?StudioEffect.Type.RIFT:StudioEffect.Type.AURORA);
+            if(effect!=aurora && java.util.Arrays.equals(reference,before))throw new AssertionError("Identical material "+effect.type());
+            if(!java.util.Arrays.equals(before,after))throw new AssertionError("Thumbnail replaced queued "+effect.type());
+        }
+        checkedShaders=true;
+        System.out.println("RIVET_STUDIO_SHADER_ISOLATION_OK");
+    }
     private static boolean checkedLoops;
     @SubscribeEvent public static void verifyLoops(net.neoforged.neoforge.client.event.ScreenEvent.Render.Pre event){
-        if(!"packages".equals(mode) || checkedLoops || !(event.getScreen() instanceof StudioWorkbench))return;
+        if(!"packages".equals(mode) || !(event.getScreen() instanceof StudioWorkbench bench))return;
+        if(checkedLoops){
+            if(!checkedShaders && step==4 && !bench.preview().cues().isEmpty()){
+                var fx=bench.preview().cues().getFirst().effect();
+                if(fx!=null && fx.type()==StudioEffect.Type.PACKAGE && StudioTextures.ready(fx.binding().file()))
+                    verifyShaders(event.getGuiGraphics(),fx);
+            }
+            return;
+        }
         var g=event.getGuiGraphics();
         for(var type:java.util.List.of(StudioEffect.Type.RIFT,StudioEffect.Type.AURORA,StudioEffect.Type.PULSE,
                 StudioEffect.Type.STREAMS,StudioEffect.Type.VORTEX,StudioEffect.Type.HAZE,StudioEffect.Type.DUST,
@@ -55,7 +93,6 @@ public final class StudioHarness {
         System.out.println("STUDIO_EFFECT_LOOP_PIXELS_OK");
     }
     private static int[] effectPixels(net.minecraft.client.gui.GuiGraphics g,StudioEffect.Type type,int ms){
-        var mc=Minecraft.getInstance();
         g.fill(0,0,96,96,0xff808080);
         if(type==null || type.screenOnly()){
             for(int i=0;i<96;i+=8)g.fill(i,0,i+4,96,0xff133ca5);
@@ -66,6 +103,10 @@ public final class StudioHarness {
             var sample=new StudioEffect.Sample(new StudioEffect(type,85,null),ms,1,0x996aff,StudioMotion.Pose.STILL,3377);
             StudioEffects.draw(g,sample,0,0,96,96);g.flush();
         }
+        return readPixels();
+    }
+    private static int[] readPixels(){
+        var mc=Minecraft.getInstance();
         int n=(int)(96*mc.getWindow().getGuiScale());
         int[] pixels=new int[n*n];
         try(var image=net.minecraft.client.Screenshot.takeScreenshot(mc.getMainRenderTarget())){
@@ -106,6 +147,18 @@ public final class StudioHarness {
         var prepare=find(text("prepare"));
         if(prepare!=null && prepare.active)requireClick(text("prepare"));
         return false;
+    }
+    private static void previewMaterial(String label){
+        var b=find(label);
+        var bench=(StudioWorkbench)Minecraft.getInstance().screen;
+        if(b==null || !bench.isMaterial(b))throw new AssertionError("Missing material "+label);
+        bench.mouseClicked(b.getX()+5,b.getY()+5,0);
+        bench.mouseReleased(b.getX()+5,b.getY()+5,0);
+    }
+    private static void checkEclipse(StudioProject.Scene scene,boolean world){
+        var fx=scene.cues().getFirst().effect();
+        if(fx.type()!=StudioEffect.Type.PACKAGE || !StudioSkyShader.definition(fx).id().equals("eclipse")
+            || (fx.anchor()!=null)!=world)throw new AssertionError("Wrong Eclipse placement "+fx);
     }
     private static void requireClick(String label) {
         if(!click(label))throw new AssertionError("Missing "+label);
@@ -1907,9 +1960,42 @@ public final class StudioHarness {
                         shot("package-catalog");
                         for(var type:java.util.List.of(StudioEffect.Type.RIFT,StudioEffect.Type.PULSE,StudioEffect.Type.AURORA))
                             if(StudioSkyShader.definition(new StudioEffect(type,70,null))==null)throw new AssertionError(type);
+                        if(mode.equals("packages")){
+                            previewMaterial(text("fx.AURORA"));step=51;after=t+500;return;
+                        }
                         requireClick("Eclipse");next(2200);
                     }
-                    case 4 -> {shot("package-editor");requireClick(text("entrance"));next(400);}
+                    case 51 -> {
+                        var bench=(StudioWorkbench)mc.screen;
+                        if(bench.sampleScene().cues().getFirst().effect().type()!=StudioEffect.Type.AURORA)
+                            throw new AssertionError("Wrong Aurora preview");
+                        shot("library-aurora");previewMaterial("Eclipse");next(600);
+                    }
+                    case 52 -> {
+                        var bench=(StudioWorkbench)mc.screen;
+                        if(bench.sampleScene()==null)return;
+                        checkEclipse(bench.sampleScene(),false);
+                        shot("library-eclipse");bench.keyPressed(256,0,0);
+                        requireClick("Eclipse");step=4;after=t+2200;
+                    }
+                    case 4 -> {
+                        if(mode.equals("packages") && !checkedShaders)return;
+                        shot("package-editor");
+                        if(mode.equals("packages")){
+                            checkEclipse(((StudioWorkbench)mc.screen).preview(),true);
+                            requireClick(text("transformTime"));requireClick(text("toScreen"));requireClick("×");
+                            step=53;after=t+500;return;
+                        }
+                        requireClick(text("entrance"));next(400);
+                    }
+                    case 53 -> {
+                        checkEclipse(((StudioWorkbench)mc.screen).preview(),false);shot("timeline-eclipse");
+                        requireClick(text("transformTime"));requireClick(text("toWorld"));requireClick("×");next(500);
+                    }
+                    case 54 -> {
+                        checkEclipse(((StudioWorkbench)mc.screen).preview(),true);shot("world-eclipse");
+                        requireClick(text("entrance"));step=5;after=t+400;
+                    }
                     case 5 -> {shot("package-controls");requireClick(text("effect"));requireClick(text("parameters"));
                         requireClick(text("key"));next(300);}
                     case 6 -> {

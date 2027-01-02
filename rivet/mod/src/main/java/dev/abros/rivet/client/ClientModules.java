@@ -13,6 +13,7 @@ final class ClientModules {
   SkinClient.install();
   ServerMenuClient.install(bus);
   ClientStudio.install();
+  RivetMcpClient.install();
   bus.addListener(StudioSkyShader::register);
   StudioCamera.install();
   StudioFlight.install(bus);

@@ -1,7 +1,7 @@
 package dev.abros.rivet.client;
 
 import com.mojang.blaze3d.vertex.DefaultVertexFormat;
-import com.mojang.blaze3d.vertex.VertexConsumer;
+import net.minecraft.client.renderer.MultiBufferSource;
 import com.mojang.blaze3d.vertex.VertexFormat;
 import dev.abros.rivet.core.*;
 import java.util.*;
@@ -22,8 +22,10 @@ import org.joml.Matrix4f;
 
 /** One depth-tested quad per effect. Flush each clip before changing its program or uniforms. */
 final class StudioSkyShader {
-    private static ShaderInstance shader;
-    static final RenderType LAYER=RenderType.create("rivet_studio_sky",DefaultVertexFormat.POSITION_COLOR_TEX_LIGHTMAP,
+    // Renderers can retain a layer while another clip or thumbnail is submitted.
+    // Bind its program for the entire lifetime of the material, including deferred batches.
+    private static RenderType layer(ResourceLocation id,ShaderInstance shader){
+        return RenderType.create(id.getPath(),DefaultVertexFormat.POSITION_COLOR_TEX_LIGHTMAP,
         VertexFormat.Mode.QUADS,4096,false,false,RenderType.CompositeState.builder()
             .setShaderState(new RenderStateShard.ShaderStateShard(()->shader))
             .setTransparencyState(RenderStateShard.TRANSLUCENT_TRANSPARENCY)
@@ -31,9 +33,10 @@ final class StudioSkyShader {
             .setCullState(RenderStateShard.NO_CULL)
             .setWriteMaskState(RenderStateShard.COLOR_WRITE)
             .createCompositeState(false));
+    }
 
     record Video(StudioMovie movie,StudioPackage pack){}
-    private record Loaded(StudioPackage pack,ShaderInstance instance,DynamicTexture texture,StudioMovieFrames frames){
+    private record Loaded(StudioPackage pack,ShaderInstance instance,RenderType layer,DynamicTexture texture,StudioMovieFrames frames){
         void close(){
             if(frames!=null)frames.close();
             instance.close();
@@ -49,7 +52,7 @@ final class StudioSkyShader {
     static void reset(){
         StudioFilm.reset();
         external.values().forEach(Loaded::close);
-        external.clear();shader=null;
+        external.clear();
     }
     static void register(RegisterShadersEvent event){
         StudioFilm.register(event);
@@ -104,7 +107,7 @@ final class StudioSkyShader {
             texture.setFilter(true,false);
             instance.setSampler("MaterialTexture",texture.getId());
         }
-        return new Loaded(pack,instance,texture,movie==null?null:new StudioMovieFrames(movie));
+        return new Loaded(pack,instance,layer(id,instance),texture,movie==null?null:new StudioMovieFrames(movie));
     }
     static boolean ready(StudioAsset file){return external.containsKey(file);}
     static int frame(StudioAsset file){return external.get(file).frames.frame();}
@@ -144,13 +147,19 @@ final class StudioSkyShader {
     static boolean supports(StudioEffect.Sample sample){
         return sample.effect().shape()==null && resolve(sample.effect())!=null;
     }
-    static void draw(Matrix4f matrix,VertexConsumer mesh,StudioEffect.Sample sample,float x,float y,float radius){
+    static void draw(Matrix4f matrix,MultiBufferSource.BufferSource buffers,StudioEffect.Sample sample,float x,float y,float radius){
+        var layer=emit(matrix,buffers,sample,x,y,radius);
+        // Uniforms and movie frames are per clip, even for two instances of the same material.
+        if(layer!=null)buffers.endBatch(layer);
+    }
+    static RenderType emit(Matrix4f matrix,MultiBufferSource buffers,StudioEffect.Sample sample,float x,float y,float radius){
         int color=Math.round(255*sample.strength())<<24 | sample.color();
         // UV2 is two signed shorts. Carry milliseconds and whole seconds without float precision loss.
         int elapsed=sample.elapsed();
         var loaded=resolve(sample.effect());
-        if(loaded.frames!=null && !loaded.frames.select(loaded.instance,sample))return;
-        shader=loaded.instance();
+        if(loaded==null || loaded.frames!=null && !loaded.frames.select(loaded.instance,sample))return null;
+        var shader=loaded.instance();
+        var mesh=buffers.getBuffer(loaded.layer());
         int i=0;
         for(var p:loaded.pack.definition().parameters()){
             var binding=sample.effect().binding();
@@ -173,5 +182,6 @@ final class StudioSkyShader {
         mesh.addVertex(matrix,x-radius,y+radius,0).setColor(color).setUv(-1,1).setUv2(ms,seconds);
         mesh.addVertex(matrix,x+radius,y+radius,0).setColor(color).setUv(1,1).setUv2(ms,seconds);
         mesh.addVertex(matrix,x+radius,y-radius,0).setColor(color).setUv(1,-1).setUv2(ms,seconds);
+        return loaded.layer();
     }
 }

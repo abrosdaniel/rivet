@@ -99,6 +99,7 @@ def on_files(files, config):
         "AGENTS.md": (DOCS / "agents/AGENTS.txt").read_bytes(),
         "LICENSE": (ROOT / "LICENSE").read_bytes(),
         "openapi.json": schema, "llms.txt": public["llms.txt"], "llms-full.txt": public["llms-full.txt"],
+        "rivet_mcp.py": (ROOT / "rivet/tooling/rivet_mcp.py").read_bytes(),
     }
     contents["examples/Star.json"] = (DOCS / "server/examples/Star.json").read_bytes()
 

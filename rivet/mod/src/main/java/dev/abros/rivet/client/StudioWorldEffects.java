@@ -109,15 +109,13 @@ final class StudioWorldEffects {
                 // Minecraft looks along +Z at yaw zero. Read the film from either side.
                 if(file!=null && file.file()!=null && file.file().video() &&
                     v.x*matrix.m20()+v.y*matrix.m21()+v.z*matrix.m22()>0)matrix.scale(-1,1,1);
-                StudioSkyShader.draw(matrix,buffers.getBuffer(StudioSkyShader.LAYER),plane.sample(),0,0,1);
-                buffers.endBatch(StudioSkyShader.LAYER);
+                StudioSkyShader.draw(matrix,buffers,plane.sample(),0,0,1);
             }else{
                 StudioEffects.world(matrix,buffers.getBuffer(LAYER),plane.sample(),mc.options.particles().get());
                 buffers.endBatch(LAYER);
             }
         }
         buffers.endBatch(LAYER);
-        buffers.endBatch(StudioSkyShader.LAYER);
         StudioMeshes.flush();
     }
 }
