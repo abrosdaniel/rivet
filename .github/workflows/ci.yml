@@ -127,7 +127,9 @@ jobs:
       - name: Capture build inputs
         run: python3 rivet/tooling/build_provenance.py begin --output build-start.json
       - name: Build and test
-        run: ./gradlew build --no-daemon
+        # Keep platform runners concurrent, but avoid competing Gradle projects
+        # finalizing toolchain providers during verifyCompiledArchitecture.
+        run: ./gradlew build --no-daemon --no-parallel --stacktrace
       - name: Record verified build artifact
         shell: bash
         run: python3 rivet/tooling/build_provenance.py finish --started build-start.json --bundle rivet/mod/build/libs/rivet-*-mc1.21.1-neoforge.jar --output build-provenance.json

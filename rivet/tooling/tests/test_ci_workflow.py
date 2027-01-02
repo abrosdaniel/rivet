@@ -207,6 +207,12 @@ class Workflow(unittest.TestCase):
         self.assertIn("if: needs.plan.outputs.native != 'true'", linux)
         self.assertIn('run: ./gradlew build --no-daemon', linux)
 
+    def test_platform_builds_serialize_gradle_projects_and_keep_diagnostics(self):
+        text = (ROOT / '.github/workflows/ci.yml').read_text()
+        platforms = text.split('  java-platforms:\n', 1)[1].split('  java:\n', 1)[0]
+        self.assertIn('run: ./gradlew build --no-daemon --no-parallel --stacktrace', platforms)
+        self.assertNotIn('continue-on-error', platforms)
+
     def test_every_ui_marker_is_verified_once_per_language(self):
         text = (ROOT / '.github/workflows/ci.yml').read_text()
         ui = text.split('  ui:\n', 1)[1].split('  modules:\n', 1)[0]
