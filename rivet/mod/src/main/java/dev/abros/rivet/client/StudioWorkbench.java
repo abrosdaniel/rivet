@@ -2445,7 +2445,7 @@ final class StudioWorkbench extends Screen implements RivetUiScreen {
             double value=input==null?b.value(param,at):param.type().equals("color")?Integer.parseInt(input,16):Double.parseDouble(input.replace(',','.'));
             if(!(value>=param.min() && value<=param.max()) || !param.type().equals("number") && value!=Math.rint(value))throw new IllegalArgumentException();
             return StudioSpatial.copy(q,fx.bind(StudioKeyframe.write(q,param,at,value,
-                (param.type().equals("bool") || fx.model() && param.id().equals("animation"))?StudioMotion.Curve.of(StudioMotion.Ease.STEP):curve,input==null,autoKey)),q.mix());
+                (param.type().equals("bool") || fx.model() && param.id().equals("animation"))?StudioMotion.Curve.of(StudioMotion.Ease.STEP):curve,true,autoKey)),q.mix());
         }
     }
     private String channelText(Cue q,StudioMotion.Channel axis,int index,double[] pose){
