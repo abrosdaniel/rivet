@@ -476,6 +476,15 @@ jobs:
         run: |
           docker exec "$DATABASE_CONTAINER" createdb -U rivet_test rivet_studio_ci
           xvfb-run -a -s '-screen 0 1280x1024x24' python3 rivet/tooling/studio_network.py studio-live --sequence-only --database rivet_studio_ci --database-port 5432 --game-port 25688
+      - name: Verify Studio materials on opposite sides of a paused effect
+        if: matrix.suite == 'studio'
+        timeout-minutes: 8
+        env:
+          DATABASE_CONTAINER: ${{ job.services.database.id }}
+          RIVET_UI_SCREENSHOTS: 'false'
+        run: |
+          docker exec "$DATABASE_CONTAINER" createdb -U rivet_test rivet_studio_facing
+          xvfb-run -a -s '-screen 0 1280x1024x24' python3 rivet/tooling/studio_network.py studio-facing --facing-only --database rivet_studio_facing --database-port 5432 --game-port 25689
       - name: Verify native scenarios
         if: matrix.suite != 'studio'
         env:
@@ -525,6 +534,8 @@ jobs:
           name: map-network-${{ matrix.suite }}-logs
           path: |
             studio-live/*.log
+            studio-facing/*.log
+            studio-facing/*/failure-captures/*.png
             studio-live/*/failure-captures/*.png
             map-network/*.log
             map-network/server/logs/

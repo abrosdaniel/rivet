@@ -61,7 +61,7 @@ public record StudioBinding(StudioAsset file,Map<String,Double> values,List<Key>
             left=k;
         }
         double base=p.clamp(values.getOrDefault(p.id(),p.value()));
-        if(left==null)return right==null?base:p.clamp(right.value);
+        if(left==null)return right==null || p.type().equals("bool")?base:p.clamp(right.value);
         double a=p.clamp(left.value);
         if(right==null || p.type().equals("bool"))return a;
         double b=p.clamp(right.value);

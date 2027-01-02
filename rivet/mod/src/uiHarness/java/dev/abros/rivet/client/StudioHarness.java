@@ -155,6 +155,16 @@ public final class StudioHarness {
         bench.mouseClicked(b.getX()+5,b.getY()+5,0);
         bench.mouseReleased(b.getX()+5,b.getY()+5,0);
     }
+    private static void verifyFacing(StudioEffect fx,int ms){
+        if(!StudioSkyShader.follows(fx,ms))throw new AssertionError("Missing world facing at "+ms);
+        for(int side:new int[]{1,-1}){
+            var v=new net.minecraft.world.phys.Vec3(8*side,3,-15*side);
+            var matrix=StudioWorldEffects.matrix(fx,StudioMotion.Pose.STILL,ms,v);
+            var normal=new net.minecraft.world.phys.Vec3(matrix.m20(),matrix.m21(),matrix.m22());
+            if(normal.dot(v.normalize())<.99999 || matrix.m30()!=v.x || matrix.m31()!=v.y || matrix.m32()!=v.z)
+                throw new AssertionError("Facing changed position or used the wrong camera");
+        }
+    }
     private static void checkEclipse(StudioProject.Scene scene,boolean world){
         var fx=scene.cues().getFirst().effect();
         if(fx.type()!=StudioEffect.Type.PACKAGE || !StudioSkyShader.definition(fx).id().equals("eclipse")
@@ -1898,13 +1908,18 @@ public final class StudioHarness {
                         throw new AssertionError("Missing or repeated package transfer");
                     shot("package-viewer");next(200);
                 }else if(step==4 && state!=null && state.phase()==StudioRun.Phase.PAUSED){
-                    run=state.run();frozen=state.position();mc.level.disconnect();mc.disconnect();rejoin=true;next(750);
+                    verifyFacing(state.scene().cues().getFirst().effect(),(int)state.position());
+                    shot("facing-front");run=state.run();frozen=state.position();mc.level.disconnect();mc.disconnect();rejoin=true;next(750);
                 }else if(step==5 && state!=null){
                     if(!run.equals(state.run()) || frozen!=state.position() || state.phase()!=StudioRun.Phase.PAUSED
                         || StudioTextures.parts()!=0 || !StudioTextures.ready(state.scene().cues().getFirst().resource()))
                         throw new AssertionError("Rejoin did not use cached package on the same paused timeline");
                     System.out.println("STUDIO_CACHE_HIT "+frozen);next(500);
-                }else if(step==6){shot("package-rejoin");next(100);}
+                }else if(step==6 && state!=null && mc.player.getZ()>30){
+                    verifyFacing(state.scene().cues().getFirst().effect(),(int)state.position());
+                    if(state.position()!=frozen)throw new AssertionError("Facing check lost pause");
+                    shot("package-rejoin");System.out.println("RIVET_STUDIO_FACING_OK");next(100);
+                }
                 else if(step==7 && state!=null && state.phase()==StudioRun.Phase.PLAYING && state.position()>frozen+300)next(100);
                 else if(step==8){
                     if(state==null || state.phase()!=StudioRun.Phase.PLAYING || !state.run().equals(run))throw new AssertionError("Director disconnect interrupted timeline");
@@ -1990,10 +2005,18 @@ public final class StudioHarness {
                     }
                     case 53 -> {
                         checkEclipse(((StudioWorkbench)mc.screen).preview(),false);shot("timeline-eclipse");
-                        requireClick(text("transformTime"));requireClick(text("toWorld"));requireClick("×");next(500);
+                        if(find(text("faceViewer"))!=null)throw new AssertionError("World control shown on screen");
+                        requireClick(text("fxWorld"));next(500);
                     }
                     case 54 -> {
-                        checkEclipse(((StudioWorkbench)mc.screen).preview(),true);shot("world-eclipse");
+                        var bench=(StudioWorkbench)mc.screen;
+                        checkEclipse(bench.preview(),true);shot("world-eclipse");
+                        requireClick(text("faceViewer"));
+                        verifyFacing(bench.preview().cues().getFirst().effect(),0);
+                        step=55;after=t+400;return;
+                    }
+                    case 55 -> {
+                        shot("world-facing");
                         requireClick(text("entrance"));step=5;after=t+400;
                     }
                     case 5 -> {shot("package-controls");requireClick(text("effect"));requireClick(text("parameters"));

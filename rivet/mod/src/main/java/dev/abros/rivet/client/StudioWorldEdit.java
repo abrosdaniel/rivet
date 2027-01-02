@@ -440,7 +440,8 @@ final class StudioWorldEdit extends Screen implements RivetUiScreen {
         }
         if(tool==Tool.SCALE && dragAxis==Constraint.Z && original.effect().model())
             return StudioSpatial.depth(original,head(),StudioSpatial.depth(original,head())*Math.exp((x-grab.x()+grab.y()-y)/100),keyed());
-        var fx=grab.drag(original.effect(),x,y,tool,dragAxis);
+        var rotation=tool==Tool.ROTATE && StudioSkyShader.follows(original.effect(),(int)original.sourceTime(head()));
+        var fx=grab.drag(original.effect(),x,y,tool,rotation?Constraint.Z:dragAxis);
         var result=StudioSpatial.transform(original,head(),fx,keyed());
         if(tool==Tool.SCALE && dragAxis==Constraint.X && fx.model()){
             double factor=original.effect().placement().width()/fx.placement().width();

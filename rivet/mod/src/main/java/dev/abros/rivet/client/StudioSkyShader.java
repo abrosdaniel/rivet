@@ -36,7 +36,7 @@ final class StudioSkyShader {
     }
 
     record Video(StudioMovie movie,StudioPackage pack){}
-    private record Loaded(StudioPackage pack,ShaderInstance instance,RenderType layer,DynamicTexture texture,StudioMovieFrames frames){
+    private record Loaded(StudioPackage pack,StudioPackage.Definition inspector,ShaderInstance instance,RenderType layer,DynamicTexture texture,StudioMovieFrames frames){
         void close(){
             if(frames!=null)frames.close();
             instance.close();
@@ -86,6 +86,7 @@ final class StudioSkyShader {
                     if(pack.pixels()!=null)json.getAsJsonArray("samplers").add(Json.GSON.toJsonTree(Map.of("name","MaterialTexture")));
                     int i=0;
                     for(var p:pack.definition().parameters()){
+                        if(p.equals(pack.facing()) || pack.unused().contains(p.id())){i++;continue;}
                         int size=p.type().equals("color")?3:1;
                         json.getAsJsonArray("uniforms").add(Json.GSON.toJsonTree(Map.of("name","u"+i++,"type","float","count",size,"values",List.of(0.0))));
                     }
@@ -107,7 +108,7 @@ final class StudioSkyShader {
             texture.setFilter(true,false);
             instance.setSampler("MaterialTexture",texture.getId());
         }
-        return new Loaded(pack,instance,layer(id,instance),texture,movie==null?null:new StudioMovieFrames(movie));
+        return new Loaded(pack,pack.inspector(false),instance,layer(id,instance),texture,movie==null?null:new StudioMovieFrames(movie));
     }
     static boolean ready(StudioAsset file){return external.containsKey(file);}
     static int frame(StudioAsset file){return external.get(file).frames.frame();}
@@ -134,7 +135,7 @@ final class StudioSkyShader {
         }catch(IOException error){throw new IllegalArgumentException(error);}
     }
     private static Loaded resolve(StudioEffect fx){
-        if(fx.shape()!=null)return null;
+        if(fx==null || fx.shape()!=null || fx.model() || fx.type().screenOnly())return null;
         return fx.type()==StudioEffect.Type.PACKAGE?external.get(fx.binding().file()):defaults.get(fx.type());
     }
     static final Map<StudioAsset,StudioPackage.Definition> models=new HashMap<>();
@@ -142,7 +143,19 @@ final class StudioSkyShader {
         if(fx!=null && fx.model())return models.get(fx.binding().file());
         if(fx!=null && fx.type().screenOnly())return StudioOptics.spec(fx.type()).definition();
         var loaded=resolve(fx);
-        return loaded==null?null:loaded.pack.definition();
+        return loaded==null?null:loaded.inspector;
+    }
+    static StudioPackage.Parameter facing(StudioEffect fx){
+        var loaded=resolve(fx);
+        return loaded==null || fx.anchor()==null?null:loaded.pack.facing();
+    }
+    static boolean follows(StudioEffect fx,int ms){
+        var control=facing(fx);
+        return control!=null && (fx.binding()==null?control.value():fx.binding().value(control,ms))==1;
+    }
+    static List<String> unused(StudioEffect fx){
+        var loaded=resolve(fx);
+        return loaded==null?List.of():loaded.pack.unused();
     }
     static boolean supports(StudioEffect.Sample sample){
         return sample.effect().shape()==null && resolve(sample.effect())!=null;
@@ -162,6 +175,7 @@ final class StudioSkyShader {
         var mesh=buffers.getBuffer(loaded.layer());
         int i=0;
         for(var p:loaded.pack.definition().parameters()){
+            if(p.equals(loaded.pack.facing()) || loaded.pack.unused().contains(p.id())){i++;continue;}
             var binding=sample.effect().binding();
             double value=binding==null?p.value():binding.value(p,sample.elapsed());
             // Only Rivet's three built-ins use this time convention. Parameter keys

@@ -100,6 +100,22 @@ final class StudioLayersHarness {
         if(Math.abs(StudioSpatial.center(saved,5000).x-target)>.001 || !saved.effect().anchor().equals(world.anchor())
             || Math.abs(StudioSpatial.center(saved,0).x-world.anchor().x())>.001)
             throw new AssertionError("World inspector did not round-trip the displayed coordinate");
+        // A gesture previews immediately, cancels cleanly and commits only once.
+        var history=StudioWorkbench.class.getDeclaredField("undo");history.setAccessible(true);
+        var undo=(Deque<?>)history.get(bench);int depth=undo.size();
+        for(boolean cancel:new boolean[]{true,false}){
+            var field=(net.minecraft.client.gui.components.EditBox)((Map<?,?>)fields.get(bench)).keySet().iterator().next();
+            int left=field.getX()+4,top=field.getY()+7;
+            bench.mouseClicked(left,top,0);
+            bench.mouseDragged(left+5,top,0,5,0);
+            bench.mouseDragged(left+10,top,0,5,0);
+            if(Math.abs(StudioSpatial.center(bench.preview().cues().getFirst(),5000).x-target-1)>.002 || undo.size()!=depth)
+                throw new AssertionError("Coordinate preview must not save intermediate values");
+            if(cancel)bench.keyPressed(256,0,0);
+            bench.mouseReleased(left+10,top,0);
+            if(Math.abs(StudioSpatial.center(bench.preview().cues().getFirst(),5000).x-target-(cancel?0:1))>.002 ||
+                undo.size()!=depth+(cancel?0:1))throw new AssertionError("Cancel or commit gesture");
+        }
         System.out.println("RIVET_KEY_INSPECTOR_OK");
         var fog=StudioStarters.cinema(StudioEffect.Type.FOG);
         load.invoke(bench,doc.edit(List.of(new Track("Fog",false,false,List.of(new Clip(fog,null)))),doc.anchors()));

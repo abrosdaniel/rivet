@@ -36,3 +36,10 @@ dependencies { implementation('org.apache.httpcomponents.client5:httpclient5:5.6
 
 // Bounded RFC6455 engine; listener, deadlines and authorization are owned by Rivet.
 dependencies { implementation('org.java-websocket:Java-WebSocket:1.6.0') { transitive = false } }
+
+// Optional strict check for authors, using exactly the game's expression compiler.
+tasks.named('test') {
+    def material = rootProject.file(providers.gradleProperty('studioMaterial').getOrElse('docs/server/examples/eclipse'))
+    inputs.files(material).withPathSensitivity(PathSensitivity.RELATIVE)
+    systemProperty 'studioMaterial', material.absolutePath
+}

@@ -13,6 +13,7 @@ class StudioPackageTest {
         for(String id:List.of("rift","aurora","pulse")){
             var pack=StudioPackage.bundled(id);
             assertEquals(id,pack.definition().id());
+            assertTrue(pack.unused().isEmpty(),id+" "+pack.unused());
             assertTrue(pack.program().contains("vec4 effect("));
             assertEquals(pack.program(),StudioPackage.decode(pack.data().asset(),pack.data().bytes()).program());
         }

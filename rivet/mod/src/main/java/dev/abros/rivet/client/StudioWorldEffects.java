@@ -3,6 +3,8 @@ package dev.abros.rivet.client;
 import com.mojang.blaze3d.vertex.DefaultVertexFormat;
 import com.mojang.blaze3d.vertex.VertexFormat;
 import dev.abros.rivet.core.StudioEffect;
+import dev.abros.rivet.core.StudioFacing;
+import dev.abros.rivet.core.StudioMotion;
 import dev.abros.rivet.core.StudioProject;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -64,11 +66,21 @@ final class StudioWorldEffects {
             event.setBlue(event.getBlue()*(1-a)+a*(rgb&255)/255f);
         }
     }
+    static Matrix4f matrix(StudioEffect fx,StudioMotion.Pose a,int ms,Vec3 v){
+        var pose=fx.placement();
+        var angles=StudioFacing.resolve(v.x,v.y,v.z,pose.yaw()+a.yaw(),pose.pitch()+a.pitch(),StudioSkyShader.follows(fx,ms));
+        return new Matrix4f().translation((float)v.x,(float)v.y,(float)v.z)
+            .rotateY((float)Math.toRadians(-angles.yaw()))
+            .rotateX((float)Math.toRadians(angles.pitch()))
+            .rotateZ((float)Math.toRadians(-pose.roll()-a.angle()))
+            .scale((float)(pose.width()*a.width()*a.scale()/2),-(float)(pose.height()*a.height()*a.scale()/2),1);
+    }
     static void draw(RenderLevelStageEvent event){
         if(event.getStage()!=RenderLevelStageEvent.Stage.AFTER_PARTICLES)return;
         var mc=Minecraft.getInstance();
         if(mc.level==null || mc.player==null || !mc.player.isAlive())return;
         if(mc.screen instanceof StudioWorldEdit edit)edit.projection(event.getCamera());
+        if(mc.screen instanceof StudioWorkbench bench)bench.captureView(event.getCamera());
         var frame=current(mc);
         if(frame==null || frame.effects().isEmpty())return;
         var visible=new ArrayList<Plane>();
@@ -95,11 +107,7 @@ final class StudioWorldEffects {
             var v=plane.relative();
             var pose=plane.sample().effect().placement();
             var a=plane.sample().pose();
-            var matrix=new Matrix4f().translation((float)v.x,(float)v.y,(float)v.z)
-                .rotateY((float)Math.toRadians(-pose.yaw()-a.yaw()))
-                .rotateX((float)Math.toRadians(pose.pitch()+a.pitch()))
-                .rotateZ((float)Math.toRadians(-pose.roll()-a.angle()))
-                .scale((float)(pose.width()*a.width()*a.scale()/2),-(float)(pose.height()*a.height()*a.scale()/2),1);
+            var matrix=matrix(plane.sample().effect(),a,plane.sample().elapsed(),v);
             if(plane.sample().effect().model()){
                 matrix.scale(1,-1,(float)(pose.width()*a.width()*a.scale()/2));
                 StudioMeshes.submit(plane.sample(),matrix,v.lengthSqr()>StudioMeshes.lodRangeSquared());

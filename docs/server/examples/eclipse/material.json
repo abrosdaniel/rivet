@@ -9,6 +9,7 @@
   "parameters": [
     {"id":"speed","label":"Скорость","type":"number","min":0,"max":3,"value":1},
     {"id":"rim","label":"Корона","type":"color","value":16753460},
-    {"id":"dust","label":"Звёзды","type":"bool","value":1}
+    {"id":"dust","label":"Звёзды","type":"bool","value":1},
+    {"id":"faceViewer","label":"К зрителю","type":"bool","value":0}
   ]
 }

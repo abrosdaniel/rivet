@@ -261,6 +261,12 @@ def stage(work, env, mode):
             wait(clients[-1][0], clients[-1][1], "STUDIO_REVOKE_NOW")
             server.stdin.write(f"lp user {actor} permission unset rivet.studio.preview\n")
             server.stdin.flush()
+        if mode == "packages":
+            listener, guest_log, _ = clients[0]
+            wait(listener, guest_log, "STUDIO_CACHE_HIT")
+            server.stdin.write("fill -4 179 32 5 179 37 stone\ntp StudioGuest 0.5 180 35.5 180 -16\n")
+            server.stdin.flush()
+            wait(listener, guest_log, "RIVET_STUDIO_FACING_OK")
         for client, log, role in reversed(clients):
             marker = "RIVET_STUDIO_OK " + role
             wait(client, log, marker)
@@ -322,6 +328,7 @@ def main():
     suites.add_argument("--sequence-only", action="store_true", help="Two players, timeline actions and server restart")
     suites.add_argument("--portable", action="store_true", help="Drop the example pack and edit a camera move")
     suites.add_argument("--film", type=Path, help="Two players, pause and reconnect using an original video with sound (12 s or longer)")
+    suites.add_argument("--facing-only", action="store_true", help="World placement and opposite cameras on one paused frame")
     suites.add_argument("--packages-only", action="store_true", help="Run package, offline director, late join and restart scenarios")
     parser.add_argument("--screen-video", action="store_true", help="Place the film on the HUD")
     args = parser.parse_args()
@@ -372,6 +379,9 @@ def main():
     if args.sequence_only:
         for mode in ("sequence", "reopen", "library", "layers"):
             stage(work, env, mode)
+        return
+    if args.facing_only:
+        stage(work, env, "packages")
         return
     if args.packages_only:
         for mode in ("packages", "late", "fxrestore"):

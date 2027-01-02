@@ -10,7 +10,9 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 /** Portable library. Only declared Studio file types can leave the private staging tree. */
 public final class StudioPack {
     private StudioPack(){}
-    public record Summary(String name,int files,long bytes){}
+    public record Summary(String name,int files,long bytes,List<String> warnings){
+        public Summary(String name,int files,long bytes){this(name,files,bytes,List.of());}
+    }
     public static final long MAX_ARCHIVE=StudioAsset.MAX_VIDEO+StudioAsset.MAX_BYTES;
     public record Limits(int mediaKiB,int modelKiB,int videoKiB,int files,long bytes,int pixels,StudioModel.Limits models,long videos){}
     private interface Sink {void write(String path,byte[] content)throws IOException;}
@@ -43,6 +45,8 @@ public final class StudioPack {
         String title=null;
         long total=0;
         var seen=new HashSet<String>();
+        var manifests=new TreeMap<String,byte[]>();
+        var programs=new TreeMap<String,byte[]>();
         int count=0;
         try(var zip=new ZipInputStream(new BufferedInputStream(in))){
             ZipEntry e;
@@ -87,12 +91,23 @@ public final class StudioPack {
                     if(title.isBlank() || !title.matches("[^\\p{Cntrl}§]{1,48}"))throw new IOException("Invalid pack name");
                 }else{
                     if(++count>64)throw new IOException("Too many files");
+                    if(path.endsWith("/material.json"))manifests.put(path.split("/")[1],content);
+                    if(path.endsWith("/effect.rfx"))programs.put(path.split("/")[1],content);
                     sink.write(path,content);
                 }
             }
         }
         if(title==null || count==0)throw new IOException("Empty pack");
-        return new Summary(title,count,total+movies);
+        var warnings=new ArrayList<String>();
+        if(!manifests.keySet().equals(programs.keySet()))throw new IOException("Missing material.json or effect.rfx");
+        for(var entry:manifests.entrySet()){
+            var id=entry.getKey();
+            try{
+                var result=StudioPackage.inspectSource(entry.getValue(),programs.get(id));
+                for(var field:result.unused())warnings.add(id+"."+field);
+            }catch(RuntimeException invalid){throw new IOException("Invalid Studio material "+id,invalid);}
+        }
+        return new Summary(title,count,total+movies,List.copyOf(warnings));
     }
 
     public static Summary install(Path root,byte[] data,Limits limits,boolean commands)throws IOException{

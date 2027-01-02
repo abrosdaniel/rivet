@@ -58,11 +58,14 @@ final class StudioGizmo {
         var d=project(center);if(d==null)return;
         double rx=10,ry=10;
         if(!sound){
-            var t=q.effect().placement();
-            double unit=.5*focal/d.distance;
-            var pose=q.poseAt(head);
-            rx=Math.clamp(unit*t.width()*pose.scale()*pose.width(),10,96);
-            ry=Math.clamp(unit*t.height()*pose.scale()*pose.height(),10,96);
+            var matrix=StudioWorldEffects.matrix(q.effect(),q.poseAt(head),(int)q.sourceTime(head),center.subtract(eye));
+            for(int x:new int[]{-1,1})for(int y:new int[]{-1,1}){
+                var corner=matrix.transform(new Vector4f(x,y,0,1));
+                pv.transform(corner);
+                if(corner.w<=.05f)continue;
+                rx=Math.max(rx,Math.abs((1+corner.x/corner.w)*width*.5-d.x));
+                ry=Math.max(ry,Math.abs((1-corner.y/corner.w)*height*.5-d.y));
+            }
         }
         dots.put(q.id(),new Target(d,rx,ry));
         UiKit.control(g,d.x-5,d.y-5,11,11,UiKit.surface());

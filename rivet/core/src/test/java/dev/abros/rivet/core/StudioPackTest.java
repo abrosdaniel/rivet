@@ -36,6 +36,12 @@ class StudioPackTest {
             """.getBytes(UTF_8));
         return files;
     }
+    @Test void flagsDeadFieldsBeforeUploadingWithoutDestroyingOlderPacks()throws Exception{
+        var files=example();
+        assertTrue(StudioPack.inspect(pack(files)).warnings().isEmpty());
+        files.put("materials/rift/effect.rfx","// speed\nfloat unused=forks; return vec4(1);".getBytes(UTF_8));
+        assertEquals(List.of("rift.speed","rift.forks"),StudioPack.inspect(pack(files)).warnings());
+    }
     @Test void installsCompleteLibraryAndRejectsConflicts()throws Exception{
         var files=example();
         var bytes=pack(files);

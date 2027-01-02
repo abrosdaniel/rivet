@@ -28,11 +28,16 @@ record StudioImport(String name,byte[] bytes,String details,Path source,long siz
             return file==null?null:Path.of(file);
         }
     }
+    private static String warnings(StudioPack.Summary summary){
+        if(summary.warnings().isEmpty())return "";
+        return "\n! "+summary.warnings().getFirst()+(summary.warnings().size()>1?" +"+(summary.warnings().size()-1):"")
+            +" · "+Client.text("studio.unusedParam");
+    }
     static StudioImport pack(String base,byte[] raw,int max)throws IOException{
         if(raw.length>max)throw new IOException("Pack too large");
         var info=StudioPack.inspect(raw);
         return new StudioImport(base.substring(0,Math.min(50,base.length()))+".rivetpack",raw,
-            info.name()+" · "+info.files()+" · "+((info.bytes()+1023)/1024)+" KiB");
+            info.name()+" · "+info.files()+" · "+((info.bytes()+1023)/1024)+" KiB"+warnings(info));
     }
     static StudioImport read(Path path,int kib)throws Exception{return read(path,kib,2097152);}
     static StudioImport read(Path path,int kib,int pixels)throws Exception{
@@ -49,7 +54,7 @@ record StudioImport(String name,byte[] bytes,String details,Path source,long siz
             String details;
             if(ext.equals("rivetpack")){
                 var summary=StudioPack.inspect(path);
-                details=summary.name()+" · "+summary.files();
+                details=summary.name()+" · "+summary.files()+warnings(summary);
             }else{
                 var movie=new StudioMovie(StudioCodec.find(root),path,base+"."+ext);
                 details=StudioDesk.time(movie.duration)+" · "+movie.width+"×"+movie.height;

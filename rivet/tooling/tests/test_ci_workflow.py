@@ -129,6 +129,8 @@ class Workflow(unittest.TestCase):
         self.assertIn('createdb -U rivet_test rivet_studio_ci', run)
         self.assertIn('--sequence-only --database rivet_studio_ci', run)
         self.assertNotIn('continue-on-error', run)
+        self.assertIn('--facing-only --database rivet_studio_facing', job)
+        self.assertIn('studio-facing/*.log', job)
         self.assertIn('studio-live/*.log', job)
         self.assertIn('studio-live/*/failure-captures/*.png', job)
         runner = (ROOT / 'rivet/tooling/studio_network.py').read_text()

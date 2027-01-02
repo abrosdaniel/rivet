@@ -16,6 +16,23 @@ final class StudioRfx {
     private final boolean texture;
     private int pos,depth,cost,weight=1,count;
 
+    record Analysis(String program,Set<String> used,Set<String> referenced){}
+    private final Map<String,Integer> dependencies=new HashMap<>();
+    private final Set<String> reads=new HashSet<>(),referenced=new HashSet<>();
+    private final List<Assignment> loop=new ArrayList<>();
+    private record Assignment(String target,Set<String> inputs){}
+    private int dependenciesOf(Set<String> names){
+        int bits=0;
+        for(var name:names)bits|=dependencies.getOrDefault(name,0);
+        return bits;
+    }
+    private int resultBits;
+    static Analysis analyze(String source,List<StudioPackage.Parameter> params,boolean texture){
+        var compiler=new StudioRfx(source,params,texture);
+        var used=new HashSet<String>();
+        for(int i=0;i<params.size();i++)if((compiler.resultBits & (1<<i))!=0)used.add(params.get(i).id());
+        return new Analysis(compiler.output.toString(),Set.copyOf(used),Set.copyOf(compiler.referenced));
+    }
     static String compile(String source,List<StudioPackage.Parameter> params,boolean texture){
         return new StudioRfx(source,params,texture).output.toString();
     }
@@ -41,6 +58,7 @@ final class StudioRfx {
         if(texture)output.append("uniform sampler2D MaterialTexture;\n");
         for(int i=0;i<params.size();i++){
             var param=params.get(i);
+            dependencies.put(param.id(),1<<i);
             int size=param.type().equals("color")?3:1;
             require(!Set.of("k","return","repeat","float","vec2","vec3","vec4").contains(param.id()) && vars.putIfAbsent(param.id(),new Value(size,"u"+i))==null,"reserved parameter");
             output.append("uniform ").append(TYPES.get(size)).append(" u").append(i).append(";\n");
@@ -56,12 +74,18 @@ final class StudioRfx {
                 output.append("for(int i=0;i<").append(n).append(";i++){\n");
                 vars.put("k",new Value(1,"float(i)"));
                 while(!eat("}"))statement();
+                // A later iteration can read a value assigned at the end of the previous one.
+                for(int pass=1;pass<weight;pass++)for(var assignment:loop)
+                    dependencies.put(assignment.target,dependenciesOf(assignment.inputs));
+                loop.clear();dependencies.keySet().retainAll(scope);
                 vars.keySet().retainAll(scope);writable.retainAll(scope);
                 output.append("}\n");
                 weight=1;
             }else statement();
         }
+        reads.clear();
         Value result=expression(0);
+        resultBits=dependenciesOf(reads);
         expect(";");
         require(result.size==4 && pos==tokens.size(),"expected final vec4");
         output.append("return ").append(result.code).append(";\n}");
@@ -82,7 +106,11 @@ final class StudioRfx {
             require(op.equals("=") && id.matches("[a-zA-Z][a-zA-Z0-9_]{0,31}") && !vars.containsKey(id)
                 && !TYPES.contains(id) && !Set.of("return","repeat").contains(id) && ++count<=128,"invalid declaration "+id);
         }else require(writable.contains(id) && Set.of("=","+=","-=","*=","/=").contains(op),"invalid assignment "+id);
+        reads.clear();
         Value rhs=expression(0);
+        if(!op.equals("="))reads.add(id);
+        dependencies.put(id,dependenciesOf(reads));
+        if(weight>1)loop.add(new Assignment(id,Set.copyOf(reads)));
         expect(";");
         if(declaration){
             vars.put(id,new Value(type,"v"+count));writable.add(id);
@@ -110,6 +138,7 @@ final class StudioRfx {
             expect(")");
             left=call(token,args);
         }else{
+            reads.add(token);referenced.add(token);
             left=vars.get(token);require(left!=null,"unknown variable "+token);
         }
         if(eat(".")){
